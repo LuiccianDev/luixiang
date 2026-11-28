@@ -18,7 +18,7 @@ By participating in this project, you agree to abide by our [Code of Conduct](CO
 ## Repository Architecture
 
 - `src/config/`: `%LOCALAPPDATA%\Luixiang` directory resolution, one-time legacy `NusaApp` migration, and `settings.txt` persistence.
-- `src/modules/`: Pure domain state (`music`, `focus`, `water`, `prayer`, `todo`, `shelf`, `ask`, `integrations`).
+- `src/modules/`: Pure domain state (`music`, `focus`, `water`, `todo`, `shelf`, `ask`, `integrations`).
 - `src/platform/`: Windows OS adapters (`smtc`, `audio`, `ocr`, `bluetooth`, `display`, `gemini`, `dpapi`, `icon`, `services`).
 - `src/ui/`: Direct2D notch and settings renderers, logical hit-testing, tray menu, Win32 window loop, and headless PNG preview exporter.
 - `docs/`: Diataxis documentation (`getting-started.md`, `configuration.md`, `architecture.md`, `troubleshooting.md`).

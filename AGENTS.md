@@ -21,7 +21,6 @@ Luixiang is a native Windows desktop notch application written in pure Rust (`ed
 ├── CHANGELOG.md                # Keep a Changelog release history
 ├── CODE_OF_CONDUCT.md          # Contributor Covenant 2.1
 ├── CONTRIBUTING.md             # Contributor workflow and build checks
-├── INTEGRATION_PLAN.md         # Phased service connection and security plan
 ├── LICENSE                     # Apache License 2.0
 ├── README.md                   # Project entry point (GitHub GFM, docs-craft validated)
 ├── AGENTS.md                   # Repository agent instructions
@@ -39,7 +38,7 @@ Luixiang is a native Windows desktop notch application written in pure Rust (`ed
 └── src/
     ├── main.rs                 # DPI V2, SingleInstanceGuard, --export-previews CLI, message loop
     ├── config/                 # %LOCALAPPDATA%\Luixiang paths and Settings key=int persistence
-    ├── modules/                # Domain state (music, focus, water, prayer, todo, shelf, ask, integrations)
+    ├── modules/                # Domain state (music, focus, water, todo, shelf, ask, integrations)
     ├── platform/               # OS adapters (smtc, audio, ocr, bluetooth, display, gemini, dpapi, icon, services)
     └── ui/                     # Direct2D notch/settings renderers, hit-testing, tray, preview PNG exporter
 ```

@@ -76,7 +76,6 @@ luixiang/
 ├── CHANGELOG.md
 ├── CODE_OF_CONDUCT.md
 ├── CONTRIBUTING.md
-├── INTEGRATION_PLAN.md
 ├── LICENSE
 ├── README.md
 ├── SECURITY.md
@@ -110,7 +109,6 @@ luixiang/
 | [Configuration Reference](docs/configuration.md) | All `settings.txt` keys, hotkeys, CLI flags, and `%LOCALAPPDATA%\Luixiang` files |
 | [Architecture Overview](docs/architecture.md) | Direct2D layered rendering pipeline, MTA `ServiceBridge` concurrency, and DPAPI boundaries |
 | [Troubleshooting Guide](docs/troubleshooting.md) | Single-instance locks, hotkey conflicts, fullscreen hiding, OCR, and config resets |
-| [Service Integration Plan](INTEGRATION_PLAN.md) | Phased roadmap and security invariants for online providers |
 | [Agent Guidelines](AGENTS.md) | Repository conventions, build checks, and `docs-craft` validation commands |
 
 Licensed under the [Apache License 2.0](LICENSE). See [CHANGELOG.md](CHANGELOG.md), [CONTRIBUTING.md](CONTRIBUTING.md), [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md), [SECURITY.md](SECURITY.md), and [SUPPORT.md](SUPPORT.md).
