@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Security Vulnerability (Private Advisory)
+    url: https://github.com/LuiccianDev/luixiang/security/advisories/new
+    about: Report security vulnerabilities privately instead of opening a public issue.
+  - name: Support and Diagnostics Guide
+    url: https://github.com/LuiccianDev/luixiang/blob/main/SUPPORT.md
+    about: Check setup, configuration, and diagnostic steps before filing an issue.

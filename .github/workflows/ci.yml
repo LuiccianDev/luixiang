@@ -1,0 +1,85 @@
+name: CI - Build & Test (Rust)
+
+on:
+  push:
+    branches: [ main, master ]
+    paths-ignore:
+      - '**.md'
+      - 'docs/**'
+      - 'previews/**'
+      - '.github/ISSUE_TEMPLATE/**'
+      - '.github/*.md'
+      - 'LICENSE'
+      - 'CODE_OF_CONDUCT.md'
+      - 'SECURITY.md'
+      - 'SUPPORT.md'
+      - '.gitignore'
+      - '.gitattributes'
+      - '.editorconfig'
+  pull_request:
+    branches: [ main, master ]
+    paths-ignore:
+      - '**.md'
+      - 'docs/**'
+      - 'previews/**'
+      - '.github/ISSUE_TEMPLATE/**'
+      - '.github/*.md'
+      - 'LICENSE'
+      - 'CODE_OF_CONDUCT.md'
+      - 'SECURITY.md'
+      - 'SUPPORT.md'
+      - '.gitignore'
+      - '.gitattributes'
+      - '.editorconfig'
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+
+jobs:
+  build-and-test:
+    name: Build & Validate Solution
+    runs-on: windows-latest
+    permissions:
+      contents: read
+
+    steps:
+    - name: Checkout repository
+      uses: actions/checkout@v4
+
+    - name: Setup Rust stable toolchain
+      uses: dtolnay/rust-toolchain@stable
+
+    - name: Cache Cargo registry and build artifacts
+      uses: Swatinem/rust-cache@v2
+
+    - name: Build all targets (Debug)
+      run: cargo build --locked --all-targets
+
+    - name: Run unit test suite
+      run: cargo test --locked
+
+    - name: Build release binary
+      run: cargo build --release --locked
+
+    - name: Smoke test headless preview export
+      shell: pwsh
+      continue-on-error: true
+      run: |
+        .\target\release\luixiang.exe --export-previews previews-ci
+        $pngs = Get-ChildItem -Path previews-ci -Filter *.png -ErrorAction SilentlyContinue
+        if (-not $pngs -or $pngs.Count -eq 0) {
+          throw "Expected at least one PNG in previews-ci."
+        }
+        Write-Host "Exported $($pngs.Count) preview PNGs."
+
+    - name: Upload release executable artifact
+      uses: actions/upload-artifact@v4
+      with:
+        name: luixiang-windows-x64
+        path: target/release/luixiang.exe
+        retention-days: 7

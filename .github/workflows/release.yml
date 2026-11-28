@@ -1,0 +1,111 @@
+name: Release - Build & Publish Artifacts
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag_name:
+        description: 'Release Tag (leave empty to auto-detect from Cargo.toml, e.g. v0.1.0)'
+        required: false
+        default: ''
+        type: string
+
+concurrency:
+  group: release-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+
+jobs:
+  publish-release:
+    name: Build & Publish Release
+    runs-on: windows-latest
+    permissions:
+      contents: write
+
+    steps:
+    - name: Checkout repository
+      uses: actions/checkout@v4
+      with:
+        fetch-depth: 0
+        ref: ${{ github.event.inputs.tag_name || github.ref }}
+
+    - name: Determine Release Tag and Version
+      id: tag_info
+      shell: pwsh
+      env:
+        INPUT_TAG: ${{ github.event.inputs.tag_name }}
+        REF_TYPE: ${{ github.ref_type }}
+        REF_NAME: ${{ github.ref_name }}
+      run: |
+        $tag = if ($env:INPUT_TAG) { $env:INPUT_TAG.Trim() } elseif ($env:REF_TYPE -eq "tag") { $env:REF_NAME.Trim() } else { "" }
+        if (-not $tag) {
+          $rawVer = ([regex]::Match((Get-Content "Cargo.toml" -Raw), '(?m)^version\s*=\s*"([^"]+)"')).Groups[1].Value.Trim()
+          $tag = "v$rawVer"
+        }
+        if ($tag -notmatch '^v\d+\.\d+\.\d+([-.][0-9A-Za-z.]+)?$') {
+          throw "Invalid release tag format: '$tag'. Expected SemVer tag such as v0.1.0."
+        }
+        $version = $tag.TrimStart('v')
+        Write-Host "Resolved Release Tag: $tag"
+        Write-Host "Resolved Version: $version"
+        "tag=$tag" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+        "version=$version" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+
+    - name: Verify Version Synchronization
+      shell: pwsh
+      env:
+        RELEASE_VERSION: ${{ steps.tag_info.outputs.version }}
+      run: |
+        $expected = $env:RELEASE_VERSION
+        $cargoVer = ([regex]::Match((Get-Content "Cargo.toml" -Raw), '(?m)^version\s*=\s*"([^"]+)"')).Groups[1].Value.Trim()
+        if ($cargoVer -ne $expected) {
+          throw "Version mismatch in Cargo.toml: found '$cargoVer', expected '$expected'."
+        }
+        $changelog = Get-Content "CHANGELOG.md" -Raw
+        if ($changelog -notmatch ("(?m)^## \[" + [regex]::Escape($expected) + "\] - \d{4}-\d{2}-\d{2}")) {
+          throw "CHANGELOG.md does not contain a dated release section for [$expected]."
+        }
+        Write-Host "Cargo.toml and CHANGELOG.md entries verified for $expected"
+
+    - name: Setup Rust stable toolchain
+      uses: dtolnay/rust-toolchain@stable
+
+    - name: Cache Cargo registry and build artifacts
+      uses: Swatinem/rust-cache@v2
+
+    - name: Run unit test suite
+      run: cargo test --locked
+
+    - name: Build release binary
+      run: cargo build --release --locked
+
+    - name: Package Windows x64 Release Archive
+      shell: pwsh
+      env:
+        RELEASE_VERSION: ${{ steps.tag_info.outputs.version }}
+      run: |
+        $staging = "release-staging"
+        $archive = "luixiang-$env:RELEASE_VERSION-windows-x64.zip"
+        New-Item -ItemType Directory -Path $staging -Force | Out-Null
+        Copy-Item "target\release\luixiang.exe" -Destination $staging
+        Copy-Item "assets\luixiang.ico" -Destination $staging
+        Copy-Item "README.md" -Destination $staging
+        Copy-Item "LICENSE" -Destination $staging
+        Compress-Archive -Path "$staging\*" -DestinationPath $archive -Force
+        $hash = (Get-FileHash -Path $archive -Algorithm SHA256).Hash.ToLowerInvariant()
+        "$hash  $archive" | Set-Content -Path "SHA256SUMS.txt" -Encoding utf8
+
+    - name: Create GitHub Release
+      uses: softprops/action-gh-release@v2
+      with:
+        tag_name: ${{ steps.tag_info.outputs.tag }}
+        name: Release ${{ steps.tag_info.outputs.tag }}
+        files: |
+          luixiang-${{ steps.tag_info.outputs.version }}-windows-x64.zip
+          SHA256SUMS.txt
+        generate_release_notes: true
+        make_latest: true
