@@ -33,7 +33,7 @@ By default, `hide_fullscreen=1` hides the collapsed notch whenever Windows repor
 Luixiang reads playback state through Windows System Media Transport Controls (WinRT SMTC).
 
 - Verify that your media player or browser (such as Spotify, Edge, Chrome, or Windows Media Player) publishes media sessions to Windows.
-- Note that `LRCLIB` synced lyrics lookup in `ServiceRegistry` remains `Offline` until an external lyrics provider is wired (see `INTEGRATION_PLAN.md`).
+- Synced lyrics lookup via `LRCLIB` (`lrclib.net`) runs only when `lyrics=1` and internet access is available; if a track has no entry or the request fails, playback controls continue working normally.
 
 ## Smart OCR Copies No Text
 

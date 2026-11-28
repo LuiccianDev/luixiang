@@ -14,7 +14,7 @@ pub use focus::{FocusPhase, FocusTimer};
 pub use integrations::{
     extract_host, validate_api_key_format, validate_calendar_url, validate_https_or_webcal_url,
     validate_https_url, AiProvider, CalendarProvider, IntegrationError, LyricLine, LyricsProvider,
-    OcrProvider, OfflineIntegrations, RatesProvider, ServiceDescriptor,
+    OcrProvider, OfflineIntegrations, ServiceDescriptor,
     ServiceEntry, ServiceId, ServiceRegistry, ServiceStatus, ServiceTransport,
 };
 #[allow(unused_imports)]

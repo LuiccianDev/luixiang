@@ -4,7 +4,6 @@
 //! at the boundary before any future online provider is connected.
 
 use crate::config::AppLang;
-use std::collections::HashMap;
 use std::fmt;
 use std::fs;
 use std::path::Path;
@@ -34,7 +33,6 @@ impl std::error::Error for IntegrationError {}
 pub enum ServiceId {
     MediaSmtc,
     LyricsLrclib,
-    RatesExchange,
     AiGemini,
     CalendarIcs,
     SmartOcr,
@@ -97,7 +95,7 @@ pub struct ServiceEntry {
     pub detail: String,
 }
 
-pub const SERVICE_DESCRIPTORS: [ServiceDescriptor; 6] = [
+pub const SERVICE_DESCRIPTORS: [ServiceDescriptor; 5] = [
     ServiceDescriptor {
         id: ServiceId::AiGemini,
         name: "Ask Luixiang (Gemini)",
@@ -112,14 +110,6 @@ pub const SERVICE_DESCRIPTORS: [ServiceDescriptor; 6] = [
         description: "Synced time-coded lyrics lookup",
         transport: ServiceTransport::WinRtHttps,
         allowed_hosts: &["lrclib.net"],
-        requires_dpapi_secret: false,
-    },
-    ServiceDescriptor {
-        id: ServiceId::RatesExchange,
-        name: "Currency Rates",
-        description: "USD base exchange rate feed",
-        transport: ServiceTransport::WinRtHttps,
-        allowed_hosts: &["open.er-api.com", "api.frankfurter.app"],
         requires_dpapi_secret: false,
     },
     ServiceDescriptor {
@@ -323,11 +313,6 @@ fn evaluate_service(descriptor: ServiceDescriptor, data_dir: Option<&Path>) -> S
             status: ServiceStatus::Offline,
             detail: "Allowed host: lrclib.net".to_string(),
         },
-        ServiceId::RatesExchange => ServiceEntry {
-            descriptor,
-            status: ServiceStatus::Offline,
-            detail: "Allowed hosts: open.er-api.com, api.frankfurter.app".to_string(),
-        },
         ServiceId::MediaSmtc => ServiceEntry {
             descriptor,
             status: ServiceStatus::Offline,
@@ -464,10 +449,6 @@ pub trait LyricsProvider {
     fn search_lyrics(&self, artist: &str, title: &str) -> Result<Vec<LyricLine>, IntegrationError>;
 }
 
-pub trait RatesProvider {
-    fn fetch_usd_rates(&self) -> Result<HashMap<String, f64>, IntegrationError>;
-}
-
 pub trait AiProvider {
     fn ask(&self, prompt: &str) -> Result<String, IntegrationError>;
 }
@@ -486,12 +467,6 @@ pub struct OfflineIntegrations;
 impl LyricsProvider for OfflineIntegrations {
     fn search_lyrics(&self, _artist: &str, _title: &str) -> Result<Vec<LyricLine>, IntegrationError> {
         Err(IntegrationError::NotConfigured("lyrics"))
-    }
-}
-
-impl RatesProvider for OfflineIntegrations {
-    fn fetch_usd_rates(&self) -> Result<HashMap<String, f64>, IntegrationError> {
-        Err(IntegrationError::NotConfigured("currency_rates"))
     }
 }
 
@@ -521,8 +496,8 @@ mod tests {
     fn extract_host_parses_hosts_and_rejects_userinfo_tricks() {
         assert_eq!(extract_host("https://lrclib.net/api/search"), Some("lrclib.net"));
         assert_eq!(
-            extract_host("https://api.frankfurter.app:443/latest?from=USD"),
-            Some("api.frankfurter.app")
+            extract_host("https://generativelanguage.googleapis.com:443/v1beta/models"),
+            Some("generativelanguage.googleapis.com")
         );
         assert_eq!(extract_host("https://evil.com@lrclib.net/api"), None);
         assert_eq!(extract_host("https://"), None);
@@ -568,7 +543,7 @@ mod tests {
         fs::create_dir_all(&dir).unwrap();
 
         let empty_reg = ServiceRegistry::from_data_dir(Some(&dir));
-        assert_eq!(empty_reg.entries().len(), 6);
+        assert_eq!(empty_reg.entries().len(), 5);
         assert_eq!(empty_reg.status(ServiceId::AiGemini), Some(&ServiceStatus::Offline));
         assert_eq!(empty_reg.status(ServiceId::CalendarIcs), Some(&ServiceStatus::Offline));
 
@@ -616,10 +591,6 @@ mod tests {
             Some(&ServiceStatus::Offline)
         );
         assert_eq!(
-            reg.status(ServiceId::RatesExchange),
-            Some(&ServiceStatus::Offline)
-        );
-        assert_eq!(
             reg.status(ServiceId::CalendarIcs),
             Some(&ServiceStatus::Offline)
         );
@@ -633,13 +604,12 @@ mod tests {
     }
 
     #[test]
-    fn set_lyrics_enabled_toggles_lrclib_while_keeping_rates_and_calendar_offline() {
+    fn set_lyrics_enabled_toggles_lrclib_while_keeping_calendar_offline() {
         let mut reg = ServiceRegistry::from_data_dir(None);
         assert_eq!(reg.status(ServiceId::LyricsLrclib), Some(&ServiceStatus::Offline));
 
         reg.set_lyrics_enabled(true);
         assert_eq!(reg.status(ServiceId::LyricsLrclib), Some(&ServiceStatus::Ready));
-        assert_eq!(reg.status(ServiceId::RatesExchange), Some(&ServiceStatus::Offline));
         assert_eq!(reg.status(ServiceId::CalendarIcs), Some(&ServiceStatus::Offline));
 
         reg.refresh_from_data_dir(None);

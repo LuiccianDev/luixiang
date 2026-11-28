@@ -36,7 +36,7 @@ flowchart LR
 
 - **DPAPI storage:** `save_gemini_api_key` validates key format with `validate_api_key_format`, encrypts bytes with `CryptProtectData` (`CRYPTPROTECT_UI_FORBIDDEN`), and stores only ciphertext in `%LOCALAPPDATA%\Luixiang\ai.key`.
 - **Header-only transport:** `ask_gemini` validates `GEMINI_ENDPOINT` against `generativelanguage.googleapis.com` via `validate_https_url`, attaches the decrypted key in the `x-goog-api-key` header, and zeroizes the in-memory key buffer immediately after the request completes.
-- **Offline external traits:** `LRCLIB`, `Currency Rates`, and `Calendar .ics` remain `Offline` behind `ServiceRegistry` boundary validators until explicitly wired.
+- **Optional HTTPS integrations:** `Lyrics (LRCLIB)` is active when `lyrics=1` (default) behind `ALLOWED_LRCLIB_HOSTS` (`lrclib.net`), while `Calendar (.ics)` remains `Offline` behind `ServiceRegistry` boundary validators until explicitly wired.
 
 ## Related Documents
 

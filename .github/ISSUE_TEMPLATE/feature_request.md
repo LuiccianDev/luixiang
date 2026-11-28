@@ -28,4 +28,4 @@ Any alternative approaches or workarounds you have evaluated.
 
 ## Additional Context or References
 
-Links to relevant Microsoft Win32/WinRT documentation or `INTEGRATION_PLAN.md` phases.
+Links to relevant Microsoft Win32/WinRT documentation or [Architecture Overview](../../docs/architecture.md).
