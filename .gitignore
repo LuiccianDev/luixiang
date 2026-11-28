@@ -1,0 +1,32 @@
+# Rust build outputs & debug symbols
+target/
+**/*.rs.bk
+*.pdb
+*.exe
+*.dll
+*.lib
+
+# Generated preview screenshots
+previews/
+
+# Secrets, keys & environment files
+*.key
+*.pem
+*.pfx
+.env
+.env.*
+
+# Logs & temporary files
+*.log
+*.tmp
+*.bak
+*~
+*.swp
+*.swo
+
+# OS & IDE metadata
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/
+.idea/
