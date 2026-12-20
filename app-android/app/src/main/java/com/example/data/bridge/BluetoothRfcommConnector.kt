@@ -1,0 +1,203 @@
+package com.example.data.bridge
+
+import android.Manifest
+import android.annotation.SuppressLint
+import android.bluetooth.BluetoothAdapter
+import android.bluetooth.BluetoothManager
+import android.bluetooth.BluetoothSocket
+import android.content.Context
+import android.content.pm.PackageManager
+import android.os.Build
+import androidx.compose.runtime.Immutable
+import androidx.core.content.ContextCompat
+import com.example.data.model.BridgeConfig
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import org.json.JSONObject
+import java.io.BufferedReader
+import java.io.IOException
+import java.io.InputStream
+import java.io.InputStreamReader
+import java.io.OutputStream
+import java.nio.charset.StandardCharsets
+import java.util.UUID
+
+const val LUIXIANG_BT_SERVICE_UUID = "94f39d29-7d6d-437d-973b-fba39e49d4ee"
+
+@Immutable
+data class PairedBluetoothHost(
+    val name: String,
+    val address: String
+)
+
+class BluetoothAuthRejectedException(
+    val errorCode: String
+) : IOException("Bluetooth RFCOMM authentication rejected ($errorCode). Check Bearer token.")
+
+fun hasBluetoothConnectPermission(context: Context): Boolean {
+    return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+        ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.BLUETOOTH_CONNECT
+        ) == PackageManager.PERMISSION_GRANTED
+    } else {
+        true
+    }
+}
+
+@SuppressLint("MissingPermission")
+fun listBondedBluetoothDevices(context: Context): List<PairedBluetoothHost> {
+    if (!hasBluetoothConnectPermission(context)) return emptyList()
+    val manager = context.getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager
+    val adapter = manager?.adapter ?: return emptyList()
+    if (!adapter.isEnabled) return emptyList()
+    return runCatching {
+        adapter.bondedDevices
+            .orEmpty()
+            .map { dev ->
+                PairedBluetoothHost(
+                    name = dev.name?.trim().orEmpty().ifEmpty { dev.address },
+                    address = dev.address
+                )
+            }
+            .sortedBy { it.name.lowercase() }
+    }.getOrDefault(emptyList())
+}
+
+/**
+ * Native Android Bluetooth Classic RFCOMM (SPP) connector implementing [BridgeWebSocketConnector].
+ *
+ * Uses NDJSON framing over [BluetoothSocket] with mandatory first-frame Bearer token auth
+ * matching `rust-windows/src/bridge_server/bt_rfcomm.rs`.
+ */
+internal class BluetoothRfcommConnector(
+    private val context: Context,
+    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO
+) : BridgeWebSocketConnector {
+
+    companion object {
+        private const val BT_PING_INTERVAL_MS = 15_000L
+
+        /**
+         * Pure NDJSON + mandatory `auth` handshake session runner over arbitrary [InputStream]/[OutputStream],
+         * shared by live [BluetoothSocket] connections and deterministic JVM unit tests.
+         */
+        internal suspend fun runRfcommStreamSession(
+            input: InputStream,
+            output: OutputStream,
+            config: BridgeConfig,
+            onConnected: suspend (sendText: suspend (String) -> Boolean) -> Unit,
+            onTextMessage: (String) -> Unit,
+            pingIntervalMs: Long = BT_PING_INTERVAL_MS,
+            ioDispatcher: CoroutineDispatcher = Dispatchers.IO
+        ) = withContext(ioDispatcher) {
+            val writeMutex = Mutex()
+            val reader = BufferedReader(InputStreamReader(input, StandardCharsets.UTF_8))
+
+            suspend fun sendLine(rawJson: String): Boolean {
+                val sanitized = rawJson.replace("\r", " ").replace("\n", " ").trim()
+                if (sanitized.isEmpty()) return true
+                return writeMutex.withLock {
+                    runCatching {
+                        output.write((sanitized + "\n").toByteArray(StandardCharsets.UTF_8))
+                        output.flush()
+                        true
+                    }.getOrDefault(false)
+                }
+            }
+
+            // 1. Mandatory first-frame Bearer token handshake
+            val authPayload = JSONObject()
+                .put("type", "auth")
+                .put("token", config.authToken.trim())
+            if (!sendLine(authPayload.toString())) {
+                throw IOException("Failed to send Bluetooth RFCOMM auth frame.")
+            }
+
+            val authReplyRaw = reader.readLine()
+                ?: throw IOException("Host closed Bluetooth RFCOMM channel during authentication.")
+            val authReply = runCatching { JSONObject(authReplyRaw) }.getOrElse {
+                throw IOException("Malformed Bluetooth RFCOMM auth_ack JSON.")
+            }
+            if (authReply.optString("type") != "auth_ack" || !authReply.optBoolean("ok", false)) {
+                val err = authReply.optString("error", "UNAUTHORIZED")
+                throw BluetoothAuthRejectedException(err)
+            }
+
+            // 2. Notify DeskDeckClient (triggers v1.2 hello handshake)
+            onConnected { text -> sendLine(text) }
+
+            // 3. Background heartbeat ping loop
+            val pingScope = CoroutineScope(ioDispatcher + Job())
+            val pingJob = pingScope.launch {
+                while (isActive) {
+                    delay(pingIntervalMs)
+                    val ok = sendLine("""{"type":"ping"}""")
+                    if (!ok) break
+                }
+            }
+
+            try {
+                while (isActive) {
+                    val line = reader.readLine() ?: break
+                    val trimmed = line.trim()
+                    if (trimmed.isEmpty()) continue
+                    val type = runCatching { JSONObject(trimmed).optString("type") }.getOrNull()
+                    if (type == "pong") continue
+                    onTextMessage(trimmed)
+                }
+            } finally {
+                pingJob.cancel()
+                pingScope.cancel()
+            }
+        }
+    }
+
+    @SuppressLint("MissingPermission")
+    override suspend fun openAndListen(
+        config: BridgeConfig,
+        onConnected: suspend (sendText: suspend (String) -> Boolean) -> Unit,
+        onTextMessage: (String) -> Unit
+    ) = withContext(ioDispatcher) {
+        if (!hasBluetoothConnectPermission(context)) {
+            throw IOException("Bluetooth permission (BLUETOOTH_CONNECT) is required.")
+        }
+
+        val manager = context.getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager
+        val adapter: BluetoothAdapter = manager?.adapter
+            ?: throw IOException("Bluetooth adapter is unavailable on this device.")
+        if (!adapter.isEnabled) {
+            throw IOException("Bluetooth is turned off. Enable Bluetooth on your phone.")
+        }
+
+        val mac = BridgeEndpointValidator.normalizeBluetoothMac(config.bluetoothDeviceAddress)
+            ?: throw IOException("Invalid or missing PC Bluetooth MAC address.")
+
+        val device = adapter.getRemoteDevice(mac)
+        val uuid = UUID.fromString(LUIXIANG_BT_SERVICE_UUID)
+        val socket: BluetoothSocket = device.createRfcommSocketToServiceRecord(uuid)
+
+        try {
+            socket.connect()
+            runRfcommStreamSession(
+                input = socket.inputStream,
+                output = socket.outputStream,
+                config = config,
+                onConnected = onConnected,
+                onTextMessage = onTextMessage,
+                ioDispatcher = ioDispatcher
+            )
+        } finally {
+            runCatching { socket.close() }
+        }
+    }
+}

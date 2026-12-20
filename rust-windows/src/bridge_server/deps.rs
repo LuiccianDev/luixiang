@@ -1,0 +1,97 @@
+use super::*;
+
+/// Extension injected ONLY by the live TLS 1.3 acceptor (`WifiLanWss`) so plain TCP
+/// listeners and direct router calls always report `is_tls = false` (`AB-05`).
+#[derive(Clone, Copy, Debug)]
+pub struct TlsConnectionTag(pub bool);
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PomodoroStateSnapshot {
+    pub is_running: bool,
+    pub remaining_seconds: u32,
+    pub total_seconds: u32,
+    pub mode_label: String,
+}
+
+impl Default for PomodoroStateSnapshot {
+    fn default() -> Self {
+        Self {
+            is_running: false,
+            remaining_seconds: 25 * 60,
+            total_seconds: 25 * 60,
+            mode_label: "Focus".to_string(),
+        }
+    }
+}
+
+#[derive(Clone)]
+pub struct BridgeRuntimeDeps {
+    pub config: Arc<RwLock<PersistedAndroidBridgeConfig>>,
+    pub shell_style: Arc<RwLock<String>>,
+    pub db: Arc<Mutex<LocalDatabase>>,
+    pub approval: Arc<ApprovalCoordinator>,
+    pub outbound_tx: broadcast::Sender<String>,
+    pub stay_awake_active: Arc<AtomicBool>,
+    pub stay_awake_manager: StayAwakeManager,
+    pub media_service: MediaServiceHandle,
+    pub pomodoro_state: Arc<Mutex<PomodoroStateSnapshot>>,
+    pub prev_cpu: Arc<Mutex<Option<CpuTimesSample>>>,
+    pub active_clients: Arc<AtomicU32>,
+    pub listening: Arc<AtomicBool>,
+    pub last_now_playing: Arc<RwLock<Option<GsmtcNowPlayingDto>>>,
+    pub events: Arc<dyn BridgeEventSink>,
+    pub token_reader: Arc<dyn Fn() -> Option<Zeroizing<String>> + Send + Sync>,
+    pub certs_dir: PathBuf,
+    pub qr_session: Arc<Mutex<Option<ActiveQrSession>>>,
+    pub auth_reject_limiter: Arc<Mutex<AuthRejectAuditLimiter>>,
+}
+
+impl BridgeRuntimeDeps {
+    pub fn dpapi_token_reader() -> Arc<dyn Fn() -> Option<Zeroizing<String>> + Send + Sync> {
+        Arc::new(vault::read_bridge_token_optional)
+    }
+
+    pub(super) fn current_android_config(&self, cfg: &PersistedAndroidBridgeConfig) -> AndroidBridgeConfig {
+        AndroidBridgeConfig {
+            enabled: cfg.enabled,
+            auto_start_with_notch: cfg.auto_start_with_notch,
+            transport: cfg.transport,
+            port: cfg.port,
+            require_notch_confirm_for_power_and_kill: cfg.require_notch_confirm_for_power_and_kill,
+        }
+    }
+
+    pub(super) fn record_audit(&self, client: &str, action: &str, outcome: AuditOutcome) {
+        if let Ok(db) = self.db.lock() {
+            if let Ok(entry) = db.append_audit(CommandChannel::Android, client, action, outcome) {
+                self.events
+                    .emit_json("audit:entry_appended", serde_json::json!({ "entry": entry }));
+            }
+        }
+    }
+
+    pub(super) fn record_auth_rejected_audit(&self, client: &str, code: &str, now: Instant) {
+        let action_opt = self
+            .auth_reject_limiter
+            .lock()
+            .ok()
+            .and_then(|mut limiter| limiter.check_and_record(code, now));
+        if let Some(action) = action_opt {
+            self.record_audit(client, &action, AuditOutcome::Blocked);
+        }
+    }
+
+    pub(super) fn emit_status(&self, transport: AndroidTransportMode, port: u16, error: Option<&str>) {
+        self.events.emit_json(
+            "bridge:status_changed",
+            serde_json::json!({
+                "listening": self.listening.load(Ordering::Acquire),
+                "transport": transport,
+                "activeClients": self.active_clients.load(Ordering::Acquire),
+                "port": port,
+                "error": error,
+            }),
+        );
+    }
+}

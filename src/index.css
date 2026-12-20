@@ -1,0 +1,336 @@
+@import "tailwindcss";
+
+:root {
+  --spring: cubic-bezier(0.22, 1, 0.36, 1);
+  --font-ui: "Plus Jakarta Sans Variable", "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI Variable", "Segoe UI", sans-serif;
+  --font-mono: "JetBrains Mono Variable", "JetBrains Mono", ui-monospace, SFMono-Regular, "Cascadia Code", Consolas, monospace;
+
+  --desktop-dark: #111319;
+  --desktop-light: #e2e7f0;
+}
+
+/* 1. OLED (Pure Black) */
+[data-theme="oled"] {
+  --notch-bg: #000000;
+  --notch-ear: #000000;
+  --notch-sheen: none;
+  --notch-blur: 0px;
+  --notch-sat: 100%;
+  --notch-border: rgba(255, 255, 255, 0.11);
+  --text-1: #ffffff;
+  --text-2: #9498a3;
+  --text-3: #646976;
+  --pill-bg: rgba(255, 255, 255, 0.085);
+  --pill-hover: rgba(255, 255, 255, 0.16);
+  --row-hover: rgba(255, 255, 255, 0.055);
+  --track-bg: rgba(255, 255, 255, 0.14);
+  --accent-grad: linear-gradient(90deg, #ffffff 0%, #e5e7eb 100%);
+  --accent-solid: #818cf8;
+  --accent-pos: #34d399;
+  --accent-water: #38bdf8;
+  --accent-alert: #818cf8;
+  --accent-btn-text: #000000;
+  --gh-0: #14181f;
+  --gh-1: #0e4429;
+  --gh-2: #006d32;
+  --gh-3: #26a641;
+  --gh-4: #39d353;
+}
+
+/* 2. Liquid Glass (Moderate Single-Layer Spec: Duoasa/Liquid-Glass-Design-Spec) */
+[data-theme="liquid_glass"] {
+  --notch-bg: var(--lg-shell-tint, rgba(14, 14, 18, 0.62));
+  --notch-ear: var(--lg-shell-tint, rgba(14, 14, 18, 0.62));
+  --notch-sheen: var(
+    --lg-top-radial-highlight,
+    radial-gradient(
+      ellipse 68% 42% at 50% 0%,
+      rgba(255, 255, 255, 0.07) 0%,
+      rgba(255, 255, 255, 0.025) 52%,
+      rgba(255, 255, 255, 0) 100%
+    )
+  );
+  --notch-top-crest: var(
+    --lg-top-crest-highlight,
+    linear-gradient(
+      90deg,
+      rgba(255, 255, 255, 0) 8%,
+      rgba(255, 255, 255, 0.14) 50%,
+      rgba(255, 255, 255, 0) 92%
+    )
+  );
+  --notch-blur: var(--lg-shell-blur, 22px);
+  --notch-sat: var(--lg-shell-saturate, 145%);
+  --notch-border: rgba(255, 255, 255, 0.16);
+  --text-1: #ffffff;
+  --text-2: #a1a6b3;
+  --text-3: #6e7482;
+  --pill-bg: var(--lg-inner-card-bg, rgba(24, 24, 30, 0.72));
+  --pill-hover: rgba(38, 38, 48, 0.84);
+  --row-hover: rgba(24, 24, 30, 0.72);
+  --track-bg: rgba(255, 255, 255, 0.14);
+  --accent-grad: linear-gradient(90deg, #ffffff 0%, #e2e8f0 100%);
+  --accent-solid: #93c5fd;
+  --accent-pos: #34d399;
+  --accent-water: #38bdf8;
+  --accent-alert: #93c5fd;
+  --accent-btn-text: #090a0f;
+  --gh-0: #18181e;
+  --gh-1: #0e4429;
+  --gh-2: #006d32;
+  --gh-3: #26a641;
+  --gh-4: #39d353;
+}
+
+/* Single-layer glass discipline: never stack backdrop-filter inside internal notch cards */
+[data-theme="liquid_glass"] .notch-inner-clip [class*="backdrop-blur"] {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+
+* {
+  box-sizing: border-box;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+  padding: 0;
+}
+
+body {
+  font-family: var(--font-ui);
+  background-color: transparent;
+  color: var(--text-1);
+  overflow-x: hidden;
+  user-select: none;
+}
+
+/* Native Windows desktop overlay mode: keep full viewport transparent for desktop click-through */
+html[data-native-desktop="true"],
+html[data-native-desktop="true"] body,
+html[data-native-desktop="true"] #root {
+  background: transparent !important;
+  background-color: transparent !important;
+  overflow: hidden !important;
+}
+
+.font-mono-tech {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.tabular {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Clean custom scrollbars: razor-thin dark obsidian outside notch, stealth-hidden inside notch */
+.clean-scroll {
+  overflow-y: auto;
+}
+@supports not selector(::-webkit-scrollbar) {
+  .clean-scroll {
+    scrollbar-width: thin;
+    scrollbar-color: rgba(255, 255, 255, 0.08) transparent;
+  }
+}
+.clean-scroll::-webkit-scrollbar {
+  width: 2px;
+  height: 2px;
+}
+.clean-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+.clean-scroll::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.08);
+  border-radius: 999px;
+}
+.clean-scroll::-webkit-scrollbar-thumb:hover {
+  background: rgba(255, 255, 255, 0.16);
+}
+
+/* Inside the OLED Notch shell: hide scrollbars visually while preserving full scroll interaction */
+.notch-shell .clean-scroll,
+.notch-shell [class*="overflow-y-auto"] {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+.notch-shell .clean-scroll::-webkit-scrollbar,
+.notch-shell [class*="overflow-y-auto"]::-webkit-scrollbar {
+  display: none;
+  width: 0;
+  height: 0;
+}
+
+/* Audio Bars micro-animation */
+@keyframes barPulse {
+  0%,
+  100% {
+    transform: scaleY(0.32);
+  }
+  50% {
+    transform: scaleY(1);
+  }
+}
+
+.audio-bar {
+  width: 1.5px;
+  border-radius: 999px;
+  background: var(--text-1);
+  opacity: 0.85;
+  transform-origin: bottom;
+  animation: barPulse 1.05s ease-in-out infinite;
+}
+.audio-bars-paused .audio-bar {
+  animation-play-state: paused;
+  transform: scaleY(0.35);
+  opacity: 0.4;
+}
+
+/* Mini-Notch 5-bar symmetric centered audio equalizer */
+@keyframes miniEqPulse {
+  0%,
+  100% {
+    transform: scaleY(0.42);
+  }
+  50% {
+    transform: scaleY(1);
+  }
+}
+
+.mini-eq-bar {
+  width: 2px;
+  border-radius: 999px;
+  background: #ffffff;
+  opacity: 0.94;
+  transform-origin: center;
+  will-change: transform;
+  transform: translateZ(0);
+  animation: miniEqPulse 0.78s ease-in-out infinite;
+}
+
+@keyframes blinkCur {
+  to {
+    opacity: 0;
+  }
+}
+.stream-cursor {
+  display: inline-block;
+  width: 6px;
+  height: 13px;
+  margin-left: 3px;
+  vertical-align: -2px;
+  background: var(--accent-solid);
+  animation: blinkCur 0.8s steps(2, start) infinite;
+}
+
+@keyframes ghShimmer {
+  0% {
+    opacity: 1;
+  }
+  45% {
+    opacity: 0.28;
+  }
+  100% {
+    opacity: 1;
+  }
+}
+.gh-shimmer {
+  animation: ghShimmer 0.55s ease;
+}
+
+/* Range inputs for spring sliders & music scrubber */
+input[type="range"].studio-range {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 3px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.16);
+  cursor: pointer;
+}
+input[type="range"].studio-range::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 11px;
+  height: 11px;
+  border-radius: 999px;
+  background: #ffffff;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.45);
+}
+
+/* Progressive hover swap utilities for notch popups & rows */
+.notch-hover-swap .at-rest {
+  opacity: 1;
+  transform: translateX(0);
+  transition: opacity 0.18s var(--spring), transform 0.2s var(--spring);
+}
+.notch-hover-swap .on-hover {
+  opacity: 0;
+  transform: translateX(6px);
+  pointer-events: none;
+  transition: opacity 0.18s var(--spring), transform 0.2s var(--spring);
+}
+.notch-shell:hover .notch-hover-swap .at-rest,
+.notch-shell.force-hover .notch-hover-swap .at-rest {
+  opacity: 0;
+  transform: translateX(-4px);
+  pointer-events: none;
+}
+.notch-shell:hover .notch-hover-swap .on-hover,
+.notch-shell.force-hover .notch-hover-swap .on-hover {
+  opacity: 1;
+  transform: translateX(0);
+  pointer-events: auto;
+}
+
+.row-hover-item .row-actions {
+  opacity: 0;
+  transform: translateX(4px);
+  pointer-events: none;
+  transition: opacity 0.15s ease, transform 0.16s var(--spring);
+}
+.row-hover-item:hover .row-actions,
+.notch-shell.force-hover .row-hover-item .row-actions {
+  opacity: 1;
+  transform: translateX(0);
+  pointer-events: auto;
+}
+.row-hover-item .row-meta {
+  transition: opacity 0.14s ease;
+}
+.row-hover-item:hover .row-meta,
+.notch-shell.force-hover .row-hover-item .row-meta {
+  opacity: 0;
+  pointer-events: none;
+}
+
+/* 8px UI Grid Inspector */
+.grid-inspector-bg {
+  background-image:
+    linear-gradient(rgba(148, 163, 184, 0.16) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(148, 163, 184, 0.16) 1px, transparent 1px);
+  background-size: 8px 8px;
+}
+
+/* Strict Notch Interior Containment (zero exterior shadows, mist, or WebGL corner bleed) */
+.notch-shell {
+  box-shadow: none;
+}
+
+.notch-inner-clip {
+  overflow: hidden;
+  overflow: clip;
+  contain: layout style;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .audio-bar,
+  .mini-eq-bar,
+  .stream-cursor {
+    animation: none !important;
+  }
+}

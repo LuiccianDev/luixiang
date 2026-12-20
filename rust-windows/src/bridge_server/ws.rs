@@ -1,0 +1,248 @@
+use super::*;
+
+pub(super) async fn handle_ws_upgrade(
+    State(deps): State<BridgeRuntimeDeps>,
+    tls_tag: Option<Extension<TlsConnectionTag>>,
+    headers: HeaderMap,
+    uri: Uri,
+    ws: WebSocketUpgrade,
+) -> Response {
+    let is_tls = tls_tag.map(|Extension(t)| t.0).unwrap_or(false);
+    if let Err(resp) = authorize_http_request(&deps, &headers, &uri, is_tls).await {
+        return resp;
+    }
+
+    ws.on_upgrade(move |socket| handle_ws_connection(socket, deps))
+}
+
+struct ClientCountGuard {
+    deps: BridgeRuntimeDeps,
+}
+
+impl Drop for ClientCountGuard {
+    fn drop(&mut self) {
+        self.deps.active_clients.fetch_sub(1, Ordering::AcqRel);
+        if let Ok(cfg) = self.deps.config.try_read() {
+            self.deps.emit_status(cfg.transport, cfg.port, None);
+        }
+    }
+}
+
+pub(super) struct WsClientSessionState {
+    pub(super) client_name: String,
+    pub(super) protocol_v12: bool,
+    pub(super) hello_negotiated: bool,
+    pub(super) negotiated_caps: HashSet<String>,
+    pub(super) metrics_interval_ms: u64,
+    pub(super) last_media_json: Option<String>,
+    pub(super) last_audio_json: Option<String>,
+    pub(super) last_stay_awake: Option<StayAwakeStateSnapshot>,
+    pub(super) locally_sent_resolved: HashSet<String>,
+}
+
+impl WsClientSessionState {
+    pub(super) fn new() -> Self {
+        Self {
+            client_name: "DeskDeck-Android".to_string(),
+            protocol_v12: false,
+            hello_negotiated: false,
+            negotiated_caps: HashSet::new(),
+            metrics_interval_ms: 1000,
+            last_media_json: None,
+            last_audio_json: None,
+            last_stay_awake: None,
+            locally_sent_resolved: HashSet::new(),
+        }
+    }
+
+    pub(super) fn allows(&self, cfg: &PersistedAndroidBridgeConfig, cap: &str) -> bool {
+        self.protocol_v12
+            && self.negotiated_caps.contains(cap)
+            && cfg.capabilities.get(cap).copied().unwrap_or(false)
+    }
+}
+
+pub(super) struct InboundProcessResult {
+    pub(super) outbound_json: Vec<String>,
+    pub(super) interval_changed: bool,
+}
+
+pub(super) async fn collect_live_tick_frames(
+    deps: &BridgeRuntimeDeps,
+    session: &mut WsClientSessionState,
+) -> Vec<String> {
+    if deps.active_clients.load(Ordering::Acquire) == 0 {
+        return Vec::new();
+    }
+
+    let cfg = deps.config.read().await.clone();
+    let mut frames = Vec::new();
+
+    if session.allows(&cfg, "system_stats") {
+        let snapshot = collect_system_snapshot_json(deps).await;
+        if let Ok(json) = serde_json::to_string(&snapshot) {
+            frames.push(json);
+        }
+    }
+
+    if session.allows(&cfg, "media_lyrics") {
+        let np = deps.media_service.now_playing();
+        *deps.last_now_playing.write().await = Some(np.clone());
+        if let Some(media_json) = build_media_ws_json(&np) {
+            if session.last_media_json.as_deref() != Some(&media_json) {
+                session.last_media_json = Some(media_json.clone());
+                frames.push(media_json);
+            }
+        }
+    }
+
+    if session.allows(&cfg, "audio_mixer") {
+        let sessions = deps.media_service.audio_sessions();
+        if let Some(audio_json) = build_audio_mixer_ws_json(&sessions) {
+            if session.last_audio_json.as_deref() != Some(&audio_json) {
+                session.last_audio_json = Some(audio_json.clone());
+                frames.push(audio_json);
+            }
+        }
+    }
+
+    if session.allows(&cfg, "stay_awake_pomodoro") {
+        let snap = deps.stay_awake_manager.snapshot();
+        if session.last_stay_awake != Some(snap) {
+            session.last_stay_awake = Some(snap);
+            if let Some(json) = build_stay_awake_ws_json(snap) {
+                frames.push(json);
+            }
+        }
+    }
+
+    frames
+}
+
+async fn handle_ws_connection(socket: WebSocket, deps: BridgeRuntimeDeps) {
+    deps.active_clients.fetch_add(1, Ordering::AcqRel);
+    let current_cfg = deps.config.read().await.clone();
+    deps.emit_status(current_cfg.transport, current_cfg.port, None);
+    let _guard = ClientCountGuard { deps: deps.clone() };
+
+    let (mut sender, mut receiver) = socket.split();
+    let mut session = WsClientSessionState::new();
+    let mut outbound_rx = deps.outbound_tx.subscribe();
+    let mut outbound_open = true;
+
+    let mut metrics_ticker = tokio::time::interval_at(
+        tokio::time::Instant::now() + Duration::from_millis(800),
+        Duration::from_millis(session.metrics_interval_ms),
+    );
+    metrics_ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+
+    loop {
+        tokio::select! {
+            maybe_frame = receiver.next() => {
+                let Some(Ok(frame)) = maybe_frame else {
+                    break;
+                };
+                let text = match frame {
+                    Message::Text(t) => t,
+                    Message::Close(_) => break,
+                    Message::Ping(payload) => {
+                        let _ = sender.send(Message::Pong(payload)).await;
+                        continue;
+                    }
+                    _ => continue,
+                };
+
+                let parsed: BridgeInboundMessage = match serde_json::from_str(&text) {
+                    Ok(msg) => msg,
+                    Err(err) => {
+                        let ack = BridgeAck::failure(
+                            "unknown",
+                            "parse_error",
+                            format!("Invalid message JSON: {err}"),
+                            unix_timestamp_ms().max(0) as u64,
+                        );
+                        if let Ok(json) = serde_json::to_string(&ack) {
+                            let _ = sender.send(Message::Text(json)).await;
+                        }
+                        continue;
+                    }
+                };
+
+                let result = process_inbound_message(&deps, &mut session, parsed).await;
+                if result.interval_changed {
+                    metrics_ticker = tokio::time::interval_at(
+                        tokio::time::Instant::now() + Duration::from_millis(session.metrics_interval_ms),
+                        Duration::from_millis(session.metrics_interval_ms),
+                    );
+                    metrics_ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+                }
+                for reply in result.outbound_json {
+                    if sender.send(Message::Text(reply)).await.is_err() {
+                        return;
+                    }
+                }
+            }
+            recv_res = outbound_rx.recv(), if outbound_open => {
+                match recv_res {
+                    Ok(msg) => {
+                        let cfg = deps.config.read().await.clone();
+                        let parsed_val = serde_json::from_str::<serde_json::Value>(&msg).ok();
+                        let msg_type = parsed_val
+                            .as_ref()
+                            .and_then(|v| v.get("type"))
+                            .and_then(|v| v.as_str())
+                            .unwrap_or("");
+
+                        let required_cap = match msg_type {
+                            "agent_prompt" | "agent_prompt_resolved" => Some("agents_mirror"),
+                            "media" => Some("media_lyrics"),
+                            "audio" => Some("audio_mixer"),
+                            "notes_sync" => Some("notes_sync"),
+                            "stay_awake" | "pomodoro" => Some("stay_awake_pomodoro"),
+                            "notch_control" => Some("notch_controls"),
+                            _ => None,
+                        };
+                        if let Some(cap) = required_cap {
+                            if !session.allows(&cfg, cap) {
+                                continue;
+                            }
+                        } else if !session.hello_negotiated {
+                            continue;
+                        }
+
+                        if msg_type == "agent_prompt_resolved" {
+                            if let Some(pid) = parsed_val
+                                .as_ref()
+                                .and_then(|v| v.get("promptId"))
+                                .and_then(|v| v.as_str())
+                            {
+                                if session.locally_sent_resolved.remove(pid) {
+                                    continue;
+                                }
+                            }
+                        }
+                        if msg_type == "media" {
+                            session.last_media_json = Some(msg.clone());
+                        } else if msg_type == "audio" {
+                            session.last_audio_json = Some(msg.clone());
+                        }
+                        if sender.send(Message::Text(msg)).await.is_err() {
+                            return;
+                        }
+                    }
+                    Err(broadcast::error::RecvError::Lagged(_)) => continue,
+                    Err(broadcast::error::RecvError::Closed) => {
+                        outbound_open = false;
+                    }
+                }
+            }
+            _ = metrics_ticker.tick() => {
+                for frame in collect_live_tick_frames(&deps, &mut session).await {
+                    if sender.send(Message::Text(frame)).await.is_err() {
+                        return;
+                    }
+                }
+            }
+        }
+    }
+}
