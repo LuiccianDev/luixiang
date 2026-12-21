@@ -116,6 +116,52 @@ fun HomeLightPreview() {
     }
 }
 
+@Preview(name = "Home Dark Landscape", showBackground = true, widthDp = 915, heightDp = 412)
+@Composable
+fun HomeDarkLandscapePreview() {
+    DeskDeckTheme(darkTheme = true) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .oledAmbientDuotoneBackground(isDark = true)
+        ) {
+            HomeOverviewPage(
+                state = DeskUiState(),
+                onPlayPause = {},
+                onNext = {},
+                onPrevious = {},
+                onSeek = {},
+                onVolumeChange = {},
+                onToggleMute = {},
+                onOpenSettings = {}
+            )
+        }
+    }
+}
+
+@Preview(name = "Home Light Landscape", showBackground = true, widthDp = 915, heightDp = 412)
+@Composable
+fun HomeLightLandscapePreview() {
+    DeskDeckTheme(darkTheme = false) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .oledAmbientDuotoneBackground(isDark = false)
+        ) {
+            HomeOverviewPage(
+                state = DeskUiState(),
+                onPlayPause = {},
+                onNext = {},
+                onPrevious = {},
+                onSeek = {},
+                onVolumeChange = {},
+                onToggleMute = {},
+                onOpenSettings = {}
+            )
+        }
+    }
+}
+
 @Preview(name = "Settings Display Light", showBackground = true, widthDp = 412, heightDp = 915)
 @Composable
 fun SettingsDisplayLightPreview() {
