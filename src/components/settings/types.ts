@@ -494,7 +494,7 @@ export const PRODUCT_INFO_ROWS: Array<{
 }> = [
   {
     label: 'Desarrollador',
-    value: 'Luiccian Studio',
+    value: 'Luixiang Studio',
     labelKey: 'settings.about.row.developer',
     valueKey: 'settings.about.row.developerVal',
   },

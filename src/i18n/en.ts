@@ -1211,7 +1211,7 @@ export const EN_MESSAGES = {
   'settings.about.appInfo.title': 'Application info',
   'settings.about.appInfo.subtitle': 'Version, compatibility, and license details.',
   'settings.about.row.developer': 'Developer',
-  'settings.about.row.developerVal': 'Luiccian Studio',
+  'settings.about.row.developerVal': 'Luixiang Studio',
   'settings.about.row.version': 'Version',
   'settings.about.row.build': 'Build',
   'settings.about.row.buildVal': '2026.12 · Stable Channel',

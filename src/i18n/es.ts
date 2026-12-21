@@ -1244,7 +1244,7 @@ export const ES_MESSAGES: Record<TranslationKey, string> = {
   'settings.about.appInfo.title': 'Información de la aplicación',
   'settings.about.appInfo.subtitle': 'Versión, compatibilidad y detalles de licencia.',
   'settings.about.row.developer': 'Desarrollador',
-  'settings.about.row.developerVal': 'Luiccian Studio',
+  'settings.about.row.developerVal': 'Luixiang Studio',
   'settings.about.row.version': 'Versión',
   'settings.about.row.build': 'Compilación',
   'settings.about.row.buildVal': '2026.12 · Canal Estable',

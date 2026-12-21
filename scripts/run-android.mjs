@@ -46,7 +46,7 @@ function resolveApplicationId() {
     const match = text.match(/applicationId\s*=\s*"([^"]+)"/);
     if (match?.[1]) return match[1];
   }
-  return 'com.aistudio.deskdeck.vqmrxp';
+  return 'com.luixiang.deskdeck';
 }
 
 function ensureDebugKeystore() {
