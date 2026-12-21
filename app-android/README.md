@@ -23,7 +23,7 @@ Cuando no hay PC conectado, opera en modo local en espera (reloj, notas locales,
 
 ## Páginas Sincronizadas
 
-`DeskPageStateDiff.kt` publica **8 páginas activas sincronizadas** en el `HorizontalPager` (el enum `DeskPageId` conserva `PRODUCTIVITY` como 9º valor filtrado del pager):
+`DeskPageStateDiff.kt` publica **9 páginas activas sincronizadas** en el `HorizontalPager` (el enum `DeskPageId` conserva `PRODUCTIVITY` como 10º valor filtrado del pager):
 
 | # | `DeskPageId` | Página | Función principal |
 | :-: | :--- | :--- | :--- |
@@ -32,9 +32,10 @@ Cuando no hay PC conectado, opera en modo local en espera (reloj, notas locales,
 | 3 | `TELEMETRY_DASHBOARD` | **Live Charts** | Medidores de arco **240°** a 60 fps (CPU, RAM, GPU) con marca >85 %, gráficas históricas y umbrales (`system_stats`). |
 | 4 | `DECK_GAUGES` | **Control Deck** | Perfiles de macros (*Work*, *Gaming*, *Streaming*) y acuses `ack` correlacionados (`action`). |
 | 5 | `PC_CONTROLS` | **PC Controls & Audio** | Mezclador WASAPI por aplicación, nivel/silencio de micrófono (`audio_mixer`), brillo y acciones de energía. |
-| 6 | `AGENTS_NOTCH` | **Agents & Notch** | Tarjetas en vivo para aprobar/rechazar herramientas MCP (`agents_mirror`), acciones del Notch (`notch_controls`) y recepción desde **Compartir (`ACTION_SEND`)** → Estante. |
-| 7 | `STAY_AWAKE` | **Stay Awake** | Dial Keep-Awake y temporizador Pomodoro sincronizados (`stay_awake_pomodoro`). |
-| 8 | `NOTES` | **Notes** | Notas rápidas fijadas y sincronizadas bidireccionalmente con SQLite en Windows (`notes_sync`). |
+| 6 | `AGENTS_NOTCH` | **Agents** | Tarjetas en vivo para aprobar/rechazar herramientas MCP y lista de sesiones activas (`agents_mirror`). |
+| 7 | `NOTCH_CONTROLS` | **Notch & Shelf** | Acciones rápidas del Notch (`notch_controls`) y envío directo / **Compartir (`ACTION_SEND`)** → Estante. |
+| 8 | `STAY_AWAKE` | **Stay Awake** | Dial Keep-Awake y temporizador Pomodoro sincronizados (`stay_awake_pomodoro`). |
+| 9 | `NOTES` | **Notes** | Notas rápidas fijadas y sincronizadas bidireccionalmente con SQLite en Windows (`notes_sync`). |
 
 Integra tema dual (**Claro Ivory** y **Oscuro OLED**) con fondo ambiental AGSL y cambio de idioma en vivo (**Sistema / English / Español**) sin recrear `MainActivity`.
 

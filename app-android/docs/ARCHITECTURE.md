@@ -23,7 +23,7 @@ Este documento describe la arquitectura en capas de **DeskDeck (Android)**, sus 
 │   ├─ observa DeskViewModel.bridgeSettingsState (cambios lentos)           │
 │   ├─ observa HostTelemetryViewModel.settingsState (normalizado, sin 1 s)  │
 │   ├─ desenfoque/escala modal estrictamente en graphicsLayer (fase dibujo) │
-│   ├─ HorizontalPager (8 páginas 1:1 · beyondViewportPageCount = 0)        │
+│   ├─ HorizontalPager (9 páginas 1:1 · beyondViewportPageCount = 0)        │
 │   │   ├─ DeskPageSlots (DeskStatePageSlot · DashboardScreen)              │
 │   │   └─ ui/pages/ (vistas modulares por página) + ui/components/         │
 │   ├─ PagerBottomDock + FeedbackBannerOverlay                              │

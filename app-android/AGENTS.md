@@ -13,7 +13,7 @@ Contexto arquitectónico, decisiones clave e invariantes de **Luixiang Android**
 MainActivity (appearanceState, LocaleContextHelper, ACTION_SEND)
  └── DeskDeckTheme (Animatable único 240 ms)
       └── DeskDeckApp (bridgeSettingsState + settingsState normalizado)
-           └── HorizontalPager (8 páginas activas en DeskPageStateDiff)
+           └── HorizontalPager (9 páginas activas en DeskPageStateDiff)
                 ├── DeskViewModel (+ coordinadores) ──▶ DeskPreferencesRepository (singleton) + SecureTokenVault
                 └── HostTelemetryViewModel / HostMonitorService ──▶ HostTelemetryRepository ◀── DeskDeckClient / BluetoothRfcommConnector
 ```
@@ -27,7 +27,7 @@ MainActivity (appearanceState, LocaleContextHelper, ACTION_SEND)
 - **Por qué DataStore, Moshi y Keystore tienen restricciones estrictas de hilo e instancia:** Dos instancias de DataStore sobre el mismo archivo provocan excepción en runtime, la reflexión de Moshi (`KotlinJsonAdapterFactory`) penaliza arranque/frames y los IPC de Android Keystore bloquean el hilo principal (ANR). Por ello `DeskPreferencesRepository` es singleton, Moshi usa únicamente codegen KSP (`@JsonClass(generateAdapter = true)`), toda lectura/escritura corre en `Dispatchers.IO`, `SecureTokenVault` cachea en memoria y `BridgeOkHttpFactory` reutiliza un `sharedBaseClient`.
 - **Por qué la batería y los relojes se suspenden por evento/ciclo de vida:** El `BroadcastReceiver` de `ACTION_BATTERY_CHANGED`, `collectLatest` en el cronómetro (`0` despertares en pausa) y `setAppForeground(isForeground)` en `DeskClockAndTimersCoordinator` evitan despertar la CPU en segundo plano cuando no hay conexión ni temporizadores activos.
 - **Por qué `Canvas` memoriza trazos y `LiveLyricsPanel` evita `LazyColumn` anidado:** En `UtilizationArcGauge`, `CircularRingGauge`, `SparklineAreaChart` y `RealtimeTelemetryLineChartCard`, memorizar `Path`/`Stroke`/`PathEffect` y leer valores animados dentro de `DrawScope` elimina asignaciones por fotograma y mantiene 60 fps. En retrato, `LiveLyricsPanel` usa un `Column` ligero dentro de `verticalScroll` para no violar las restricciones de scroll anidado de Compose.
-- **Por qué `DeskPageId` tiene 9 entradas pero el pager muestra 8:** `DeskPageId` conserva `PRODUCTIVITY` por compatibilidad de preferencias guardadas, mientras `computeActivePages` en `DeskPageStateDiff.kt` lo filtra y habilita las **8 páginas sincronizadas 1:1** con `enabledCapabilities` negociadas en `hello_ack`.
+- **Por qué `DeskPageId` tiene 10 entradas pero el pager muestra 9:** `DeskPageId` conserva `PRODUCTIVITY` por compatibilidad de preferencias guardadas, mientras `computeActivePages` en `DeskPageStateDiff.kt` lo filtra y habilita las **9 páginas sincronizadas 1:1** (`AGENTS_NOTCH` para Agentes y `NOTCH_CONTROLS` para Notch y Shelf) con `enabledCapabilities` negociadas en `hello_ack`.
 
 ---
 

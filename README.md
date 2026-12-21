@@ -52,7 +52,7 @@ flowchart LR
 
   subgraph AND["Android: DeskDeck (app-android/)"]
     CLIENT["DeskDeckClient + HostMonitorService\nKtor 3.1.2 · Keystore AES-256-GCM"]
-    COMPOSE["Jetpack Compose Material 3\n8 paginas 1:1 · Arcos 240° 60 fps"]
+    COMPOSE["Jetpack Compose Material 3\n9 paginas 1:1 · Arcos 240° 60 fps"]
     CLIENT <--> COMPOSE
   end
 

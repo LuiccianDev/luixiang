@@ -34,7 +34,7 @@ Visión arquitectónica de **Luixiang** (**v0.1.0**): cómo interactúan la capa
 ┌──────────────────▼──────────────────┐ ┌──────────────▼─────────────────────┐
 │   DESKDECK ANDROID (app-android/)   │ │      CLIENTES MCP LOCALES          │
 │  Kotlin 2.4 + Compose + Ktor 3.1    │ │  Claude Desktop · Claude Code      │
-│  Protocolo v1.2 (8 páginas 1:1)     │ │  Cursor · Codex · Antigravity      │
+│  Protocolo v1.2 (9 páginas 1:1)     │ │  Cursor · Codex · Antigravity      │
 └─────────────────────────────────────┘ └────────────────────────────────────┘
 ```
 

@@ -10,10 +10,19 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 
 - Documentos de gobernanza raíz: `CHANGELOG.md`, `CONTRIBUTING.md` y `SECURITY.md`.
 - Badges de versión, plataformas, stack y licencia en `README.md`.
+- Página independiente `Notch y Shelf` (`DeskPageId.NOTCH_CONTROLS`) separada de `Agentes` (`DeskPageId.AGENTS_NOTCH`) en Android con migración automática en `DeskPreferencesRepository`.
+- Previsualizaciones `@Preview` en `LuixiangPreviews.kt` cubriendo las 9 páginas activas (vertical y horizontal, oscuro y claro).
 
 ### Changed
 
 - `README.md` reorganizado con estructura unificada sin secciones de subproyectos ni referencias redundantes.
+- Fondo Dark OLED en Android actualizado a degradado perla rosado luminoso (`#FDF0F3` → `#000000`) con tinta oscura en cabecera superior y reloj/fecha.
+- Limpieza visual en Android: cabecera `LUIXIANG` e ícono transparente `Tune` en `Home`, eliminación de sliders de volumen duplicados en `Home` (vertical y horizontal) y `Music`, eliminación de `← Overview`, badge `SPOTIFY` en `Music`, banner redundante en `Control Deck` y anillo de cuota `34%` (`QuotaRingCard`).
+
+### Fixed
+
+- Badge `STOPPED` en una sola línea y botón de ajustes solo con ícono `Tune` en `Live Charts`.
+- Alias `"pause"` añadido en `MaterialIconCatalog.kt` para mostrar el ícono de pausa en `Media Playback` dentro de `Control Deck`.
 
 ---
 
