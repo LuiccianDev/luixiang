@@ -1,4 +1,4 @@
-# AGENTS.md — Guía de Ingeniería para Luixiang Monorepo
+# AGENTS.md — Guía de Ingeniería para Luixiang
 
 Contexto arquitectónico, decisiones clave e invariantes de **Luixiang** para razonar con precisión sobre cualquier cambio. Para reglas específicas del cliente Android, consulta [`app-android/AGENTS.md`](./app-android/AGENTS.md).
 
@@ -52,17 +52,17 @@ Toda modificación de seguridad debe alinearse con [`docs/SECURITY_AND_VAULT.md`
 - **Puerta de calidad antes de cerrar cambios:**
 
 ```powershell
-# Frontend TypeScript (56 tests: 39 engine + 17 connections)
+# Frontend TypeScript (engine + connections)
 npm run lint
 npx tsc --noEmit --noUnusedLocals --noUnusedParameters
 npm run test
 npm run build
 
-# Host Nativo Rust (102 pruebas declaradas: 98 lib + 4 luixiang_mcp)
+# Host Nativo Rust (lib + luixiang_mcp)
 npm run rust:check
 npm run rust:test
 
-# Si se modifica app-android/ (107 pruebas @Test en 17 suites JVM)
+# Si se modifica app-android/ (tests JVM/Robolectric)
 npm run android:test
 ```
 

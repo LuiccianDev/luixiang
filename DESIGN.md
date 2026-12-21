@@ -127,7 +127,7 @@ Regla **2 + 1** (una familia UI geométrica y una monospace técnica):
   - `SegmentedControl`: `30px` de alto, `rounded-[9px]`, fondo `white/[0.06]`, opción activa `bg-white text-black` siempre en una sola línea.
   - `SliderRow`: Carril fino de `3px` (`.studio-range`) + lectura numérica tabular de ancho fijo (`w-12`).
 - **Conexiones minimalistas de producción (`ConnectionsTab.tsx` + `connections/`):**
-  - Exactamente **3 sub-pestañas** en control segmentado limpio: **Bóveda IA**, **Android Bridge** y **MCP y Agentes** (prohibido reintroducir pestañas *Sandbox* o simuladores en producción).
+  - Exactamente **4 sub-pestañas** en control segmentado limpio: **Bóveda IA** (`AI Vault`), **Android Bridge**, **MCP y Agentes** (`MCP & Agents`) y **Actividad** (`Activity`, auditoría sin payloads `0 B`) — prohibido reintroducir pestañas *Sandbox* o simuladores en producción.
   - **Tabla de auditoría sin payloads (`0 B`):** Usa `table-fixed` con anchos explícitos de columna (`Hora`, `Canal`, `Cliente`, `Acción`, `Resultado`) y truncado seguro (`truncate`) para evitar cualquier solapamiento de texto o desbordamiento horizontal.
 - **Vistas previas fieles al escritorio real:**
   - **Ojos y Gestos (`EyesTab.tsx` + `EyesPreviewWebGLAura.tsx`):** Renderiza el fondo de escritorio activo real (`top center / cover`), scrim oscuro inferior (`from-black/90 via-black/58 to-transparent`), silueta OLED de Notch (con orejas cóncavas) o Isla Flotante y el aura fluida WebGL reactiva en vivo detrás de `<ExpressiveNotchEyes />`.
@@ -145,7 +145,7 @@ Regla **2 + 1** (una familia UI geométrica y una monospace técnica):
 - **Disciplina GPU y cero reflows por frame:** Todo canvas WebGL/2D (incluido `SettingsAmbientCanvas`) obtiene sus dimensiones mediante `ResizeObserver` en lugar de consultar `getBoundingClientRect()` dentro de `requestAnimationFrame`, y pausa su renderizado cuando la pestaña/ventana entra en estado oculto (`document.hidden`).
 
 ### 6.2 Ojos Expresivos del Notch en Reposo (`src/engine/eyes.ts`, `src/components/MiniNotch.tsx`, `src/components/ExpressiveEyes.tsx`)
-- 5 gestos configurables individualmente: **Guiño y parpadeo doble** (`wink`), **Felices arqueados `^ ^`** (`happy`), **Mirada curiosa con inclinación** (`curious`), **Somnolientos tras inactividad** (`sleepy`) y **Brillo estelar `✦`** (`starry`).
+- 5 gestos configurables individualmente: **Guiño y parpadeo doble** (`wink`), **Felices arqueados `^ ^`** (`happy`), **Mirada curiosa con inclinación** (`curious`), **Somnolientos tras inactividad** (`sleepy`) y **Brillo estelar** (`starry`).
 - 3 perfiles de personalidad (`calm`, `balanced`, `playful`) + seguimiento sutil al puntero + modo silencioso automático cuando el Notch Lateral está en enfoque `silent` o `sleep`.
 
 ### 6.3 Ciclo de Vida de Animaciones (`LiveActivityPresentationPhase`)

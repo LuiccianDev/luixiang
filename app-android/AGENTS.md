@@ -1,6 +1,6 @@
 # AGENTS.md — Guía de Ingeniería para DeskDeck (`app-android/`)
 
-Contexto arquitectónico, decisiones clave e invariantes de **DeskDeck Android** dentro del [monorepo Luixiang](../README.md) para razonar con precisión sobre cualquier cambio en Kotlin, Compose y Ktor.
+Contexto arquitectónico, decisiones clave e invariantes de **Luixiang Android** (DeskDeck) dentro de [Luixiang](../README.md) para razonar con precisión sobre cualquier cambio en Kotlin, Compose y Ktor.
 
 ---
 
@@ -44,7 +44,7 @@ MainActivity (appearanceState, LocaleContextHelper, ACTION_SEND)
   - Toda prueba automatizada corre en JVM local (`app/src/test/java/com/example/`) usando `@Config(sdk = [36])` en clases Robolectric:
 
 ```powershell
-# Desde la raíz del monorepo (o .\gradlew.bat dentro de app-android/)
-npm run android:test    # 107 pruebas @Test en 17 suites JVM/Robolectric
+# Desde la raíz del proyecto (o .\gradlew.bat dentro de app-android/)
+npm run android:test    # Pruebas JVM/Robolectric sin emulador
 npm run android:build   # Compilación APK de depuración
 ```

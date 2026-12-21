@@ -31,10 +31,10 @@ Guía oficial para compilar, empaquetar, firmar y distribuir **Luixiang Desktop 
 
 ## 2. Compilación de Producción y Generación de Instaladores (MSI / NSIS)
 
-Desde la raíz del monorepo (`luixiang`):
+Desde la raíz del proyecto (`luixiang`):
 
 ```powershell
-# 1. Puerta de calidad previa (tipos + 56 tests TS + 102 tests Rust declarados)
+# 1. Puerta de calidad previa (tipos + tests TS + tests Rust)
 npm ci
 npm run lint
 npm run test

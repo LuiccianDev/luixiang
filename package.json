@@ -2,7 +2,7 @@
   "name": "luixiang",
   "private": true,
   "version": "0.1.0",
-  "description": "Luixiang monorepo: Windows Dynamic Notch & Floating Island Studio (Tauri v2 + Rust + React 19) with DeskDeck Android companion.",
+  "description": "Luixiang: Windows Dynamic Notch & Floating Island Studio (Tauri v2 + Rust + React 19) with DeskDeck Android companion.",
   "license": "MIT",
   "author": "LuiccianDev",
   "repository": {

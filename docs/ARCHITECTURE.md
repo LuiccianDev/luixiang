@@ -1,6 +1,6 @@
 # ARCHITECTURE.md — Arquitectura Técnica de Luixiang Desktop Notch Studio
 
-Visión arquitectónica del monorepo **Luixiang** (**v0.1.0**): cómo interactúan la capa web React/TypeScript (`src/` + Vite 8 en `vite.config.ts`), el host nativo Tauri v2 + Win32 en Rust ([`../rust-windows/`](../rust-windows/README.md)), el servidor MCP local (`luixiang-mcp.exe`) y el cliente Android integrado ([`../app-android/`](../app-android/README.md)).
+Visión arquitectónica de **Luixiang** (**v0.1.0**): cómo interactúan la capa web React/TypeScript (`src/` + Vite 8 en `vite.config.ts`), el host nativo Tauri v2 + Win32 en Rust ([`../rust-windows/`](../rust-windows/README.md)), el servidor MCP local (`luixiang-mcp.exe`) y el cliente Android integrado ([`../app-android/`](../app-android/README.md)).
 
 ---
 

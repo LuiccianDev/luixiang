@@ -1,6 +1,6 @@
 # ANDROID_CONNECTION_GUIDE.md — Guía de Conexión y Seguridad (Windows ↔ DeskDeck Android)
 
-Guía operativa y fuente única en el monorepo para conectar **Luixiang Desktop Notch Studio** (Windows 10/11) con **DeskDeck Android** ([`../app-android/`](../app-android/README.md)) por **cable USB (`adb reverse`)**, **Wi-Fi LAN cifrado (WSS / TLS 1.3)** o **Bluetooth Classic RFCOMM (SPP)**, incluyendo la configuración del **Firewall de Windows en perfil Privado** y el diagnóstico de errores.
+Guía operativa y fuente única del proyecto para conectar **Luixiang Desktop Notch Studio** (Windows 10/11) con **DeskDeck Android** ([`../app-android/`](../app-android/README.md)) por **cable USB (`adb reverse`)**, **Wi-Fi LAN cifrado (WSS / TLS 1.3)** o **Bluetooth Classic RFCOMM (SPP)**, incluyendo la configuración del **Firewall de Windows en perfil Privado** y el diagnóstico de errores.
 
 > Para el esquema exacto de mensajes JSON, eventos y endpoints REST/WS del protocolo v1.2, consulta [`../app-android/docs/BRIDGE_PROTOCOL.md`](../app-android/docs/BRIDGE_PROTOCOL.md). Para el modelo criptográfico completo, consulta [`SECURITY_AND_VAULT.md`](./SECURITY_AND_VAULT.md).
 
@@ -99,7 +99,7 @@ Durante el desarrollo local, cada compilación en `rust-windows\target\debug\` (
 
 1. Conecta el teléfono por cable USB con **Depuración USB** activada.
 2. En Windows (`Luixiang Desktop › Configuración › Conexiones › Puente Android`), selecciona el transporte **USB (ADB)**.
-3. Desde la raíz del monorepo (no requiere Administrador), crea el túnel inverso:
+3. Desde la raíz del proyecto (no requiere Administrador), crea el túnel inverso:
    ```powershell
    npm run android:adb-reverse
    ```
