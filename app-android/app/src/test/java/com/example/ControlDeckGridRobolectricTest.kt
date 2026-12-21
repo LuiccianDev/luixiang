@@ -81,14 +81,7 @@ class ControlDeckGridRobolectricTest {
         composeRule.waitForIdle()
 
         composeRule.onNode(hasTestTag("control_deck_grid")).assertIsDisplayed()
-        composeRule.onNode(hasTestTag("control_deck_status_banner")).assertIsDisplayed()
-        composeRule.onNode(hasTestTag("control_deck_ack_badge")).assertIsDisplayed()
-        composeRule.onNode(hasTestTag("control_deck_reconnect_strip")).assertIsDisplayed()
-
-        // Tap Retry Now in the reconnect banner
-        composeRule.onNode(hasTestTag("control_deck_retry_btn")).performClick()
-        composeRule.waitForIdle()
-        assertTrue(triggered.contains(DeskCommandTrigger.RetryReconnect))
+        composeRule.onNode(hasTestTag("control_deck_status_banner")).assertDoesNotExist()
 
         // Compact 1-span Media Playback toggle replaces duplicate 2-span media player card
         composeRule.onNode(hasTestTag("control_card_media_transport")).assertDoesNotExist()
@@ -186,8 +179,8 @@ class ControlDeckGridRobolectricTest {
         }
         composeRule.waitForIdle()
 
-        // Status header renders without duplicated telemetry gauges
-        composeRule.onNode(hasTestTag("control_deck_status_banner")).assertIsDisplayed()
+        // Status header removed along with duplicated telemetry gauges
+        composeRule.onNode(hasTestTag("control_deck_status_banner")).assertDoesNotExist()
         composeRule.onNode(hasTestTag("control_deck_gauge_strip")).assertDoesNotExist()
         composeRule.onNode(hasTestTag("gauge_card_cpu")).assertDoesNotExist()
 

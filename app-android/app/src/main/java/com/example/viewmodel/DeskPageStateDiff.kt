@@ -23,10 +23,8 @@ internal fun computeActivePages(
     val filtered = selected.filter { page ->
         if (!page.isV12Feature) return@filter true
         when (page) {
-            DeskPageId.AGENTS_NOTCH -> {
-                hasCapability(BridgeCapabilities.AGENTS_MIRROR) ||
-                    hasCapability(BridgeCapabilities.NOTCH_CONTROLS)
-            }
+            DeskPageId.AGENTS_NOTCH -> hasCapability(BridgeCapabilities.AGENTS_MIRROR)
+            DeskPageId.NOTCH_CONTROLS -> hasCapability(BridgeCapabilities.NOTCH_CONTROLS)
             DeskPageId.STAY_AWAKE -> hasCapability(BridgeCapabilities.STAY_AWAKE_POMODORO)
             DeskPageId.NOTES -> hasCapability(BridgeCapabilities.NOTES_SYNC)
             else -> true
@@ -93,15 +91,18 @@ internal fun areUiStatesEquivalentForPage(
 
         DeskPageId.AGENTS_NOTCH -> {
             old.agentPrompts == new.agentPrompts &&
-                old.notchStyle == new.notchStyle &&
-                old.config.pcName == new.config.pcName &&
                 old.connectionStatus == new.connectionStatus &&
                 old.negotiatedProtocolVersion == new.negotiatedProtocolVersion &&
                 old.enabledCapabilities == new.enabledCapabilities &&
-                old.sessions == new.sessions &&
-                old.sessionQuotaPercent == new.sessionQuotaPercent &&
-                old.sessionQuotaLabel == new.sessionQuotaLabel &&
-                old.sessionQuotaReset == new.sessionQuotaReset
+                old.sessions == new.sessions
+        }
+
+        DeskPageId.NOTCH_CONTROLS -> {
+            old.notchStyle == new.notchStyle &&
+                old.config.pcName == new.config.pcName &&
+                old.connectionStatus == new.connectionStatus &&
+                old.negotiatedProtocolVersion == new.negotiatedProtocolVersion &&
+                old.enabledCapabilities == new.enabledCapabilities
         }
 
         DeskPageId.STAY_AWAKE -> {

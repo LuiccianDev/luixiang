@@ -97,6 +97,8 @@ import com.example.ui.theme.DeskSpace
 import com.example.ui.theme.DeskSurfaceElevated
 import com.example.ui.theme.DeskSurfacePill
 import com.example.ui.theme.DeskTextMuted
+import com.example.ui.theme.LightDeskTextPrimary
+import com.example.ui.theme.LightDeskTextSecondary
 import com.example.ui.theme.DeskTextPrimary
 import com.example.ui.theme.DeskTextSecondary
 import com.example.ui.theme.IsDeskDarkTheme
@@ -168,7 +170,7 @@ fun DigitalClockWeatherBlock(
                 fontWeight = FontWeight.Light,
                 fontSize = timeSize,
                 lineHeight = timeSize,
-                color = DeskTextPrimary,
+                color = LightDeskTextPrimary,
                 letterSpacing = (-2.2).sp
             )
             Text(
@@ -177,7 +179,7 @@ fun DigitalClockWeatherBlock(
                 fontWeight = FontWeight.Light,
                 fontSize = timeSize,
                 lineHeight = timeSize,
-                color = DeskTextMuted,
+                color = LightDeskTextSecondary.copy(alpha = 0.65f),
                 modifier = Modifier.padding(horizontal = 2.dp)
             )
             Text(
@@ -186,7 +188,7 @@ fun DigitalClockWeatherBlock(
                 fontWeight = FontWeight.Light,
                 fontSize = timeSize,
                 lineHeight = timeSize,
-                color = DeskTextPrimary,
+                color = LightDeskTextPrimary,
                 letterSpacing = (-2.2).sp
             )
             Spacer(modifier = Modifier.width(5.dp))
@@ -195,7 +197,7 @@ fun DigitalClockWeatherBlock(
                 fontFamily = JetBrainsMono,
                 fontWeight = FontWeight.Normal,
                 fontSize = secSize,
-                color = DeskTextSecondary,
+                color = LightDeskTextSecondary,
                 modifier = Modifier.padding(top = if (compactHeight) 4.dp else 6.dp)
             )
         }
@@ -207,7 +209,7 @@ fun DigitalClockWeatherBlock(
                 fontSize = if (compactHeight) 12.sp else if (compact) 13.5.sp else 15.sp,
                 fontWeight = FontWeight.Medium
             ),
-            color = DeskTextSecondary,
+            color = LightDeskTextSecondary,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )
@@ -552,59 +554,6 @@ fun MediaControllerCard(
                             }
                         }
                     }
-
-                    Spacer(modifier = Modifier.height(10.dp))
-                    Surface(
-                        color = OledGlassControl,
-                        border = BorderStroke(0.75.dp, OledGlassBorder),
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 8.dp, vertical = 2.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            IconButton(
-                                onClick = onToggleMute,
-                                modifier = Modifier
-                                    .size(36.dp)
-                                    .testTag("media_mute_button")
-                            ) {
-                                Icon(
-                                    imageVector = if (media.isMuted || media.volume == 0)
-                                        Icons.AutoMirrored.Rounded.VolumeOff else Icons.AutoMirrored.Rounded.VolumeUp,
-                                    contentDescription = stringResource(R.string.cd_volume_icon),
-                                    tint = if (media.isMuted) AccentCoral else DeskTextSecondary,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                            }
-
-                            Slider(
-                                value = if (media.isMuted) 0f else media.volume.toFloat(),
-                                onValueChange = { onVolumeChange(it.toInt()) },
-                                valueRange = 0f..100f,
-                                colors = SliderDefaults.colors(
-                                    thumbColor = if (IsDeskDarkTheme) OledTelemetryPlatinum else DeskTextSecondary,
-                                    activeTrackColor = if (IsDeskDarkTheme) OledTelemetryPlatinum else DeskTextSecondary,
-                                    inactiveTrackColor = OledGlassBorder
-                                ),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .height(26.dp)
-                                    .testTag("media_volume_slider")
-                            )
-
-                            Text(
-                                text = "${if (media.isMuted) 0 else media.volume}%",
-                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.5.sp),
-                                color = DeskTextSecondary,
-                                modifier = Modifier.width(30.dp)
-                            )
-                        }
-                    }
                 } else {
                     val prevNextSize = if (sleekTwoPane) 30.dp else 36.dp
                     val playSize = if (sleekTwoPane) 34.dp else 40.dp
@@ -614,7 +563,7 @@ fun MediaControllerCard(
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(if (sleekTwoPane) 5.dp else 7.dp)
+                        horizontalArrangement = Arrangement.spacedBy(if (sleekTwoPane) 10.dp else 14.dp, Alignment.CenterHorizontally)
                     ) {
                         Surface(
                             onClick = onPrevious,
@@ -670,47 +619,6 @@ fun MediaControllerCard(
                                 )
                             }
                         }
-
-                        Spacer(modifier = Modifier.width(2.dp))
-
-                        IconButton(
-                            onClick = onToggleMute,
-                            modifier = Modifier
-                                .size(if (sleekTwoPane) 28.dp else 34.dp)
-                                .testTag("media_mute_button")
-                        ) {
-                            Icon(
-                                imageVector = if (media.isMuted || media.volume == 0)
-                                    Icons.AutoMirrored.Rounded.VolumeOff else Icons.AutoMirrored.Rounded.VolumeUp,
-                                contentDescription = stringResource(R.string.cd_volume_icon),
-                                tint = if (media.isMuted) AccentCoral else DeskTextSecondary,
-                                modifier = Modifier.size(if (sleekTwoPane) 16.dp else 18.dp)
-                            )
-                        }
-
-                        Slider(
-                            value = if (media.isMuted) 0f else media.volume.toFloat(),
-                            onValueChange = { onVolumeChange(it.toInt()) },
-                            valueRange = 0f..100f,
-                            colors = SliderDefaults.colors(
-                                thumbColor = if (IsDeskDarkTheme) OledTelemetryPlatinum else DeskTextSecondary,
-                                activeTrackColor = if (IsDeskDarkTheme) OledTelemetryPlatinum else DeskTextSecondary,
-                                inactiveTrackColor = OledGlassBorder
-                            ),
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(if (sleekTwoPane) 20.dp else 26.dp)
-                                .testTag("media_volume_slider")
-                        )
-
-                        Text(
-                            text = "${if (media.isMuted) 0 else media.volume}",
-                            style = MaterialTheme.typography.labelSmall.copy(
-                                fontSize = if (sleekTwoPane) 10.sp else 10.5.sp
-                            ),
-                            color = DeskTextSecondary,
-                            modifier = Modifier.width(22.dp)
-                        )
                     }
                 }
             }

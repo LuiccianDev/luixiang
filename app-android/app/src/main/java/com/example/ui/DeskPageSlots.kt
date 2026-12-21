@@ -22,6 +22,7 @@ import com.example.data.model.MacroButton
 import com.example.ui.components.DeskCardElevation
 import com.example.ui.components.deskGlassSurface
 import com.example.ui.pages.AgentsNotchPage
+import com.example.ui.pages.NotchControlsPage
 import com.example.ui.pages.ControlDeckGaugesPage
 import com.example.ui.pages.HomeOverviewPage
 import com.example.ui.pages.MusicFocusOverlay
@@ -157,6 +158,12 @@ private fun DeskStatePageSlot(
             onTriggerNotchControl = viewModel::triggerNotchControl,
             onPushShelfItem = viewModel::pushQuickShelfItem,
             onSessionClick = viewModel::focusSession
+        )
+
+        DeskPageId.NOTCH_CONTROLS -> NotchControlsPage(
+            state = state,
+            onTriggerNotchControl = viewModel::triggerNotchControl,
+            onPushShelfItem = viewModel::pushQuickShelfItem
         )
 
         DeskPageId.STAY_AWAKE -> StayAwakePage(

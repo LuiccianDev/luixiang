@@ -25,6 +25,7 @@ import com.example.data.model.NotchControlAction
 import com.example.data.model.StayAwakeState
 import com.example.ui.modals.BridgeSettingsDialog
 import com.example.ui.pages.AgentsNotchPage
+import com.example.ui.pages.NotchControlsPage
 import com.example.ui.pages.HomeOverviewPage
 import com.example.ui.pages.NotesSyncPage
 import com.example.ui.pages.StayAwakePage
@@ -87,12 +88,31 @@ class LuixiangV12UiRobolectricTest {
         assertEquals(AgentPromptDecision.CHOICE, repliedDecision)
         assertEquals("Celsius", repliedChoice)
 
-        composeRule.onNode(hasTestTag("notch_action_START_DICTATION")).performScrollTo().performClick()
+        composeRule.onNode(hasTestTag("notch_action_START_DICTATION")).assertDoesNotExist()
+        composeRule.onNode(hasTestTag("agents_sessions_card")).performScrollTo().assertIsDisplayed()
+        composeRule.onNode(hasTestTag("agents_quota_card")).assertDoesNotExist()
+    }
+
+    @Test
+    fun notchControlsPage_triggersNotchActionAndShelfCard() {
+        var triggeredNotch: NotchControlAction? = null
+        composeRule.setContent {
+            DeskDeckTheme {
+                Box(modifier = Modifier.size(width = 840.dp, height = 412.dp)) {
+                    NotchControlsPage(
+                        state = DeskUiState(),
+                        onTriggerNotchControl = { action, _ -> triggeredNotch = action },
+                        onPushShelfItem = { _, _, _ -> }
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNode(hasTestTag("notch_controls_page")).assertIsDisplayed()
+        composeRule.onNode(hasTestTag("notch_action_START_DICTATION")).performClick()
         composeRule.waitForIdle()
         assertEquals(NotchControlAction.START_DICTATION, triggeredNotch)
-
-        composeRule.onNode(hasTestTag("agents_sessions_card")).performScrollTo().assertIsDisplayed()
-        composeRule.onNode(hasTestTag("agents_quota_card")).performScrollTo().assertIsDisplayed()
+        composeRule.onNode(hasTestTag("shelf_quick_input")).assertIsDisplayed()
     }
 
     @Test

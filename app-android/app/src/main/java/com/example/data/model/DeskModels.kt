@@ -22,13 +22,14 @@ enum class DeskPageId(val title: String, val subtitle: String) {
     TELEMETRY_DASHBOARD("Live Charts", "Real-Time CPU, RAM & Thermals"),
     DECK_GAUGES("Control Deck", "Profile Macro Pad & Quick Controls"),
     PC_CONTROLS("PC Controls & Audio", "App Mixer, Mic, Display & Power"),
-    AGENTS_NOTCH("Agents & Notch", "AI Approvals & Notch Controls"),
+    AGENTS_NOTCH("Agents", "AI Approvals & Sessions"),
+    NOTCH_CONTROLS("Notch & Shelf", "Notch Actions & PC Shelf"),
     STAY_AWAKE("Stay Awake", "Keep-Awake Dial & Pomodoro"),
     NOTES("Notes", "Pinned & Synced Quick Notes"),
     PRODUCTIVITY("Toolkit", "Progress, Counter & Timers");
 
     val isV12Feature: Boolean
-        get() = this == AGENTS_NOTCH || this == STAY_AWAKE || this == NOTES
+        get() = this == AGENTS_NOTCH || this == NOTCH_CONTROLS || this == STAY_AWAKE || this == NOTES
 }
 
 object BridgeCapabilities {

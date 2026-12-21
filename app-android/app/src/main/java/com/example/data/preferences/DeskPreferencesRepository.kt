@@ -168,7 +168,7 @@ class DeskPreferencesRepository(context: Context) {
             val insertAt = if (deckIdx >= 0) deckIdx + 1 else updatedPages.size.coerceAtMost(4)
             updatedPages.add(insertAt, DeskPageId.PC_CONTROLS.name)
         }
-        val v12Pages = listOf(DeskPageId.AGENTS_NOTCH, DeskPageId.STAY_AWAKE, DeskPageId.NOTES)
+        val v12Pages = listOf(DeskPageId.AGENTS_NOTCH, DeskPageId.NOTCH_CONTROLS, DeskPageId.STAY_AWAKE, DeskPageId.NOTES)
         var insertCursor = updatedPages.indexOf(DeskPageId.PC_CONTROLS.name)
             .let { if (it >= 0) it + 1 else updatedPages.size }
         v12Pages.forEach { page ->

@@ -121,24 +121,24 @@ half4 main(float2 fragCoord) {
     float invSum = 1.0 / max(wSum, 0.0001);
 
     if (uIsDark > 0.5) {
-        // Dark OLED: pure #000000 transitioning smoothly into luminous warm cream tones
-        // sampled from the Luixiang editorial cover paper (#DFDEDA) and warm hair highlights.
-        // Zero blue, zero violet — rich warm monochrome-cream tonal depth.
-        float3 col0 = mix(float3(0.953, 0.925, 0.902), float3(0.969, 0.941, 0.922), breath * 0.45); // Warm cream-blush
-        float3 col1 = float3(0.980, 0.969, 0.945); // Luminous pearl-cream (#FAF7F1)
-        float3 col2 = mix(float3(0.886, 0.875, 0.843), float3(0.929, 0.914, 0.882), breath * 0.40); // Editorial paper (#DFDEDA)
-        float3 col3 = float3(0.804, 0.773, 0.722); // Warm stone-cream (#CDC5B8)
+        // Dark OLED: bright luminous blush-rose pearl top diffusing smoothly down into pure #000000.
+        // Delicate almost-rosy ivory (#FDF0F3 / #F9E0E7 / #F4D5DE), zero dark red or green.
+        float3 col0 = mix(float3(0.992, 0.941, 0.953), float3(0.996, 0.957, 0.969), breath * 0.35); // Blush pearl (#FDF0F3)
+        float3 col1 = float3(0.976, 0.878, 0.906); // Soft petal blush (#F9E0E7)
+        float3 col2 = float3(0.957, 0.835, 0.871); // Delicate rose mist (#F4D5DE)
+        float3 col3 = float3(0.812, 0.647, 0.698); // Warm dusty rose fade (#CFA5B2)
 
         float3 pigment = (col0 * w0 + col1 * w1 + col2 * w2 + col3 * w3) * invSum;
 
-        // Long smooth exponential tail directly into #000000 OLED (zero hard cutoff line)
-        float coverage = 1.0 - exp(-wSum * 0.96);
-        float diagonalQuiet = mix(
-            1.0 - smoothstep(0.28, 1.06, uv.y * 0.92 + uv.x * 0.16),
-            1.0 - smoothstep(0.24, 1.16, uv.y * 0.76 + (1.0 - uv.x) * 0.10),
+        // Luminous blush-pearl bloom at top smoothly diffusing downward into #000000 OLED
+        float verticalFade = mix(
+            1.0 - smoothstep(0.08, 0.66, uv.y),
+            1.0 - smoothstep(0.08, 0.78, uv.y),
             uIsLandscape
         );
-        float strength = clamp(coverage * mix(0.18, 0.58, diagonalQuiet) + ptrGlow * 0.55, 0.0, 0.68);
+        float topGlow = pow(clamp(1.0 - uv.y, 0.0, 1.0), mix(1.95, 1.75, uIsLandscape));
+        float meshLift = (1.0 - exp(-wSum * 0.85)) * 0.24;
+        float strength = clamp(topGlow * 0.78 + verticalFade * meshLift + ptrGlow * 0.22, 0.0, 0.88);
 
         float3 col = pigment * strength;
         col = clamp(col + dither, 0.0, 1.0);
@@ -389,9 +389,24 @@ fun Modifier.oledAmbientDuotoneBackground(
     val bleedTopLeft = Offset(-padX, -padY)
     val bleedSize = Size(w + padX * 2f, h + padY * 2f)
 
+    val darkTopSheen = Brush.verticalGradient(
+        colorStops = arrayOf(
+            0.00f to OledAmbientViolet.copy(alpha = 0.82f),
+            0.16f to OledAmbientMidBlend.copy(alpha = 0.56f),
+            0.36f to OledAmbientPeachDeep.copy(alpha = 0.22f),
+            0.60f to Color.Transparent,
+            1.00f to Color.Transparent
+        ),
+        startY = 0f,
+        endY = h
+    )
+
     onDrawBehind {
         val phase = motionPhaseProvider()
         drawRect(color = baseBg)
+        if (isDark) {
+            drawRect(brush = darkTopSheen)
+        }
         if (phase == 0f) {
             drawRect(brush = roseBrush)
             drawRect(brush = irisBrush)

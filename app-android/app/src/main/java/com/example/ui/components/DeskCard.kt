@@ -18,7 +18,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.PhoneAndroid
-import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -51,6 +51,8 @@ import com.example.ui.theme.DeskActionPillContent
 import com.example.ui.theme.DeskActionPillFill
 import com.example.ui.theme.DeskSpace
 import com.example.ui.theme.DeskTextMuted
+import com.example.ui.theme.LightDeskTextPrimary
+import com.example.ui.theme.LightDeskTextSecondary
 import com.example.ui.theme.DeskTextPrimary
 import com.example.ui.theme.DeskTextSecondary
 import com.example.ui.theme.IsDeskDarkTheme
@@ -304,10 +306,10 @@ fun DeskStatusStrip(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
-        // Left cluster: Floating status dot + Host name + clean inline mode label
+        // Left cluster: Floating status dot + clean brand title
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            horizontalArrangement = Arrangement.spacedBy(7.dp),
             modifier = Modifier.weight(1f)
         ) {
             Box(
@@ -317,31 +319,15 @@ fun DeskStatusStrip(
                     .background(dotColor)
             )
             Text(
-                text = pcName,
+                text = stringResource(R.string.app_name).uppercase(),
                 style = MaterialTheme.typography.labelMedium.copy(
                     fontSize = 12.sp,
-                    fontWeight = FontWeight.SemiBold
+                    fontWeight = FontWeight.SemiBold,
+                    letterSpacing = 1.2.sp
                 ),
-                color = DeskTextPrimary,
+                color = LightDeskTextPrimary,
                 maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f, fill = false)
-            )
-            Text(
-                text = "·",
-                style = MaterialTheme.typography.labelSmall,
-                color = DeskTextMuted
-            )
-            Text(
-                text = modeLabel,
-                style = MaterialTheme.typography.labelSmall.copy(
-                    fontFamily = JetBrainsMono,
-                    fontSize = 9.5.sp,
-                    fontWeight = FontWeight.Medium,
-                    letterSpacing = 0.4.sp
-                ),
-                color = statusTextColor,
-                maxLines = 1
+                overflow = TextOverflow.Ellipsis
             )
         }
 
@@ -370,7 +356,7 @@ fun DeskStatusStrip(
                             fontSize = 10.sp,
                             fontWeight = FontWeight.SemiBold
                         ),
-                        color = DeskTextPrimary.copy(alpha = 0.85f)
+                        color = LightDeskTextPrimary.copy(alpha = 0.88f)
                     )
                 }
             }
@@ -382,7 +368,7 @@ fun DeskStatusStrip(
                 Icon(
                     imageVector = Icons.Rounded.PhoneAndroid,
                     contentDescription = null,
-                    tint = DeskTextMuted,
+                    tint = LightDeskTextSecondary,
                     modifier = Modifier.size(11.5.dp)
                 )
                 Text(
@@ -391,7 +377,7 @@ fun DeskStatusStrip(
                         fontFamily = JetBrainsMono,
                         fontSize = 10.5.sp
                     ),
-                    color = DeskTextSecondary
+                    color = LightDeskTextPrimary.copy(alpha = 0.82f)
                 )
                 if (battery.isCharging) {
                     Icon(
@@ -406,18 +392,17 @@ fun DeskStatusStrip(
             Surface(
                 onClick = onOpenBridgeSettings,
                 shape = CircleShape,
-                color = DeskActionPillFill,
-                border = BorderStroke(0.75.dp, DeskActionPillBorder),
+                color = Color.Transparent,
                 modifier = Modifier
-                    .size(32.dp)
+                    .size(34.dp)
                     .testTag("home_settings_icon_btn")
             ) {
                 Box(contentAlignment = Alignment.Center) {
                     Icon(
-                        imageVector = Icons.Rounded.Settings,
+                        imageVector = Icons.Rounded.Tune,
                         contentDescription = stringResource(R.string.cd_open_bridge_settings),
-                        tint = DeskActionPillContent,
-                        modifier = Modifier.size(16.dp)
+                        tint = LightDeskTextPrimary,
+                        modifier = Modifier.size(19.dp)
                     )
                 }
             }

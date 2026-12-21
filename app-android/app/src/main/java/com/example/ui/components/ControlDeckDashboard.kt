@@ -84,23 +84,6 @@ fun ControlDeckDashboard(
             horizontalArrangement = Arrangement.spacedBy(space.cardGap),
             verticalArrangement = Arrangement.spacedBy(space.cardGap)
         ) {
-            // Full-span Bridge Status, Reconnect & Command Ack Banner
-            item(
-                key = "header_status_banner",
-                contentType = "status_banner",
-                span = { GridItemSpan(maxLineSpan) }
-            ) {
-                ControlDeckStatusHeaderCard(
-                    pcName = state.config.pcName,
-                    transportBadge = state.config.mode.badge,
-                    connectionStatus = state.connectionStatus,
-                    reconnectState = state.reconnectState,
-                    lastCommandAck = state.lastCommandAck,
-                    onOpenBridgeSettings = { onCommandTrigger(DeskCommandTrigger.OpenBridgeSettings) },
-                    onRetryReconnect = { onCommandTrigger(DeskCommandTrigger.RetryReconnect) }
-                )
-            }
-
             controlDeckInteractiveItems(
                 activeProfile = state.activeMacroProfile,
                 activePowerProfile = state.activePowerProfile,

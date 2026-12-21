@@ -612,6 +612,8 @@ internal fun DashboardHeaderStrip(
                         text = status.transportMode.badge,
                         style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
                         color = dotColor,
+                        maxLines = 1,
+                        softWrap = false,
                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                     )
                 }
@@ -639,10 +641,9 @@ internal fun DashboardHeaderStrip(
                     shape = CircleShape,
                     modifier = Modifier.testTag("dashboard_thresholds_toggle_btn")
                 ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    Box(
+                        modifier = Modifier.size(30.dp),
+                        contentAlignment = Alignment.Center
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.Tune,
@@ -652,15 +653,7 @@ internal fun DashboardHeaderStrip(
                                 hasActiveAlert -> AccentRedSoft
                                 else -> DeskTextSecondary
                             },
-                            modifier = Modifier.size(13.dp)
-                        )
-                        Text(
-                            text = stringResource(R.string.action_settings),
-                            style = MaterialTheme.typography.labelSmall.copy(
-                                fontSize = 11.sp,
-                                fontWeight = if (isSettingsOpen) FontWeight.SemiBold else FontWeight.Medium
-                            ),
-                            color = if (isSettingsOpen) OledOnActiveLime else DeskTextPrimary
+                            modifier = Modifier.size(15.dp)
                         )
                     }
                 }

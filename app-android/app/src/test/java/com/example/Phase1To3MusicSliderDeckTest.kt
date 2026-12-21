@@ -122,8 +122,8 @@ class Phase1To3MusicSliderDeckTest {
         composeRule.onNode(hasTestTag("music_focus_overlay")).assertIsDisplayed()
         composeRule.onNodeWithText("Midnight Circuit").assertIsDisplayed()
         composeRule.onNode(hasTestTag("music_focus_no_lyrics")).performScrollTo().assertIsDisplayed()
-        composeRule.onNode(hasTestTag("music_focus_back_btn")).performScrollTo().performClick()
-        assertTrue(closed)
+        composeRule.onNode(hasTestTag("music_focus_back_btn")).assertDoesNotExist()
+        assertFalse(closed)
     }
 
     @Test

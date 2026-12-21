@@ -221,8 +221,10 @@
     <string name="page_deck_gauges_subtitle">Medidores y Macros por perfil</string>
     <string name="page_pc_controls_title">Controles de PC y Audio</string>
     <string name="page_pc_controls_subtitle">Mezclador, Mic, Pantalla y Energía</string>
-    <string name="page_agents_notch_title">Agentes y Notch</string>
-    <string name="page_agents_notch_subtitle">Aprobaciones IA y Controles Notch</string>
+    <string name="page_agents_notch_title">Agentes</string>
+    <string name="page_agents_notch_subtitle">Aprobaciones IA y Sesiones</string>
+    <string name="page_notch_controls_title">Notch y Shelf</string>
+    <string name="page_notch_controls_subtitle">Acciones del Notch y Shelf</string>
     <string name="page_stay_awake_title">Mantener despierto</string>
     <string name="page_stay_awake_subtitle">Dial activo y Pomodoro</string>
     <string name="page_notes_title">Notas</string>

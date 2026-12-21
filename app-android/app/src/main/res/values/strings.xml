@@ -221,8 +221,10 @@
     <string name="page_deck_gauges_subtitle">Gauges &amp; Profile Macro Pad</string>
     <string name="page_pc_controls_title">PC Controls &amp; Audio</string>
     <string name="page_pc_controls_subtitle">App Mixer, Mic, Display &amp; Power</string>
-    <string name="page_agents_notch_title">Agents &amp; Notch</string>
-    <string name="page_agents_notch_subtitle">AI Approvals &amp; Notch Controls</string>
+    <string name="page_agents_notch_title">Agents</string>
+    <string name="page_agents_notch_subtitle">AI Approvals &amp; Sessions</string>
+    <string name="page_notch_controls_title">Notch &amp; Shelf</string>
+    <string name="page_notch_controls_subtitle">Notch Actions &amp; PC Shelf</string>
     <string name="page_stay_awake_title">Stay Awake</string>
     <string name="page_stay_awake_subtitle">Keep-Awake Dial &amp; Pomodoro</string>
     <string name="page_notes_title">Notes</string>

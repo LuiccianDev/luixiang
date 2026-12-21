@@ -203,8 +203,8 @@ class ControlDeckGaugeWidgetsTest {
         }
         composeRule.waitForIdle()
 
-        // Control Deck stays focused on profiles & macros without duplicating telemetry gauges
-        composeRule.onNode(hasTestTag("control_deck_status_banner")).assertIsDisplayed()
+        // Control Deck stays focused on profiles & macros without redundant status banner or telemetry gauges
+        composeRule.onNode(hasTestTag("control_deck_status_banner")).assertDoesNotExist()
         composeRule.onNode(hasTestTag("control_deck_grid")).assertIsDisplayed()
         composeRule.onNode(hasTestTag("control_deck_gauge_strip")).assertDoesNotExist()
         composeRule.onNode(hasTestTag("gauge_card_gpu")).assertDoesNotExist()

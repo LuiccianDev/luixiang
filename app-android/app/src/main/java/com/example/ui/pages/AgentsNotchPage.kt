@@ -100,7 +100,6 @@ fun AgentsNotchPage(
 ) {
     val space = DeskSpace
     val agentsEnabled = state.hasCapability(BridgeCapabilities.AGENTS_MIRROR)
-    val notchEnabled = state.hasCapability(BridgeCapabilities.NOTCH_CONTROLS)
     val working = state.sessions.count { it.state == SessionState.WORKING }
     val waiting = state.sessions.count { it.state == SessionState.WAITING }
     val idle = state.sessions.count { it.state == SessionState.IDLE }
@@ -120,63 +119,23 @@ fun AgentsNotchPage(
                     .padding(horizontal = space.screenHorizontal, vertical = space.screenVertical),
                 horizontalArrangement = Arrangement.spacedBy(space.cardGap)
             ) {
-                Column(
+                AgentApprovalsPanel(
+                    prompts = state.agentPrompts,
+                    agentsEnabled = agentsEnabled,
+                    onReply = onReplyAgentPrompt,
+                    scrollable = true,
                     modifier = Modifier
                         .weight(1.18f)
-                        .fillMaxHeight(),
-                    verticalArrangement = Arrangement.spacedBy(space.cardGap)
-                ) {
-                    AgentApprovalsPanel(
-                        prompts = state.agentPrompts,
-                        agentsEnabled = agentsEnabled,
-                        onReply = onReplyAgentPrompt,
-                        scrollable = true,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .weight(1.18f)
-                    )
-                    SessionsListCard(
-                        sessions = state.sessions,
-                        summary = sessionSummary,
-                        onSessionClick = onSessionClick,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .weight(0.92f)
-                    )
-                }
-
-                Column(
+                        .fillMaxHeight()
+                )
+                SessionsListCard(
+                    sessions = state.sessions,
+                    summary = sessionSummary,
+                    onSessionClick = onSessionClick,
                     modifier = Modifier
-                        .weight(0.92f)
-                        .fillMaxHeight(),
-                    verticalArrangement = Arrangement.spacedBy(space.cardGap)
-                ) {
-                    if (notchEnabled) {
-                        NotchControlsShelfPanel(
-                            notchStyle = state.notchStyle,
-                            pcName = state.config.pcName,
-                            onTriggerNotchControl = onTriggerNotchControl,
-                            onPushShelfItem = onPushShelfItem,
-                            scrollable = true,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .weight(1.28f)
-                        )
-                    }
-                    QuotaRingCard(
-                        percent = state.sessionQuotaPercent,
-                        label = state.sessionQuotaLabel,
-                        resetText = state.sessionQuotaReset,
-                        hostCpuPercent = state.telemetry.cpuPercent,
-                        hostRamUsedGb = state.telemetry.ramUsedGb,
-                        hostRamTotalGb = state.telemetry.ramTotalGb,
-                        connectionBadge = state.config.mode.badge,
-                        isConnected = state.connectionStatus == com.example.data.model.ConnectionStatus.CONNECTED,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .weight(if (notchEnabled) 0.72f else 1f)
-                    )
-                }
+                        .weight(0.82f)
+                        .fillMaxHeight()
+                )
             }
         } else {
             Column(
@@ -200,29 +159,71 @@ fun AgentsNotchPage(
                     scrollable = false,
                     modifier = Modifier.fillMaxWidth()
                 )
-                QuotaRingCard(
-                    percent = state.sessionQuotaPercent,
-                    label = state.sessionQuotaLabel,
-                    resetText = state.sessionQuotaReset,
-                    hostCpuPercent = state.telemetry.cpuPercent,
-                    hostRamUsedGb = state.telemetry.ramUsedGb,
-                    hostRamTotalGb = state.telemetry.ramTotalGb,
-                    connectionBadge = state.config.mode.badge,
-                    isConnected = state.connectionStatus == com.example.data.model.ConnectionStatus.CONNECTED,
+                Spacer(modifier = Modifier.height(space.bottomScrollPadding))
+            }
+        }
+    }
+}
+
+@Composable
+fun NotchControlsPage(
+    state: DeskUiState,
+    onTriggerNotchControl: (NotchControlAction, String?) -> Unit,
+    onPushShelfItem: (String, String, String) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val space = DeskSpace
+    val notchEnabled = state.hasCapability(BridgeCapabilities.NOTCH_CONTROLS)
+
+    BoxWithConstraints(
+        modifier = modifier
+            .fillMaxSize()
+            .testTag("notch_controls_page")
+    ) {
+        val isWide = isWideDeskLayout(maxWidth, maxHeight)
+
+        if (isWide) {
+            Row(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = space.screenHorizontal, vertical = space.screenVertical),
+                horizontalArrangement = Arrangement.spacedBy(space.cardGap)
+            ) {
+                NotchActionsCard(
+                    notchStyle = state.notchStyle,
+                    pcName = state.config.pcName,
+                    enabled = notchEnabled,
+                    onTriggerNotchControl = onTriggerNotchControl,
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .height(188.dp)
+                        .weight(1.08f)
+                        .fillMaxHeight()
                 )
-                if (notchEnabled) {
-                    NotchControlsShelfPanel(
-                        notchStyle = state.notchStyle,
-                        pcName = state.config.pcName,
-                        onTriggerNotchControl = onTriggerNotchControl,
-                        onPushShelfItem = onPushShelfItem,
-                        scrollable = false,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                }
+                ShelfQuickSendCard(
+                    onPushShelfItem = onPushShelfItem,
+                    modifier = Modifier
+                        .weight(0.92f)
+                        .fillMaxHeight()
+                )
+            }
+        } else {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = space.screenHorizontal, vertical = space.screenVertical),
+                verticalArrangement = Arrangement.spacedBy(space.cardGap)
+            ) {
+                NotchActionsCard(
+                    notchStyle = state.notchStyle,
+                    pcName = state.config.pcName,
+                    enabled = notchEnabled,
+                    onTriggerNotchControl = onTriggerNotchControl,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                ShelfQuickSendCard(
+                    onPushShelfItem = onPushShelfItem,
+                    modifier = Modifier.fillMaxWidth()
+                )
                 Spacer(modifier = Modifier.height(space.bottomScrollPadding))
             }
         }
@@ -595,30 +596,19 @@ private fun AgentPromptCard(
 }
 
 @Composable
-private fun NotchControlsShelfPanel(
+private fun NotchActionsCard(
     notchStyle: String,
     pcName: String,
+    enabled: Boolean,
     onTriggerNotchControl: (NotchControlAction, String?) -> Unit,
-    onPushShelfItem: (String, String, String) -> Unit,
-    scrollable: Boolean,
     modifier: Modifier = Modifier
 ) {
     val space = DeskSpace
-    var shelfInput by remember { mutableStateOf("") }
-
     DeskCard(modifier = modifier, cornerRadius = space.cardCornerRadius) {
-        val colModifier = if (scrollable) {
-            Modifier
-                .fillMaxSize()
-                .verticalScroll(rememberScrollState())
-                .padding(space.cardPadding)
-        } else {
-            Modifier
-                .fillMaxWidth()
-                .padding(space.cardPadding)
-        }
         Column(
-            modifier = colModifier,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(space.cardPadding),
             verticalArrangement = Arrangement.spacedBy(space.sectionGap)
         ) {
             CardHeaderRow(
@@ -641,8 +631,10 @@ private fun NotchControlsShelfPanel(
                                 icon = icon,
                                 tint = tint,
                                 onClick = {
-                                    val view = if (action == NotchControlAction.OPEN_VIEW) "pomodoro" else null
-                                    onTriggerNotchControl(action, view)
+                                    if (enabled) {
+                                        val view = if (action == NotchControlAction.OPEN_VIEW) "pomodoro" else null
+                                        onTriggerNotchControl(action, view)
+                                    }
                                 },
                                 modifier = Modifier
                                     .weight(1f)
@@ -652,81 +644,95 @@ private fun NotchControlsShelfPanel(
                     }
                 }
             }
+        }
+    }
+}
 
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(DeskSurfaceElevated)
-                    .padding(if (space.isCompactHeight) 11.dp else 13.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+@Composable
+private fun ShelfQuickSendCard(
+    onPushShelfItem: (String, String, String) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val space = DeskSpace
+    var shelfInput by remember { mutableStateOf("") }
+
+    DeskCard(modifier = modifier, cornerRadius = space.cardCornerRadius) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(space.cardPadding),
+            verticalArrangement = Arrangement.spacedBy(space.sectionGap)
+        ) {
+            CardHeaderRow(
+                title = stringResource(R.string.share_to_shelf_label),
+                titleColor = DeskTextSecondary
+            )
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Text(
-                    text = stringResource(R.string.share_to_shelf_label),
-                    style = MaterialTheme.typography.labelMedium.copy(fontSize = 10.5.sp),
-                    color = DeskTextSecondary
-                )
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    TextField(
-                        value = shelfInput,
-                        onValueChange = { shelfInput = it },
-                        placeholder = {
-                            Text(stringResource(R.string.agents_shelf_placeholder), fontSize = 11.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        },
-                        singleLine = true,
-                        textStyle = MaterialTheme.typography.bodyMedium.copy(fontSize = 12.sp),
-                        shape = RoundedCornerShape(12.dp),
-                        colors = TextFieldDefaults.colors(
-                            focusedContainerColor = DeskSurfacePill,
-                            unfocusedContainerColor = DeskSurfacePill,
-                            focusedIndicatorColor = Color.Transparent,
-                            unfocusedIndicatorColor = Color.Transparent,
-                            focusedTextColor = DeskTextPrimary,
-                            unfocusedTextColor = DeskTextPrimary
-                        ),
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("shelf_quick_input")
-                    )
-                    val quickLinkLabel = stringResource(R.string.agents_quick_link)
-                    val quickSnippetLabel = stringResource(R.string.agents_quick_snippet)
-                    Button(
-                        onClick = {
-                            val trimmed = shelfInput.trim()
-                            if (trimmed.isNotEmpty()) {
-                                val isUrl = trimmed.startsWith("http://", ignoreCase = true) ||
-                                    trimmed.startsWith("https://", ignoreCase = true)
-                                onPushShelfItem(
-                                    if (isUrl) "link" else "text",
-                                    if (isUrl) quickLinkLabel else quickSnippetLabel,
-                                    trimmed
-                                )
-                                shelfInput = ""
-                            }
-                        },
-                        enabled = shelfInput.isNotBlank(),
-                        shape = CircleShape,
-                        contentPadding = PaddingValues(0.dp),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = OledCtaWhite,
-                            contentColor = OledOnCtaWhite,
-                            disabledContainerColor = OledGlassControl,
-                            disabledContentColor = DeskTextMuted
-                        ),
-                        modifier = Modifier
-                            .size(38.dp)
-                            .testTag("shelf_quick_send_btn")
-                    ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Rounded.Send,
-                            contentDescription = stringResource(R.string.cd_shelf_send),
-                            modifier = Modifier.size(16.dp)
+                TextField(
+                    value = shelfInput,
+                    onValueChange = { shelfInput = it },
+                    placeholder = {
+                        Text(
+                            stringResource(R.string.agents_shelf_placeholder),
+                            fontSize = 12.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
-                    }
+                    },
+                    singleLine = true,
+                    textStyle = MaterialTheme.typography.bodyMedium.copy(fontSize = 12.5.sp),
+                    shape = RoundedCornerShape(12.dp),
+                    colors = TextFieldDefaults.colors(
+                        focusedContainerColor = DeskSurfacePill,
+                        unfocusedContainerColor = DeskSurfacePill,
+                        focusedIndicatorColor = Color.Transparent,
+                        unfocusedIndicatorColor = Color.Transparent,
+                        focusedTextColor = DeskTextPrimary,
+                        unfocusedTextColor = DeskTextPrimary
+                    ),
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("shelf_quick_input")
+                )
+                val quickLinkLabel = stringResource(R.string.agents_quick_link)
+                val quickSnippetLabel = stringResource(R.string.agents_quick_snippet)
+                Button(
+                    onClick = {
+                        val trimmed = shelfInput.trim()
+                        if (trimmed.isNotEmpty()) {
+                            val isUrl = trimmed.startsWith("http://", ignoreCase = true) ||
+                                trimmed.startsWith("https://", ignoreCase = true)
+                            onPushShelfItem(
+                                if (isUrl) "link" else "text",
+                                if (isUrl) quickLinkLabel else quickSnippetLabel,
+                                trimmed
+                            )
+                            shelfInput = ""
+                        }
+                    },
+                    enabled = shelfInput.isNotBlank(),
+                    shape = CircleShape,
+                    contentPadding = PaddingValues(0.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = OledCtaWhite,
+                        contentColor = OledOnCtaWhite,
+                        disabledContainerColor = OledGlassControl,
+                        disabledContentColor = DeskTextMuted
+                    ),
+                    modifier = Modifier
+                        .size(40.dp)
+                        .testTag("shelf_quick_send_btn")
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.Send,
+                        contentDescription = stringResource(R.string.cd_shelf_send),
+                        modifier = Modifier.size(16.dp)
+                    )
                 }
             }
         }

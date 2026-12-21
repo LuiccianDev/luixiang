@@ -269,7 +269,7 @@ class PerformanceAndAnrOptimizationTest {
         composeRule.waitForIdle()
         composeRule.onNode(hasTestTag("status_bridge_strip")).assertIsDisplayed()
         composeRule.onNode(hasTestTag("media_play_pause_button")).performScrollTo().assertIsDisplayed()
-        composeRule.onNode(hasTestTag("media_volume_slider")).performScrollTo().assertIsDisplayed()
+        composeRule.onNode(hasTestTag("media_volume_slider")).assertDoesNotExist()
         composeRule.onNode(hasTestTag("media_lyrics_panel")).performScrollTo().assertIsDisplayed()
         assertEquals(DeskPageId.entries.size - 1, state.activePages.size)
         assertFalse(state.activePages.contains(DeskPageId.PRODUCTIVITY))
@@ -403,9 +403,11 @@ class PerformanceAndAnrOptimizationTest {
         assertTrue(areUiStatesEquivalentForPage(DeskPageId.PRODUCTIVITY, base, changedTasks))
         assertFalse(areUiStatesEquivalentForPage(DeskPageId.PC_CONTROLS, base, changedMic))
 
-        // 2. AGENTS_NOTCH owns sessions & quota; STAY_AWAKE owns stayAwake & focusTimer
+        // 2. AGENTS_NOTCH owns sessions & prompts (quota ring removed); NOTCH_CONTROLS owns notchStyle
         val changedQuota = base.copy(sessionQuotaPercent = (base.sessionQuotaPercent + 10) % 100)
-        assertFalse(areUiStatesEquivalentForPage(DeskPageId.AGENTS_NOTCH, base, changedQuota))
+        assertTrue(areUiStatesEquivalentForPage(DeskPageId.AGENTS_NOTCH, base, changedQuota))
+        val changedNotchStyle = base.copy(notchStyle = "island")
+        assertFalse(areUiStatesEquivalentForPage(DeskPageId.NOTCH_CONTROLS, base, changedNotchStyle))
         assertTrue(areUiStatesEquivalentForPage(DeskPageId.STAY_AWAKE, base, changedQuota))
     }
 

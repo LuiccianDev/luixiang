@@ -169,51 +169,19 @@ fun MusicFocusOverlay(
                                 .padding(horizontal = 20.dp, vertical = 16.dp),
                             verticalArrangement = Arrangement.SpaceBetween
                         ) {
-                            // Top subtle header bar inside player stage
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                Surface(
-                                    onClick = onClose,
-                                    color = OledGlassControl,
-                                    border = BorderStroke(0.75.dp, OledGlassBorder),
-                                    shape = CircleShape,
-                                    modifier = Modifier.testTag("music_focus_back_btn")
-                                ) {
-                                    Row(
-                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(5.dp)
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                                            contentDescription = stringResource(R.string.music_focus_back),
-                                            tint = DeskTextSecondary,
-                                            modifier = Modifier.size(14.dp)
-                                        )
-                                        Text(
-                                            text = stringResource(R.string.music_focus_back),
-                                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
-                                            color = DeskTextSecondary
-                                        )
-                                    }
-                                }
-
+                            // Top output selector row inside player stage (no redundant back pill or source badge)
+                            if (media.availableOutputDevices.isNotEmpty() || media.outputDevice.isNotBlank()) {
                                 Row(
+                                    modifier = Modifier.fillMaxWidth(),
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    horizontalArrangement = Arrangement.End
                                 ) {
-                                    SourceBadgePill(source = media.source, isPlaying = media.isPlaying)
-                                    if (media.availableOutputDevices.isNotEmpty() || media.outputDevice.isNotBlank()) {
-                                        MusicOutputDevicePill(
-                                            media = media,
-                                            expanded = outputMenuExpanded,
-                                            onExpandChange = { outputMenuExpanded = it },
-                                            onSelectOutputDevice = onSelectOutputDevice
-                                        )
-                                    }
+                                    MusicOutputDevicePill(
+                                        media = media,
+                                        expanded = outputMenuExpanded,
+                                        onExpandChange = { outputMenuExpanded = it },
+                                        onSelectOutputDevice = onSelectOutputDevice
+                                    )
                                 }
                             }
 
@@ -294,41 +262,7 @@ fun MusicFocusOverlay(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(space.cardGap)
                 ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Surface(
-                            onClick = onClose,
-                            color = OledGlassControl,
-                            border = BorderStroke(0.75.dp, OledGlassBorder),
-                            shape = CircleShape,
-                            modifier = Modifier.testTag("music_focus_back_btn")
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                                    contentDescription = stringResource(R.string.music_focus_back),
-                                    tint = DeskTextPrimary,
-                                    modifier = Modifier.size(15.dp)
-                                )
-                                Text(
-                                    text = stringResource(R.string.music_focus_back),
-                                    style = MaterialTheme.typography.labelMedium.copy(fontSize = 12.sp),
-                                    color = DeskTextPrimary
-                                )
-                            }
-                        }
-
-                        SourceBadgePill(source = media.source, isPlaying = media.isPlaying)
-                    }
-
-                    Spacer(modifier = Modifier.height(2.dp))
+                    Spacer(modifier = Modifier.height(6.dp))
 
                     ArtworkWithAmbientHalo(
                         artworkModel = artworkModel,
@@ -539,7 +473,7 @@ private fun MusicOutputDevicePill(
                     color = DeskTextPrimary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.widthIn(max = 128.dp)
+                    modifier = Modifier.widthIn(max = 220.dp)
                 )
             }
         }
@@ -852,56 +786,7 @@ private fun MusicFocusTransportControls(
             }
         }
 
-        // Sleek Inline Volume Bar (No bulky pill box)
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 2.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            Icon(
-                imageVector = if (media.isMuted || shownVolPercent == 0) {
-                    Icons.AutoMirrored.Rounded.VolumeOff
-                } else {
-                    Icons.AutoMirrored.Rounded.VolumeUp
-                },
-                contentDescription = stringResource(R.string.cd_volume_icon),
-                tint = if (media.isMuted) DeskTextMuted else DeskTextSecondary,
-                modifier = Modifier
-                    .size(18.dp)
-                    .clip(CircleShape)
-                    .clickable(onClick = onToggleMute)
-                    .testTag("music_focus_mute_btn")
-            )
-            SlimStudioScrubber(
-                fraction = shownVolFraction,
-                activeColor = DeskTextPrimary,
-                trackColor = DeskTextPrimary.copy(alpha = 0.14f),
-                onFractionChange = { f ->
-                    isDraggingVol = true
-                    dragVolFraction = f
-                    onVolumeChange((f * 100f).roundToInt().coerceIn(0, 100))
-                },
-                onInteractionFinished = { f ->
-                    isDraggingVol = false
-                    onVolumeChange((f * 100f).roundToInt().coerceIn(0, 100))
-                },
-                modifier = Modifier
-                    .weight(1f)
-                    .testTag("music_focus_volume_slider")
-            )
-            Text(
-                text = "$shownVolPercent%",
-                style = MaterialTheme.typography.labelSmall.copy(
-                    fontSize = 11.sp,
-                    fontFeatureSettings = "tnum"
-                ),
-                color = DeskTextSecondary,
-                modifier = Modifier.width(34.dp),
-                textAlign = TextAlign.End
-            )
-        }
+        // Inline volume bar removed — managed centrally in PC Controls & Audio
     }
 }
 

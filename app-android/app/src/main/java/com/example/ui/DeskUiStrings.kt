@@ -30,6 +30,7 @@ fun DeskPageId.titleRes(): Int = when (this) {
     DeskPageId.DECK_GAUGES -> R.string.page_deck_gauges_title
     DeskPageId.PC_CONTROLS -> R.string.page_pc_controls_title
     DeskPageId.AGENTS_NOTCH -> R.string.page_agents_notch_title
+    DeskPageId.NOTCH_CONTROLS -> R.string.page_notch_controls_title
     DeskPageId.STAY_AWAKE -> R.string.page_stay_awake_title
     DeskPageId.NOTES -> R.string.page_notes_title
     DeskPageId.PRODUCTIVITY -> R.string.page_productivity_title
@@ -43,6 +44,7 @@ fun DeskPageId.subtitleRes(): Int = when (this) {
     DeskPageId.DECK_GAUGES -> R.string.page_deck_gauges_subtitle
     DeskPageId.PC_CONTROLS -> R.string.page_pc_controls_subtitle
     DeskPageId.AGENTS_NOTCH -> R.string.page_agents_notch_subtitle
+    DeskPageId.NOTCH_CONTROLS -> R.string.page_notch_controls_subtitle
     DeskPageId.STAY_AWAKE -> R.string.page_stay_awake_subtitle
     DeskPageId.NOTES -> R.string.page_notes_subtitle
     DeskPageId.PRODUCTIVITY -> R.string.page_productivity_subtitle

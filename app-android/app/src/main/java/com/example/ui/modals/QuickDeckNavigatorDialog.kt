@@ -27,6 +27,7 @@ import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.BrightnessAuto
 import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.DashboardCustomize
 import androidx.compose.material.icons.rounded.Dashboard
 import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.DeveloperBoard
@@ -481,6 +482,7 @@ private fun iconForDeskPage(page: DeskPageId): ImageVector = when (page) {
     DeskPageId.DECK_GAUGES -> Icons.Rounded.Dashboard
     DeskPageId.PC_CONTROLS -> Icons.Rounded.Equalizer
     DeskPageId.AGENTS_NOTCH -> Icons.Rounded.SmartToy
+    DeskPageId.NOTCH_CONTROLS -> Icons.Rounded.DashboardCustomize
     DeskPageId.STAY_AWAKE -> Icons.Rounded.Schedule
     DeskPageId.NOTES -> Icons.Rounded.EditNote
     DeskPageId.PRODUCTIVITY -> Icons.Rounded.Timer

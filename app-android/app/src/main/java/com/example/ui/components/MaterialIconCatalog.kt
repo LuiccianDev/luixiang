@@ -36,6 +36,7 @@ import androidx.compose.material.icons.rounded.MonitorHeart
 import androidx.compose.material.icons.rounded.Mouse
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Notifications
+import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Podcasts
 import androidx.compose.material.icons.rounded.PowerSettingsNew
@@ -153,6 +154,7 @@ object MaterialIconCatalog {
         put("globe", Icons.Rounded.Language)
         put("folder", Icons.Rounded.Folder)
         put("headphones", Icons.Rounded.Headphones)
+        put("pause", Icons.Rounded.Pause)
         put("volume_off", Icons.AutoMirrored.Rounded.VolumeOff)
         put("screen_off", Icons.Rounded.DarkMode)
     }

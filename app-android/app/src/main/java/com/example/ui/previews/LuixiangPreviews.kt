@@ -42,7 +42,16 @@ import com.example.ui.components.oledAmbientDuotoneBackground
 import com.example.ui.modals.BridgeConnectionTabContent
 import com.example.ui.modals.BridgeProtocolSpecCard
 import com.example.ui.modals.ThemeAppearanceSection
+import com.example.ui.pages.AgentsNotchPage
+import com.example.ui.pages.NotchControlsPage
+import com.example.ui.pages.ControlDeckGaugesPage
 import com.example.ui.pages.HomeOverviewPage
+import com.example.ui.pages.MusicFocusOverlay
+import com.example.ui.pages.NotesSyncPage
+import com.example.ui.pages.PcControlsAudioPage
+import com.example.ui.pages.StayAwakePage
+import com.example.ui.screens.DashboardScreenContent
+import com.example.viewmodel.HostTelemetryUiState
 import com.example.ui.theme.DeskDeckTheme
 import com.example.ui.theme.DeskSurface
 import com.example.ui.theme.DeskSurfaceElevated
@@ -342,5 +351,268 @@ private fun SettingsPreviewShell(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun PagePreviewBackdrop(
+    darkTheme: Boolean,
+    content: @Composable () -> Unit
+) {
+    DeskDeckTheme(darkTheme = darkTheme) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .oledAmbientDuotoneBackground(isDark = darkTheme)
+        ) {
+            content()
+        }
+    }
+}
+
+@Preview(name = "Music Dark OLED", showBackground = true, widthDp = 412, heightDp = 915)
+@Composable
+fun MusicDarkPreview() {
+    val state = DeskUiState()
+    PagePreviewBackdrop(darkTheme = true) {
+        MusicFocusOverlay(
+            media = state.media,
+            showLyricsSupport = true,
+            onPlayPause = {},
+            onNext = {},
+            onPrevious = {},
+            onSeek = {},
+            onVolumeChange = {},
+            onToggleMute = {},
+            onSelectOutputDevice = {},
+            onClose = {}
+        )
+    }
+}
+
+@Preview(name = "Music Light Ivory", showBackground = true, widthDp = 412, heightDp = 915)
+@Composable
+fun MusicLightPreview() {
+    val state = DeskUiState()
+    PagePreviewBackdrop(darkTheme = false) {
+        MusicFocusOverlay(
+            media = state.media,
+            showLyricsSupport = true,
+            onPlayPause = {},
+            onNext = {},
+            onPrevious = {},
+            onSeek = {},
+            onVolumeChange = {},
+            onToggleMute = {},
+            onSelectOutputDevice = {},
+            onClose = {}
+        )
+    }
+}
+
+@Preview(name = "Live Charts Dark OLED", showBackground = true, widthDp = 412, heightDp = 915)
+@Composable
+fun LiveChartsDarkPreview() {
+    PagePreviewBackdrop(darkTheme = true) {
+        DashboardScreenContent(
+            hostState = HostTelemetryUiState(),
+            onToggleMonitorService = {},
+            onRefreshNow = {},
+            onUpdateThresholds = {},
+            themeMode = AppThemeMode.DARK
+        )
+    }
+}
+
+@Preview(name = "Live Charts Light Ivory", showBackground = true, widthDp = 412, heightDp = 915)
+@Composable
+fun LiveChartsLightPreview() {
+    PagePreviewBackdrop(darkTheme = false) {
+        DashboardScreenContent(
+            hostState = HostTelemetryUiState(),
+            onToggleMonitorService = {},
+            onRefreshNow = {},
+            onUpdateThresholds = {},
+            themeMode = AppThemeMode.LIGHT
+        )
+    }
+}
+
+@Preview(name = "Control Deck Dark OLED", showBackground = true, widthDp = 412, heightDp = 915)
+@Composable
+fun ControlDeckDarkPreview() {
+    PagePreviewBackdrop(darkTheme = true) {
+        ControlDeckGaugesPage(
+            state = DeskUiState(),
+            onMacroClick = {},
+            onMacroLongPress = {},
+            onPlayPause = {},
+            onNext = {},
+            onPrevious = {},
+            onToggleMute = {},
+            animationsEnabled = false
+        )
+    }
+}
+
+@Preview(name = "Control Deck Light Ivory", showBackground = true, widthDp = 412, heightDp = 915)
+@Composable
+fun ControlDeckLightPreview() {
+    PagePreviewBackdrop(darkTheme = false) {
+        ControlDeckGaugesPage(
+            state = DeskUiState(),
+            onMacroClick = {},
+            onMacroLongPress = {},
+            onPlayPause = {},
+            onNext = {},
+            onPrevious = {},
+            onToggleMute = {},
+            animationsEnabled = false
+        )
+    }
+}
+
+@Preview(name = "PC Controls Dark OLED", showBackground = true, widthDp = 412, heightDp = 915)
+@Composable
+fun PcControlsDarkPreview() {
+    PagePreviewBackdrop(darkTheme = true) {
+        PcControlsAudioPage(
+            state = DeskUiState(),
+            onAppVolumeChange = { _, _ -> },
+            onToggleAppMute = {},
+            onMicVolumeChange = {},
+            onToggleMicMute = {},
+            onBrightnessChange = {},
+            onTriggerPowerAction = {}
+        )
+    }
+}
+
+@Preview(name = "PC Controls Light Ivory", showBackground = true, widthDp = 412, heightDp = 915)
+@Composable
+fun PcControlsLightPreview() {
+    PagePreviewBackdrop(darkTheme = false) {
+        PcControlsAudioPage(
+            state = DeskUiState(),
+            onAppVolumeChange = { _, _ -> },
+            onToggleAppMute = {},
+            onMicVolumeChange = {},
+            onToggleMicMute = {},
+            onBrightnessChange = {},
+            onTriggerPowerAction = {}
+        )
+    }
+}
+
+@Preview(name = "Agents Dark OLED", showBackground = true, widthDp = 412, heightDp = 915)
+@Composable
+fun AgentsNotchDarkPreview() {
+    PagePreviewBackdrop(darkTheme = true) {
+        AgentsNotchPage(
+            state = DeskUiState(),
+            onReplyAgentPrompt = { _, _, _ -> },
+            onTriggerNotchControl = { _, _ -> },
+            onPushShelfItem = { _, _, _ -> }
+        )
+    }
+}
+
+@Preview(name = "Agents Light Ivory", showBackground = true, widthDp = 412, heightDp = 915)
+@Composable
+fun AgentsNotchLightPreview() {
+    PagePreviewBackdrop(darkTheme = false) {
+        AgentsNotchPage(
+            state = DeskUiState(),
+            onReplyAgentPrompt = { _, _, _ -> },
+            onTriggerNotchControl = { _, _ -> },
+            onPushShelfItem = { _, _, _ -> }
+        )
+    }
+}
+
+@Preview(name = "Agents Landscape Light", showBackground = true, widthDp = 915, heightDp = 412)
+@Composable
+fun AgentsLandscapeLightPreview() {
+    PagePreviewBackdrop(darkTheme = false) {
+        AgentsNotchPage(
+            state = DeskUiState(),
+            onReplyAgentPrompt = { _, _, _ -> },
+            onTriggerNotchControl = { _, _ -> },
+            onPushShelfItem = { _, _, _ -> }
+        )
+    }
+}
+
+@Preview(name = "Notch & Shelf Landscape Light", showBackground = true, widthDp = 915, heightDp = 412)
+@Composable
+fun NotchShelfLandscapeLightPreview() {
+    PagePreviewBackdrop(darkTheme = false) {
+        NotchControlsPage(
+            state = DeskUiState(),
+            onTriggerNotchControl = { _, _ -> },
+            onPushShelfItem = { _, _, _ -> }
+        )
+    }
+}
+
+@Preview(name = "Notch & Shelf Dark OLED", showBackground = true, widthDp = 412, heightDp = 915)
+@Composable
+fun NotchShelfDarkPreview() {
+    PagePreviewBackdrop(darkTheme = true) {
+        NotchControlsPage(
+            state = DeskUiState(),
+            onTriggerNotchControl = { _, _ -> },
+            onPushShelfItem = { _, _, _ -> }
+        )
+    }
+}
+
+@Preview(name = "Stay Awake Dark OLED", showBackground = true, widthDp = 412, heightDp = 915)
+@Composable
+fun StayAwakeDarkPreview() {
+    PagePreviewBackdrop(darkTheme = true) {
+        StayAwakePage(
+            state = DeskUiState(),
+            onSetDurationMinutes = {},
+            onToggleStayAwake = {}
+        )
+    }
+}
+
+@Preview(name = "Stay Awake Light Ivory", showBackground = true, widthDp = 412, heightDp = 915)
+@Composable
+fun StayAwakeLightPreview() {
+    PagePreviewBackdrop(darkTheme = false) {
+        StayAwakePage(
+            state = DeskUiState(),
+            onSetDurationMinutes = {},
+            onToggleStayAwake = {}
+        )
+    }
+}
+
+@Preview(name = "Notes Dark OLED", showBackground = true, widthDp = 412, heightDp = 915)
+@Composable
+fun NotesDarkPreview() {
+    PagePreviewBackdrop(darkTheme = true) {
+        NotesSyncPage(
+            state = DeskUiState(),
+            onUpsertNote = { _, _, _, _ -> },
+            onTogglePin = {},
+            onDeleteNote = {}
+        )
+    }
+}
+
+@Preview(name = "Notes Light Ivory", showBackground = true, widthDp = 412, heightDp = 915)
+@Composable
+fun NotesLightPreview() {
+    PagePreviewBackdrop(darkTheme = false) {
+        NotesSyncPage(
+            state = DeskUiState(),
+            onUpsertNote = { _, _, _, _ -> },
+            onTogglePin = {},
+            onDeleteNote = {}
+        )
     }
 }
