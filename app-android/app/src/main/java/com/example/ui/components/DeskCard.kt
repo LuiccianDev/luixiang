@@ -18,7 +18,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.PhoneAndroid
-import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -125,8 +125,8 @@ fun Modifier.deskGlassSurface(
         0.dp
     } else {
         when (elevation) {
-            DeskCardElevation.HERO -> 2.5.dp
-            DeskCardElevation.STANDARD -> 1.dp
+            DeskCardElevation.HERO -> 3.dp
+            DeskCardElevation.STANDARD -> 1.5.dp
             DeskCardElevation.SUBTLE -> 0.dp
         }
     }
@@ -407,27 +407,17 @@ fun DeskStatusStrip(
                 onClick = onOpenBridgeSettings,
                 shape = CircleShape,
                 color = DeskActionPillFill,
-                border = BorderStroke(0.75.dp, DeskActionPillBorder)
+                border = BorderStroke(0.75.dp, DeskActionPillBorder),
+                modifier = Modifier
+                    .size(32.dp)
+                    .testTag("home_settings_icon_btn")
             ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp)
-                ) {
+                Box(contentAlignment = Alignment.Center) {
                     Icon(
-                        imageVector = Icons.Rounded.Tune,
+                        imageVector = Icons.Rounded.Settings,
                         contentDescription = stringResource(R.string.cd_open_bridge_settings),
                         tint = DeskActionPillContent,
-                        modifier = Modifier.size(12.5.dp)
-                    )
-                    Text(
-                        text = "Bridge",
-                        style = MaterialTheme.typography.labelSmall.copy(
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.SemiBold
-                        ),
-                        color = DeskActionPillContent,
-                        maxLines = 1
+                        modifier = Modifier.size(16.dp)
                     )
                 }
             }

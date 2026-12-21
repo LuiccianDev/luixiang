@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.annotation.StringRes
 import com.example.R
 import com.example.data.model.AppLanguage
+import com.example.data.model.AppSplashStyle
 import com.example.data.model.AppThemeMode
 import com.example.data.model.ConnectionMode
 import com.example.data.model.DeskPageId
@@ -52,6 +53,14 @@ fun AppThemeMode.labelRes(): Int = when (this) {
     AppThemeMode.SYSTEM -> R.string.theme_system
     AppThemeMode.LIGHT -> R.string.theme_light
     AppThemeMode.DARK -> R.string.theme_dark
+}
+
+@StringRes
+fun AppSplashStyle.labelRes(): Int = when (this) {
+    AppSplashStyle.EDITORIAL_FULL_BLEED -> R.string.splash_style_editorial
+    AppSplashStyle.GALLERY_FRAME -> R.string.splash_style_gallery
+    AppSplashStyle.MINIMAL_TYPOGRAPHY -> R.string.splash_style_minimal
+    AppSplashStyle.INSTANT -> R.string.splash_style_instant
 }
 
 @StringRes

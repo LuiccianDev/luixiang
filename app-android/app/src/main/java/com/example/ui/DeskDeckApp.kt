@@ -403,6 +403,7 @@ fun DeskDeckApp(
             onToggleMonitorService = toggleBackgroundMonitor,
             onUpdateThresholds = hostTelemetryViewModel::updateThresholds,
             onSetThemeMode = viewModel::setThemeMode,
+            onSetSplashStyle = viewModel::setSplashStyle,
             onSetAppLanguage = viewModel::setAppLanguage,
             onSetAmbientMotionEnabled = viewModel::setAmbientMotionEnabled,
             onSetShowBottomQuickControls = viewModel::setShowBottomQuickControls,

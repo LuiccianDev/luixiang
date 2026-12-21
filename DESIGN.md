@@ -14,11 +14,10 @@ Cuando dos decisiones de interfaz compiten, se resuelven siempre en este orden e
 4. **Matemática espacial y concentricidad:** El padding exterior del contenedor es siempre mayor o igual que el espacio entre hijos, y todo radio interior obedece `r_inner = r_outer - inset`.
 5. **Restricción visual OLED:** Superficies sobrias, escritorio despejado al arrancar (`settingsModalOpen = false`), silencio visual en reposo y luz concentrada únicamente donde comunica actividad o estado.
 
-### 1.1 Identidad de Marca (`PrismaticFoxLogo`)
+### 1.1 Identidad de Marca (`Luixiang`)
 
-- **Símbolo oficial:** Mascota minimalista **Prismatic Fox** construida a partir de **6 facetas geométricas sólidas** separadas por cortes prismáticos de espacio negativo uniforme que forman sutilmente los ojos y la silueta del zorro (`src/components/settings/BrandLogo.tsx`, `viewBox="0 0 48 48"`).
-- **Presentación sin caja:** Se muestra en **blanco puro (`#FFFFFF`) sin contenedor, borde ni fondo detrás** en la cabecera de *Acerca de* (`AboutTab.tsx`) y sobre superficies oscuras.
-- **Assets vectoriales adaptativos:** `public/assets/logo-prismatic-fox.svg` (blanco puro para modo oscuro / OLED) y `public/assets/logo-prismatic-fox-dark.svg` (obsidiana `#090B10` para documentos Markdown en modo claro).
+- **Icono oficial:** Retrato editorial cuadrado redondeado (`public/assets/luixiang-icon.png` y `public/assets/luixiang-logo-editorial.png`), empaquetado como icono de aplicación en Windows/Tauri (`rust-windows/icons/`) y Android (`app-android/app/src/main/res/mipmap-*/` y `drawable-nodpi/ic_launcher_luixiang_fg.png`, incluido el Splash Screen API 31+).
+- **Renderizado en UI (`src/components/settings/BrandLogo.tsx`):** `PrismaticFoxLogo` (nombre conservado por compatibilidad con `SettingsPanel.tsx` y `AboutTab.tsx`) renderiza `/assets/luixiang-icon.png` con `rounded-[22%] object-cover`.
 
 ---
 

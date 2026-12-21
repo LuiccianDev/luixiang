@@ -3,6 +3,7 @@ package com.example
 import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.os.Bundle
+import android.provider.Settings
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
@@ -10,17 +11,24 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
 import androidx.compose.foundation.isSystemInDarkTheme
-import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.data.model.AppSplashStyle
 import com.example.data.model.AppThemeMode
+import com.example.data.preferences.DeskPreferencesRepository
 import com.example.ui.DeskDeckApp
+import com.example.ui.components.EditorialSplashOverlay
 import com.example.ui.theme.DeskDeckTheme
-import com.example.ui.theme.LocaleContextHelper
 import com.example.viewmodel.DeskViewModel
 import com.example.viewmodel.HostTelemetryViewModel
 
@@ -28,66 +36,143 @@ class MainActivity : ComponentActivity() {
 
     private val deskViewModel: DeskViewModel by viewModels()
     private val hostTelemetryViewModel: HostTelemetryViewModel by viewModels()
+    private var pendingShareIntent: Intent? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        handleShareIntent(intent)
+        val initialSplashStyle = DeskPreferencesRepository.readCachedSplashStyle(this)
+        val isMinimalDarkHint = initialSplashStyle == AppSplashStyle.MINIMAL_TYPOGRAPHY &&
+            (resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK) ==
+            android.content.res.Configuration.UI_MODE_NIGHT_YES
+        pendingShareIntent = if (intent?.action == Intent.ACTION_SEND && intent.type == "text/plain") {
+            intent
+        } else {
+            null
+        }
+
         enableEdgeToEdge(
-            statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
-            navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+            statusBarStyle = if (isMinimalDarkHint) {
+                SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+            } else {
+                SystemBarStyle.light(
+                    android.graphics.Color.TRANSPARENT,
+                    android.graphics.Color.TRANSPARENT
+                )
+            },
+            navigationBarStyle = if (isMinimalDarkHint) {
+                SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+            } else {
+                SystemBarStyle.light(
+                    android.graphics.Color.TRANSPARENT,
+                    android.graphics.Color.TRANSPARENT
+                )
+            }
         )
+
         setContent {
-            val appearance by deskViewModel.appearanceState.collectAsStateWithLifecycle()
+            val context = LocalContext.current
             val systemDark = isSystemInDarkTheme()
-            val resolvedDarkTheme = when (appearance.themeMode) {
-                AppThemeMode.SYSTEM -> systemDark
-                AppThemeMode.LIGHT -> false
-                AppThemeMode.DARK -> true
+            val systemAnimationsEnabled = remember(context) {
+                runCatching {
+                    Settings.Global.getFloat(
+                        context.contentResolver,
+                        Settings.Global.ANIMATOR_DURATION_SCALE,
+                        1f
+                    ) > 0f
+                }.getOrDefault(true)
             }
 
-            LaunchedEffect(resolvedDarkTheme) {
-                if (resolvedDarkTheme) {
-                    enableEdgeToEdge(
-                        statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
-                        navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
-                    )
-                } else {
-                    enableEdgeToEdge(
-                        statusBarStyle = SystemBarStyle.light(
-                            android.graphics.Color.TRANSPARENT,
-                            android.graphics.Color.TRANSPARENT
-                        ),
-                        navigationBarStyle = SystemBarStyle.light(
-                            android.graphics.Color.TRANSPARENT,
-                            android.graphics.Color.TRANSPARENT
-                        )
-                    )
+            var showInitialSplash by rememberSaveable {
+                mutableStateOf(initialSplashStyle != AppSplashStyle.INSTANT)
+            }
+            // Frame 1 paints ONLY the editorial splash cover (zero ViewModel / DataStore / Pager cost).
+            // App content mounts behind the cover on Frame 2 once the cover is already visible.
+            var mountAppContent by remember {
+                mutableStateOf(initialSplashStyle == AppSplashStyle.INSTANT)
+            }
+
+            LaunchedEffect(Unit) {
+                if (!mountAppContent) {
+                    withFrameNanos { }
+                    withFrameNanos { }
+                    mountAppContent = true
                 }
             }
 
-            LaunchedEffect(appearance.keepScreenOn) {
-                if (appearance.keepScreenOn) {
-                    window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-                } else {
-                    window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-                }
-            }
+            Box(modifier = Modifier.fillMaxSize()) {
+                if (mountAppContent) {
+                    LaunchedEffect(Unit) {
+                        pendingShareIntent?.let { share ->
+                            handleShareIntent(share)
+                            pendingShareIntent = null
+                        }
+                    }
 
-            LaunchedEffect(appearance.landscapeLock) {
-                requestedOrientation = if (appearance.landscapeLock) {
-                    ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
-                } else {
-                    ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
-                }
-            }
+                    val appearance by deskViewModel.appearanceState.collectAsStateWithLifecycle()
+                    val resolvedDarkTheme = when (appearance.themeMode) {
+                        AppThemeMode.SYSTEM -> systemDark
+                        AppThemeMode.LIGHT -> false
+                        AppThemeMode.DARK -> true
+                    }
+                    val useDarkBars = if (showInitialSplash) {
+                        initialSplashStyle == AppSplashStyle.MINIMAL_TYPOGRAPHY && resolvedDarkTheme
+                    } else {
+                        resolvedDarkTheme
+                    }
 
-            com.example.ui.theme.ProvideAppLocale(language = appearance.language) {
-                DeskDeckTheme(
-                    darkTheme = resolvedDarkTheme
-                ) {
-                    DeskDeckApp(
-                        viewModel = deskViewModel,
-                        hostTelemetryViewModel = hostTelemetryViewModel
+                    LaunchedEffect(useDarkBars) {
+                        if (useDarkBars) {
+                            enableEdgeToEdge(
+                                statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
+                                navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+                            )
+                        } else {
+                            enableEdgeToEdge(
+                                statusBarStyle = SystemBarStyle.light(
+                                    android.graphics.Color.TRANSPARENT,
+                                    android.graphics.Color.TRANSPARENT
+                                ),
+                                navigationBarStyle = SystemBarStyle.light(
+                                    android.graphics.Color.TRANSPARENT,
+                                    android.graphics.Color.TRANSPARENT
+                                )
+                            )
+                        }
+                    }
+
+                    LaunchedEffect(appearance.keepScreenOn) {
+                        if (appearance.keepScreenOn) {
+                            window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                        } else {
+                            window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                        }
+                    }
+
+                    LaunchedEffect(appearance.landscapeLock) {
+                        requestedOrientation = if (appearance.landscapeLock) {
+                            ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                        } else {
+                            ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+                        }
+                    }
+
+                    com.example.ui.theme.ProvideAppLocale(language = appearance.language) {
+                        DeskDeckTheme(darkTheme = resolvedDarkTheme) {
+                            DeskDeckApp(
+                                viewModel = deskViewModel,
+                                hostTelemetryViewModel = hostTelemetryViewModel
+                            )
+                        }
+                    }
+                }
+
+                if (showInitialSplash) {
+                    EditorialSplashOverlay(
+                        style = initialSplashStyle,
+                        isDarkTheme = systemDark,
+                        isPreview = false,
+                        animationsEnabled = systemAnimationsEnabled,
+                        onFinished = { showInitialSplash = false }
                     )
                 }
             }

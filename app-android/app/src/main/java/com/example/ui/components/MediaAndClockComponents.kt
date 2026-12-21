@@ -99,6 +99,7 @@ import com.example.ui.theme.DeskSurfacePill
 import com.example.ui.theme.DeskTextMuted
 import com.example.ui.theme.DeskTextPrimary
 import com.example.ui.theme.DeskTextSecondary
+import com.example.ui.theme.IsDeskDarkTheme
 import com.example.ui.theme.JetBrainsMono
 import com.example.ui.theme.OledActiveLimeInk
 import com.example.ui.theme.OledCtaWhite
@@ -586,8 +587,8 @@ fun MediaControllerCard(
                                 onValueChange = { onVolumeChange(it.toInt()) },
                                 valueRange = 0f..100f,
                                 colors = SliderDefaults.colors(
-                                    thumbColor = OledTelemetryPlatinum,
-                                    activeTrackColor = OledTelemetryPlatinum,
+                                    thumbColor = if (IsDeskDarkTheme) OledTelemetryPlatinum else DeskTextSecondary,
+                                    activeTrackColor = if (IsDeskDarkTheme) OledTelemetryPlatinum else DeskTextSecondary,
                                     inactiveTrackColor = OledGlassBorder
                                 ),
                                 modifier = Modifier
@@ -692,8 +693,8 @@ fun MediaControllerCard(
                             onValueChange = { onVolumeChange(it.toInt()) },
                             valueRange = 0f..100f,
                             colors = SliderDefaults.colors(
-                                thumbColor = OledTelemetryPlatinum,
-                                activeTrackColor = OledTelemetryPlatinum,
+                                thumbColor = if (IsDeskDarkTheme) OledTelemetryPlatinum else DeskTextSecondary,
+                                activeTrackColor = if (IsDeskDarkTheme) OledTelemetryPlatinum else DeskTextSecondary,
                                 inactiveTrackColor = OledGlassBorder
                             ),
                             modifier = Modifier

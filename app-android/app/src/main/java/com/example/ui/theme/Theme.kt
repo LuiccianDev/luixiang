@@ -60,9 +60,9 @@ private val DeskIvoryLightColorScheme = lightColorScheme(
 )
 
 /**
- * Dual curated theme for DeskDeck:
- * - OLED Obsidian Dark (pure #000000 canvas, Violet-Peach upper mesh, Pure White CTAs, Soft Luminous Lavender active)
- * - Ivory Glass Light (warm #F7F6F2 ivory canvas, subtle Violet-Peach upper mesh, Carbon Black CTAs, Editorial Violet active)
+ * Dual curated editorial theme for Luixiang Android:
+ * - OLED Obsidian Dark (pure #000000 canvas, AGSL pearlescent silk mesh with blush-rose, iris & glacial-cyan)
+ * - Editorial Light (#F8F7F4 alabaster-ivory canvas, vibrant silk mesh wash, crisp charcoal ink & rose-berry active)
  */
 @Composable
 fun DeskDeckTheme(

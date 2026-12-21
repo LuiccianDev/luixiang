@@ -149,6 +149,7 @@ class DeskViewModel(application: Application) : AndroidViewModel(application) {
         .map { state ->
             AppearanceUiState(
                 themeMode = state.config.themeMode,
+                splashStyle = state.config.splashStyle,
                 language = state.config.language,
                 keepScreenOn = state.config.keepScreenOn,
                 landscapeLock = state.config.landscapeLock
@@ -494,6 +495,14 @@ class DeskViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setThemeMode(themeMode: AppThemeMode) {
         val updated = _uiState.value.config.copy(themeMode = themeMode)
+        _uiState.update { it.copy(config = updated) }
+        viewModelScope.launch {
+            prefsRepo.saveBridgeDisplayPrefs(updated)
+        }
+    }
+
+    fun setSplashStyle(splashStyle: com.example.data.model.AppSplashStyle) {
+        val updated = _uiState.value.config.copy(splashStyle = splashStyle)
         _uiState.update { it.copy(config = updated) }
         viewModelScope.launch {
             prefsRepo.saveBridgeDisplayPrefs(updated)

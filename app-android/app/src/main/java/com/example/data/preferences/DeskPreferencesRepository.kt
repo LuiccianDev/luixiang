@@ -8,6 +8,7 @@ import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.data.model.AlertThresholds
+import com.example.data.model.AppSplashStyle
 import com.example.data.model.AutomationRule
 import com.example.data.model.BridgeConfig
 import com.example.data.model.DefaultDeskData
@@ -43,6 +44,8 @@ class DeskPreferencesRepository(context: Context) {
 
     companion object {
         private const val CURRENT_PAGES_SCHEMA_VERSION = 4
+        private const val STARTUP_PREFS_NAME = "luixiang_startup_prefs"
+        private const val KEY_CACHED_SPLASH_STYLE = "splash_style"
 
         @Volatile
         private var instance: DeskPreferencesRepository? = null
@@ -52,6 +55,31 @@ class DeskPreferencesRepository(context: Context) {
                 instance ?: DeskPreferencesRepository(context.applicationContext).also {
                     instance = it
                 }
+            }
+        }
+
+        /**
+         * Fast synchronous read used before first frame so MainActivity can render
+         * the editorial splash cover immediately without initializing DataStore or Moshi.
+         */
+        fun readCachedSplashStyle(context: Context): AppSplashStyle {
+            val raw = runCatching {
+                context.applicationContext
+                    .getSharedPreferences(STARTUP_PREFS_NAME, Context.MODE_PRIVATE)
+                    .getString(KEY_CACHED_SPLASH_STYLE, null)
+            }.getOrNull()
+            return raw?.let { name ->
+                AppSplashStyle.entries.firstOrNull { it.name == name }
+            } ?: AppSplashStyle.EDITORIAL_FULL_BLEED
+        }
+
+        internal fun cacheSplashStyle(context: Context, style: AppSplashStyle) {
+            runCatching {
+                context.applicationContext
+                    .getSharedPreferences(STARTUP_PREFS_NAME, Context.MODE_PRIVATE)
+                    .edit()
+                    .putString(KEY_CACHED_SPLASH_STYLE, style.name)
+                    .apply()
             }
         }
     }
@@ -254,6 +282,7 @@ class DeskPreferencesRepository(context: Context) {
 
     suspend fun saveBridgeConfig(config: BridgeConfig) = withContext(Dispatchers.IO) {
         tokenVault.saveToken(config.authToken)
+        cacheSplashStyle(appContext, config.splashStyle)
         // Strip plaintext Bearer token before persisting non-secret config to DataStore
         val sanitized = config.copy(
             authToken = "",
@@ -267,6 +296,7 @@ class DeskPreferencesRepository(context: Context) {
 
     suspend fun saveBridgeDisplayPrefs(config: BridgeConfig) = withContext(Dispatchers.IO) {
         // Persist UI/display preferences without touching Android Keystore.
+        cacheSplashStyle(appContext, config.splashStyle)
         val sanitized = config.copy(
             authToken = "",
             pagesSchemaVersion = CURRENT_PAGES_SCHEMA_VERSION

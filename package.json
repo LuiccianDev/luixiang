@@ -14,8 +14,13 @@
     "rust:check": "cargo check --manifest-path rust-windows/Cargo.toml",
     "rust:test": "cargo test --manifest-path rust-windows/Cargo.toml",
     "android:build": "node scripts/run-android.mjs :app:assembleDebug",
+    "android:build-release": "node scripts/run-android.mjs :app:assembleLocalRelease",
+    "android:install": "node scripts/run-android.mjs :app:installDebug",
+    "android:install-release": "node scripts/run-android.mjs :app:installLocalRelease",
+    "android:reinstall": "node scripts/run-android.mjs reinstall",
     "android:test": "node scripts/run-android.mjs :app:testDebugUnitTest",
     "android:adb-reverse": "node scripts/run-android.mjs adb-reverse",
+    "android:stop": "node scripts/run-android.mjs --stop",
     "preview": "vite preview",
     "clean": "node -e \"const fs=require('node:fs');fs.rmSync('dist',{recursive:true,force:true});\"",
     "lint": "tsc --noEmit"

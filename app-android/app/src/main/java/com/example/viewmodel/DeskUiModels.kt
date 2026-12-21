@@ -8,6 +8,7 @@ import com.example.data.bridge.ReconnectState
 import com.example.data.model.AgentPromptItem
 import com.example.data.model.AgentSession
 import com.example.data.model.AppLanguage
+import com.example.data.model.AppSplashStyle
 import com.example.data.model.AppThemeMode
 import com.example.data.model.AutomationRule
 import com.example.data.model.BridgeCapabilities
@@ -40,6 +41,7 @@ import com.example.data.model.WeatherInfo
 @Immutable
 data class AppearanceUiState(
     val themeMode: AppThemeMode = AppThemeMode.DARK,
+    val splashStyle: AppSplashStyle = AppSplashStyle.EDITORIAL_FULL_BLEED,
     val language: AppLanguage = AppLanguage.SYSTEM,
     val keepScreenOn: Boolean = true,
     val landscapeLock: Boolean = false

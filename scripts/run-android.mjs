@@ -39,12 +39,59 @@ function resolveAdbBinary(sdkDir) {
   return null;
 }
 
-function runAdbReverse(portArg) {
-  const port = portArg && /^\d+$/.test(portArg) ? Number(portArg) : 8765;
-  if (port < 1 || port > 65535) {
-    console.error(`Invalid port for adb reverse: ${portArg}`);
-    process.exit(1);
+function resolveApplicationId() {
+  const gradleFile = path.join(androidDir, 'app', 'build.gradle.kts');
+  if (fs.existsSync(gradleFile)) {
+    const text = fs.readFileSync(gradleFile, 'utf8');
+    const match = text.match(/applicationId\s*=\s*"([^"]+)"/);
+    if (match?.[1]) return match[1];
   }
+  return 'com.aistudio.deskdeck.vqmrxp';
+}
+
+function ensureDebugKeystore() {
+  const debugKeystore = path.join(androidDir, 'debug.keystore');
+  if (fs.existsSync(debugKeystore)) return;
+
+  const userDebugKeystore = path.join(os.homedir(), '.android', 'debug.keystore');
+  if (fs.existsSync(userDebugKeystore)) {
+    fs.copyFileSync(userDebugKeystore, debugKeystore);
+    console.log('Copied local ~/.android/debug.keystore to app-android/debug.keystore.');
+    return;
+  }
+
+  const keytoolName = process.platform === 'win32' ? 'keytool.exe' : 'keytool';
+  const res = spawnSync(
+    keytoolName,
+    [
+      '-genkeypair',
+      '-keystore',
+      debugKeystore,
+      '-storepass',
+      'android',
+      '-alias',
+      'androiddebugkey',
+      '-keypass',
+      'android',
+      '-keyalg',
+      'RSA',
+      '-keysize',
+      '2048',
+      '-validity',
+      '10000',
+      '-dname',
+      'CN=Android Debug,O=Android,C=US',
+    ],
+    { stdio: 'inherit' }
+  );
+  if (res.error || res.status !== 0) {
+    console.warn(
+      'Warning: Could not auto-generate app-android/debug.keystore with keytool. Ensure JDK is on PATH.'
+    );
+  }
+}
+
+function runAdb(adbArgs, { ignoreFailure = false } = {}) {
   const sdkDir = resolveAndroidSdkDir();
   const adb = resolveAdbBinary(sdkDir);
   if (!adb) {
@@ -53,16 +100,28 @@ function runAdbReverse(portArg) {
     );
     process.exit(1);
   }
-  const res = spawnSync(adb, ['reverse', `tcp:${port}`, `tcp:${port}`], {
-    stdio: 'inherit',
-  });
+  const res = spawnSync(adb, adbArgs, { stdio: 'inherit' });
   if (res.error) {
     throw res.error;
   }
-  process.exit(res.status ?? 0);
+  const code = res.status ?? 0;
+  if (!ignoreFailure && code !== 0) {
+    process.exit(code);
+  }
+  return code;
 }
 
-function runGradle(args) {
+function runAdbReverse(portArg) {
+  const port = portArg && /^\d+$/.test(portArg) ? Number(portArg) : 8765;
+  if (port < 1 || port > 65535) {
+    console.error(`Invalid port for adb reverse: ${portArg}`);
+    process.exit(1);
+  }
+  const code = runAdb(['reverse', `tcp:${port}`, `tcp:${port}`]);
+  process.exit(code);
+}
+
+function execGradle(args) {
   const sdkDir = resolveAndroidSdkDir();
   const env = { ...process.env };
   if (sdkDir) {
@@ -80,13 +139,15 @@ function runGradle(args) {
     throw new Error(`Gradle wrapper not found at: ${gradlew}`);
   }
 
-  if (args.includes(':app:assembleDebug')) {
-    const debugKeystore = path.join(androidDir, 'debug.keystore');
-    if (!fs.existsSync(debugKeystore)) {
-      console.warn(
-        'Note: app-android/debug.keystore is missing. Create a local debug keystore or run from Android Studio if signing fails.'
-      );
-    }
+  const needsDebugSigning = args.some(
+    (a) =>
+      a === ':app:assembleDebug' ||
+      a === ':app:installDebug' ||
+      a === ':app:assembleLocalRelease' ||
+      a === ':app:installLocalRelease'
+  );
+  if (needsDebugSigning) {
+    ensureDebugKeystore();
   }
 
   const result = isWin
@@ -104,14 +165,14 @@ function runGradle(args) {
   if (result.error) {
     throw result.error;
   }
-  process.exit(result.status ?? 0);
+  return result.status ?? 0;
 }
 
 function main() {
   const args = process.argv.slice(2);
   if (args.length === 0) {
     console.error(
-      'Usage: node scripts/run-android.mjs <adb-reverse [port] | gradle-task ...>'
+      'Usage: node scripts/run-android.mjs <adb-reverse [port] | adb-uninstall | reinstall | gradle-task ...>'
     );
     process.exit(1);
   }
@@ -121,7 +182,23 @@ function main() {
     return;
   }
 
-  runGradle(args);
+  if (args[0] === 'adb-uninstall') {
+    const appId = resolveApplicationId();
+    console.log(`Uninstalling ${appId} from connected Android device...`);
+    const code = runAdb(['uninstall', appId], { ignoreFailure: true });
+    process.exit(code);
+  }
+
+  if (args[0] === 'reinstall') {
+    const appId = resolveApplicationId();
+    console.log(`Reinstalling ${appId} (clean uninstall + :app:installDebug)...`);
+    runAdb(['uninstall', appId], { ignoreFailure: true });
+    const code = execGradle([':app:installDebug']);
+    process.exit(code);
+  }
+
+  const code = execGradle(args);
+  process.exit(code);
 }
 
 main();

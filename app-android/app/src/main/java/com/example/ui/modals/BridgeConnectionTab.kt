@@ -4,6 +4,7 @@ import android.Manifest
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -23,6 +24,8 @@ import androidx.compose.material.icons.rounded.Bluetooth
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.ContentPaste
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Lan
 import androidx.compose.material.icons.rounded.QrCodeScanner
 import androidx.compose.material.icons.rounded.Refresh
@@ -33,12 +36,11 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -66,7 +68,6 @@ import com.example.data.bridge.hasBluetoothConnectPermission
 import com.example.data.bridge.listBondedBluetoothDevices
 import com.example.data.model.ConnectionMode
 import com.example.data.model.ConnectionStatus
-import com.example.ui.labelRes
 import com.example.ui.localizedValidationReason
 import com.example.ui.theme.AccentAmber
 import com.example.ui.theme.AccentCoral
@@ -80,6 +81,7 @@ import com.example.ui.theme.JetBrainsMono
 import com.example.ui.theme.OledActiveLime
 import com.example.ui.theme.OledActiveLimeInk
 import com.example.ui.theme.OledCtaWhite
+import com.example.ui.theme.OledGlassBorder
 import com.example.ui.theme.OledGlassControl
 import com.example.ui.theme.OledOnActiveLime
 import com.example.ui.theme.OledOnCtaWhite
@@ -120,6 +122,11 @@ internal fun BridgeConnectionTabContent(
     val context = LocalContext.current
     var btRefreshTick by remember { mutableIntStateOf(0) }
     var hasBtPerm by remember(btRefreshTick) { mutableStateOf(hasBluetoothConnectPermission(context)) }
+    // Keep manual LAN fields collapsed once QR pairing has populated a valid pinned host,
+    // and auto-expand when unconfigured or invalid so users/tests can type right away.
+    var manualLanExpanded by remember {
+        mutableStateOf(certSha256.isBlank() || !endpointCheck.isAllowed)
+    }
     val btPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
     ) { granted ->
@@ -139,19 +146,28 @@ internal fun BridgeConnectionTabContent(
         verticalArrangement = Arrangement.spacedBy(itemGap)
     ) {
         Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(CircleShape)
+                .background(DeskSurfaceElevated)
+                .padding(3.dp),
+            horizontalArrangement = Arrangement.spacedBy(3.dp)
         ) {
             ConnectionMode.entries.forEach { option ->
                 val selected = mode == option
+                val shortLabel = when (option) {
+                    ConnectionMode.USB_ADB -> "USB"
+                    ConnectionMode.WIFI_LAN -> "Wi-Fi"
+                    ConnectionMode.BLUETOOTH_RFCOMM -> "Bluetooth"
+                }
                 Row(
                     modifier = Modifier
                         .weight(1f)
-                        .height(controlHeight)
+                        .height(34.dp)
                         .clip(CircleShape)
-                        .background(if (selected) OledActiveLime else DeskSurfaceElevated)
+                        .background(if (selected) OledActiveLime else androidx.compose.ui.graphics.Color.Transparent)
                         .clickable { onModeChange(option) }
-                        .padding(horizontal = 10.dp)
+                        .padding(horizontal = 8.dp)
                         .testTag("mode_${option.name}"),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.Center
@@ -164,14 +180,14 @@ internal fun BridgeConnectionTabContent(
                         },
                         contentDescription = null,
                         tint = if (selected) OledOnActiveLime else DeskTextSecondary,
-                        modifier = Modifier.size(15.dp)
+                        modifier = Modifier.size(14.dp)
                     )
                     Spacer(modifier = Modifier.width(5.dp))
                     Text(
-                        text = stringResource(option.labelRes()),
+                        text = shortLabel,
                         style = MaterialTheme.typography.labelMedium.copy(
                             fontSize = 11.5.sp,
-                            fontWeight = FontWeight.SemiBold
+                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
                         ),
                         color = if (selected) OledOnActiveLime else DeskTextSecondary,
                         maxLines = 1,
@@ -181,220 +197,173 @@ internal fun BridgeConnectionTabContent(
             }
         }
 
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            DeskTextField(
-                value = pcName,
-                onValueChange = onPcNameChange,
-                label = stringResource(R.string.bridge_pc_name_label),
-                modifier = Modifier.weight(1f)
-            )
-            if (mode != ConnectionMode.BLUETOOTH_RFCOMM) {
-                DeskTextField(
-                    value = portText,
-                    onValueChange = { onPortTextChange(it.filter { ch -> ch.isDigit() }) },
-                    label = stringResource(R.string.bridge_port_label),
-                    keyboardType = KeyboardType.Number,
-                    modifier = Modifier.width(104.dp)
-                )
-            }
-        }
-
-        if (mode == ConnectionMode.BLUETOOTH_RFCOMM) {
-            Surface(
-                color = DeskSurfaceElevated,
-                shape = RoundedCornerShape(14.dp),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(
-                    modifier = Modifier.padding(12.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+        if (mode == ConnectionMode.WIFI_LAN) {
+            SettingsGroupedCard {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
+                    Button(
+                        onClick = { onOpenQrTab(0) },
+                        shape = CircleShape,
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = OledActiveLime,
+                            contentColor = OledOnActiveLime
+                        ),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(controlHeight)
+                            .testTag("scan_pairing_qr_btn")
                     ) {
+                        Icon(
+                            imageVector = Icons.Rounded.QrCodeScanner,
+                            contentDescription = stringResource(R.string.cd_scan_qr),
+                            modifier = Modifier.size(15.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
                         Text(
-                            text = stringResource(R.string.bridge_bt_paired_devices_title),
-                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                            stringResource(R.string.qr_scan_button),
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    FilledTonalButton(
+                        onClick = { onOpenQrTab(1) },
+                        shape = CircleShape,
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                        colors = ButtonDefaults.filledTonalButtonColors(
+                            containerColor = DeskSurfacePill,
+                            contentColor = DeskTextPrimary
+                        ),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(controlHeight)
+                            .testTag("paste_pairing_qr_btn")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.ContentPaste,
+                            contentDescription = null,
+                            modifier = Modifier.size(15.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            stringResource(R.string.qr_paste_button),
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+
+                HorizontalDivider(thickness = 0.6.dp, color = OledGlassBorder)
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable { manualLanExpanded = !manualLanExpanded }
+                        .padding(vertical = 4.dp)
+                        .testTag("manual_lan_toggle_btn"),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = stringResource(R.string.bridge_manual_lan_title),
+                            style = MaterialTheme.typography.bodyMedium.copy(
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Medium
+                            ),
                             color = DeskTextPrimary
                         )
-                        IconButton(
-                            onClick = { btRefreshTick++ },
-                            modifier = Modifier.size(28.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Refresh,
-                                contentDescription = stringResource(R.string.bridge_bt_refresh),
-                                tint = DeskTextSecondary,
-                                modifier = Modifier.size(16.dp)
+                        if (!manualLanExpanded && host.isNotBlank()) {
+                            Text(
+                                text = "$host:${portText.ifBlank { "8765" }}",
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontFamily = JetBrainsMono,
+                                    fontSize = 10.5.sp
+                                ),
+                                color = DeskTextSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                     }
-                    Text(
-                        text = stringResource(R.string.bridge_bt_no_firewall_hint),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = AccentGreen
+                    Icon(
+                        imageVector = if (manualLanExpanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                        contentDescription = null,
+                        tint = DeskTextSecondary,
+                        modifier = Modifier.size(18.dp)
                     )
-                    if (!hasBtPerm && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                        FilledTonalButton(
-                            onClick = { btPermissionLauncher.launch(Manifest.permission.BLUETOOTH_CONNECT) },
-                            shape = CircleShape,
+                }
+
+                AnimatedVisibility(visible = manualLanExpanded) {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            DeskTextField(
+                                value = pcName,
+                                onValueChange = onPcNameChange,
+                                label = stringResource(R.string.bridge_pc_name_label),
+                                modifier = Modifier.weight(1f)
+                            )
+                            DeskTextField(
+                                value = portText,
+                                onValueChange = { onPortTextChange(it.filter { ch -> ch.isDigit() }) },
+                                label = stringResource(R.string.bridge_port_label),
+                                keyboardType = KeyboardType.Number,
+                                modifier = Modifier.width(96.dp)
+                            )
+                        }
+                        DeskTextField(
+                            value = host,
+                            onValueChange = onHostChange,
+                            label = stringResource(R.string.bridge_host_label),
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(controlHeight)
-                                .testTag("grant_bt_permission_btn")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Bluetooth,
-                                contentDescription = null,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(stringResource(R.string.bridge_bt_grant_permission), fontSize = 12.sp)
-                        }
-                    } else if (bondedHosts.isEmpty()) {
-                        Text(
-                            text = stringResource(R.string.bridge_bt_no_paired_devices),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = DeskTextSecondary
+                                .testTag("bridge_host_input")
                         )
-                    } else {
-                        bondedHosts.take(6).forEach { dev ->
-                            val isPicked = btAddress.equals(dev.address, ignoreCase = true)
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .background(if (isPicked) OledActiveLime.copy(alpha = 0.16f) else DeskSurfacePill)
-                                    .clickable { onBtDeviceSelected(dev.name, dev.address) }
-                                    .padding(horizontal = 10.dp, vertical = 8.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = dev.name,
-                                        style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
-                                        color = if (isPicked) OledActiveLimeInk else DeskTextPrimary,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    Text(
-                                        text = dev.address,
-                                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMono),
-                                        color = DeskTextSecondary
-                                    )
-                                }
-                                if (isPicked) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Check,
-                                        contentDescription = null,
-                                        tint = OledActiveLimeInk,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                }
-                            }
-                        }
+                        DeskTextField(
+                            value = certSha256,
+                            onValueChange = onCertSha256Change,
+                            label = stringResource(R.string.qr_fingerprint_label),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("bridge_cert_pin_input")
+                        )
                     }
-                }
-            }
-            DeskTextField(
-                value = btAddress,
-                onValueChange = onBtAddressChange,
-                label = stringResource(R.string.bridge_bt_mac_label),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("bridge_bt_mac_input")
-            )
-        }
-
-        if (mode == ConnectionMode.WIFI_LAN) {
-            DeskTextField(
-                value = host,
-                onValueChange = onHostChange,
-                label = stringResource(R.string.bridge_host_label),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("bridge_host_input")
-            )
-            DeskTextField(
-                value = certSha256,
-                onValueChange = onCertSha256Change,
-                label = stringResource(R.string.qr_fingerprint_label),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("bridge_cert_pin_input")
-            )
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                FilledTonalButton(
-                    onClick = { onOpenQrTab(0) },
-                    shape = CircleShape,
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
-                    colors = ButtonDefaults.filledTonalButtonColors(
-                        containerColor = AccentCyan.copy(alpha = 0.14f),
-                        contentColor = AccentCyan
-                    ),
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(controlHeight)
-                        .testTag("scan_pairing_qr_btn")
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.QrCodeScanner,
-                        contentDescription = stringResource(R.string.cd_scan_qr),
-                        modifier = Modifier.size(15.dp)
-                    )
-                    Spacer(modifier = Modifier.width(5.dp))
-                    Text(
-                        stringResource(R.string.qr_scan_button),
-                        fontSize = 11.5.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-                FilledTonalButton(
-                    onClick = { onOpenQrTab(1) },
-                    shape = CircleShape,
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
-                    colors = ButtonDefaults.filledTonalButtonColors(
-                        containerColor = DeskSurfacePill,
-                        contentColor = DeskTextPrimary
-                    ),
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(controlHeight)
-                        .testTag("paste_pairing_qr_btn")
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.ContentPaste,
-                        contentDescription = null,
-                        modifier = Modifier.size(15.dp)
-                    )
-                    Spacer(modifier = Modifier.width(5.dp))
-                    Text(
-                        stringResource(R.string.qr_paste_button),
-                        fontSize = 11.5.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
                 }
             }
         } else if (mode == ConnectionMode.USB_ADB) {
             val adbCmd = "adb reverse tcp:${portText.ifBlank { "8765" }} tcp:${portText.ifBlank { "8765" }}"
-            Surface(
-                color = DeskSurfaceElevated,
-                shape = RoundedCornerShape(12.dp),
-                modifier = Modifier.fillMaxWidth()
-            ) {
+            SettingsGroupedCard {
                 Row(
-                    modifier = Modifier.padding(12.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    DeskTextField(
+                        value = pcName,
+                        onValueChange = onPcNameChange,
+                        label = stringResource(R.string.bridge_pc_name_label),
+                        modifier = Modifier.weight(1f)
+                    )
+                    DeskTextField(
+                        value = portText,
+                        onValueChange = { onPortTextChange(it.filter { ch -> ch.isDigit() }) },
+                        label = stringResource(R.string.bridge_port_label),
+                        keyboardType = KeyboardType.Number,
+                        modifier = Modifier.width(96.dp)
+                    )
+                }
+                HorizontalDivider(thickness = 0.6.dp, color = OledGlassBorder)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
@@ -409,9 +378,9 @@ internal fun BridgeConnectionTabContent(
                             text = adbCmd,
                             style = MaterialTheme.typography.labelSmall.copy(
                                 fontFamily = JetBrainsMono,
-                                fontSize = 12.sp
+                                fontSize = 11.5.sp
                             ),
-                            color = AccentCyan
+                            color = OledActiveLimeInk
                         )
                     }
                     IconButton(onClick = { clipboard.setText(AnnotatedString(adbCmd)) }) {
@@ -419,96 +388,177 @@ internal fun BridgeConnectionTabContent(
                             Icons.Rounded.ContentCopy,
                             contentDescription = stringResource(R.string.cd_copy),
                             tint = DeskTextSecondary,
-                            modifier = Modifier.size(18.dp)
+                            modifier = Modifier.size(17.dp)
                         )
                     }
                 }
             }
+        } else {
+            SettingsGroupedCard {
+                DeskTextField(
+                    value = pcName,
+                    onValueChange = onPcNameChange,
+                    label = stringResource(R.string.bridge_pc_name_label),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                HorizontalDivider(thickness = 0.6.dp, color = OledGlassBorder)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = stringResource(R.string.bridge_bt_paired_devices_title),
+                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                        color = DeskTextPrimary
+                    )
+                    IconButton(
+                        onClick = { btRefreshTick++ },
+                        modifier = Modifier.size(28.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Refresh,
+                            contentDescription = stringResource(R.string.bridge_bt_refresh),
+                            tint = DeskTextSecondary,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                }
+                Text(
+                    text = stringResource(R.string.bridge_bt_no_firewall_hint),
+                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp),
+                    color = AccentGreen
+                )
+                if (!hasBtPerm && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    FilledTonalButton(
+                        onClick = { btPermissionLauncher.launch(Manifest.permission.BLUETOOTH_CONNECT) },
+                        shape = CircleShape,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(controlHeight)
+                            .testTag("grant_bt_permission_btn")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Bluetooth,
+                            contentDescription = null,
+                            modifier = Modifier.size(15.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(stringResource(R.string.bridge_bt_grant_permission), fontSize = 12.sp)
+                    }
+                } else if (bondedHosts.isEmpty()) {
+                    Text(
+                        text = stringResource(R.string.bridge_bt_no_paired_devices),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = DeskTextSecondary
+                    )
+                } else {
+                    bondedHosts.take(6).forEach { dev ->
+                        val isPicked = btAddress.equals(dev.address, ignoreCase = true)
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(if (isPicked) OledActiveLime.copy(alpha = 0.16f) else DeskSurfaceElevated)
+                                .clickable { onBtDeviceSelected(dev.name, dev.address) }
+                                .padding(horizontal = 10.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = dev.name,
+                                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                                    color = if (isPicked) OledActiveLimeInk else DeskTextPrimary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = dev.address,
+                                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMono),
+                                    color = DeskTextSecondary
+                                )
+                            }
+                            if (isPicked) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Check,
+                                    contentDescription = null,
+                                    tint = OledActiveLimeInk,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+                DeskTextField(
+                    value = btAddress,
+                    onValueChange = onBtAddressChange,
+                    label = stringResource(R.string.bridge_bt_mac_label),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("bridge_bt_mac_input")
+                )
+            }
         }
 
-        DeskTextField(
-            value = token,
-            onValueChange = onTokenChange,
-            label = stringResource(R.string.bridge_bearer_token_label),
-            modifier = Modifier
-                .fillMaxWidth()
-                .testTag("bridge_token_input")
-        )
+        SettingsGroupedCard {
+            DeskTextField(
+                value = token,
+                onValueChange = onTokenChange,
+                label = stringResource(R.string.bridge_bearer_token_label),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("bridge_token_input")
+            )
 
-        Surface(
-            color = if (endpointCheck.isAllowed) {
-                AccentGreen.copy(alpha = 0.12f)
-            } else {
-                AccentCoral.copy(alpha = 0.16f)
-            },
-            shape = RoundedCornerShape(12.dp),
-            modifier = Modifier
-                .fillMaxWidth()
-                .testTag("bridge_security_banner")
-        ) {
-            Row(
-                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            Surface(
+                color = if (endpointCheck.isAllowed) {
+                    AccentGreen.copy(alpha = 0.12f)
+                } else {
+                    AccentCoral.copy(alpha = 0.14f)
+                },
+                shape = RoundedCornerShape(11.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("bridge_security_banner")
             ) {
-                Icon(
-                    imageVector = if (endpointCheck.isAllowed) {
-                        Icons.Rounded.VerifiedUser
-                    } else {
-                        Icons.Rounded.WarningAmber
-                    },
-                    contentDescription = stringResource(R.string.cd_bridge_security_status),
-                    tint = if (endpointCheck.isAllowed) AccentGreen else AccentCoral,
-                    modifier = Modifier.size(18.dp)
-                )
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = endpointCheck.scopeLabel,
-                        style = MaterialTheme.typography.labelMedium,
-                        color = if (endpointCheck.isAllowed) AccentGreen else AccentCoral
+                Row(
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(
+                        imageVector = if (endpointCheck.isAllowed) {
+                            Icons.Rounded.VerifiedUser
+                        } else {
+                            Icons.Rounded.WarningAmber
+                        },
+                        contentDescription = stringResource(R.string.cd_bridge_security_status),
+                        tint = if (endpointCheck.isAllowed) AccentGreen else AccentCoral,
+                        modifier = Modifier.size(16.dp)
                     )
                     Text(
                         text = localizedValidationReason(
-                            androidx.compose.ui.platform.LocalContext.current,
+                            context,
                             endpointCheck.errorCode,
                             endpointCheck.reason
                         ),
-                        style = MaterialTheme.typography.bodyMedium.copy(fontSize = 11.sp),
-                        color = DeskTextSecondary
+                        style = MaterialTheme.typography.bodyMedium.copy(fontSize = 11.5.sp),
+                        color = if (endpointCheck.isAllowed) DeskTextPrimary else AccentCoral,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
                     )
                 }
             }
-        }
 
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(12.dp))
-                .background(DeskSurfaceElevated)
-                .padding(horizontal = 12.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = stringResource(R.string.bridge_auto_reconnect_title),
-                    style = MaterialTheme.typography.bodyLarge.copy(fontSize = 14.sp),
-                    color = DeskTextPrimary
-                )
-                Text(
-                    text = stringResource(R.string.bridge_auto_reconnect_subtitle),
-                    style = MaterialTheme.typography.bodyMedium.copy(fontSize = 11.sp),
-                    color = DeskTextSecondary
-                )
-            }
-            Switch(
+            HorizontalDivider(thickness = 0.6.dp, color = OledGlassBorder)
+
+            CompactSwitchRow(
+                title = stringResource(R.string.bridge_auto_reconnect_title),
                 checked = autoReconnect,
                 onCheckedChange = onAutoReconnectChange,
-                colors = SwitchDefaults.colors(
-                    checkedTrackColor = OledActiveLime,
-                    checkedThumbColor = OledOnActiveLime
-                ),
-                modifier = Modifier.testTag("auto_reconnect_switch")
+                switchTestTag = "auto_reconnect_switch"
             )
         }
 
@@ -550,7 +600,7 @@ internal fun BridgeConnectionTabContent(
                     contentColor = OledOnCtaWhite
                 ),
                 modifier = Modifier
-                    .weight(1.25f)
+                    .weight(1.35f)
                     .height(controlHeight)
                     .testTag("connect_pc_btn")
             ) {

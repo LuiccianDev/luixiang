@@ -1,10 +1,6 @@
 <div align="center">
   <br />
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="./public/assets/logo-prismatic-fox.svg" />
-    <source media="(prefers-color-scheme: light)" srcset="./public/assets/logo-prismatic-fox-dark.svg" />
-    <img src="./public/assets/logo-prismatic-fox.svg" alt="Luixiang — Prismatic Fox" width="72" height="72" />
-  </picture>
+  <img src="./public/assets/luixiang-logo-editorial.png" alt="Luixiang" width="144" height="144" />
   <br />
   <br />
 
@@ -78,7 +74,7 @@ npm run dev:desktop
 # 3. Verificación por plataforma desde la raíz
 npm run lint && npm run test && npm run build   # Frontend TS (56 tests)
 npm run rust:check && npm run rust:test          # Host Rust Windows (requiere MSVC link.exe)
-npm run android:test                             # DeskDeck Android (107 tests JVM/Robolectric)
+npm run android:test                             # DeskDeck Android (111 tests JVM/Robolectric)
 npm run android:adb-reverse                      # Túnel USB adb reverse tcp:8765 tcp:8765
 ```
 
@@ -93,8 +89,9 @@ npm run android:adb-reverse                      # Túnel USB adb reverse tcp:87
 | `npm run lint` / `test` / `build` | Frontend TS | Typecheck (`tsc --noEmit`), **56 tests** (`engine` + `connections`) y build en `dist/`. |
 | `npm run rust:check` / `rust:test` | Rust Windows | Comprobación y pruebas de `rust-windows/Cargo.toml` (**102 pruebas declaradas**). |
 | `npm run build:msi` / `nsis` / `installer` | Release Win | Genera instaladores WiX MSI (`es-ES`/`en-US`) y NSIS (`currentUser`) con `luixiang.exe` + `luixiang-mcp.exe`. |
-| `npm run android:test` / `android:build` | Android | Ejecuta `:app:testDebugUnitTest` (**107 tests**) o `:app:assembleDebug` vía `scripts/run-android.mjs`. |
-| `npm run android:adb-reverse` | Puente USB | Abre `adb reverse tcp:8765 tcp:8765` autodetectando `adb` en el SDK de Windows. |
+| `npm run android:test` / `android:build` | Android | Ejecuta `:app:testDebugUnitTest` (**111 tests**) o `:app:assembleDebug` vía `scripts/run-android.mjs` (auto-detecta SDK y `debug.keystore`). |
+| `npm run android:install` / `android:reinstall` | Android USB | Instala `:app:installDebug` en el teléfono conectado (`reinstall` desinstala antes si cambió la firma debug). |
+| `npm run android:adb-reverse` / `android:stop` | Puente USB | Abre `adb reverse tcp:8765 tcp:8765` autodetectando `adb`, o detiene el daemon de Gradle (`--stop`) para liberar RAM. |
 
 ---
 

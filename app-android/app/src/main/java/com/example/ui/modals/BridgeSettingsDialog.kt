@@ -89,6 +89,7 @@ import com.example.R
 import com.example.data.bridge.BridgeEndpointValidator
 import com.example.data.model.AlertThresholds
 import com.example.data.model.AppLanguage
+import com.example.data.model.AppSplashStyle
 import com.example.data.model.AppThemeMode
 import com.example.data.model.BridgeConfig
 import com.example.data.model.ConnectionMode
@@ -96,6 +97,7 @@ import com.example.data.model.ConnectionStatus
 import com.example.data.model.DeskPageId
 import androidx.compose.foundation.BorderStroke
 import com.example.ui.components.DeskModalMotionDefaults
+import com.example.ui.components.EditorialSplashOverlay
 import com.example.ui.components.computeModalEntranceTransform
 import com.example.ui.components.deskGlassSurface
 import kotlinx.coroutines.launch
@@ -143,6 +145,7 @@ fun BridgeSettingsDialog(
     onToggleMonitorService: () -> Unit,
     onUpdateThresholds: (AlertThresholds) -> Unit,
     onSetThemeMode: (AppThemeMode) -> Unit,
+    onSetSplashStyle: (AppSplashStyle) -> Unit = {},
     onSetAppLanguage: (AppLanguage) -> Unit = {},
     onSetAmbientMotionEnabled: (Boolean) -> Unit = {},
     onSetShowBottomQuickControls: (Boolean) -> Unit = {},
@@ -189,6 +192,7 @@ fun BridgeSettingsDialog(
         onToggleMonitorService = onToggleMonitorService,
         onUpdateThresholds = onUpdateThresholds,
         onSetThemeMode = onSetThemeMode,
+        onSetSplashStyle = onSetSplashStyle,
         onSetAppLanguage = onSetAppLanguage,
         onSetAmbientMotionEnabled = onSetAmbientMotionEnabled,
         onSetShowBottomQuickControls = onSetShowBottomQuickControls,
@@ -216,12 +220,14 @@ fun BridgeSettingsDialog(
     onToggleMonitorService: () -> Unit,
     onUpdateThresholds: (AlertThresholds) -> Unit,
     onSetThemeMode: (AppThemeMode) -> Unit,
+    onSetSplashStyle: (AppSplashStyle) -> Unit = {},
     onSetAppLanguage: (AppLanguage) -> Unit = {},
     onSetAmbientMotionEnabled: (Boolean) -> Unit = {},
     onSetShowBottomQuickControls: (Boolean) -> Unit = {},
     onRetryReconnect: () -> Unit = {}
 ) {
     var selectedTab by remember { mutableIntStateOf(0) }
+    var previewSplashStyle by remember { mutableStateOf<AppSplashStyle?>(null) }
     // Keep editable form fields unkeyed on bridgeState.config so instant theme toggles preserve unsaved edits.
     var host by remember { mutableStateOf(bridgeState.config.host) }
     var portText by remember { mutableStateOf(bridgeState.config.port.toString()) }
@@ -347,10 +353,10 @@ fun BridgeSettingsDialog(
 
         Surface(
             color = DeskSurface,
-            shape = RoundedCornerShape(24.dp),
-            border = BorderStroke(0.65.dp, OledGlassBorder),
+            shape = RoundedCornerShape(26.dp),
+            border = BorderStroke(0.75.dp, OledGlassBorder),
             modifier = Modifier
-                .fillMaxWidth(0.93f)
+                .fillMaxWidth(0.94f)
                 .widthIn(max = 680.dp)
                 .fillMaxHeight(0.90f)
                 .graphicsLayer {
@@ -367,11 +373,11 @@ fun BridgeSettingsDialog(
         ) {
             BoxWithConstraints {
                 val isCompactHeight = maxHeight < 480.dp
-                val outerHPadding = if (isCompactHeight) 16.dp else 20.dp
-                val outerVPadding = if (isCompactHeight) 12.dp else 18.dp
-                val sectionGap = if (isCompactHeight) 8.dp else 12.dp
-                val itemGap = if (isCompactHeight) 10.dp else 13.dp
-                val controlHeight = if (isCompactHeight) 34.dp else 36.dp
+                val outerHPadding = if (isCompactHeight) 16.dp else 18.dp
+                val outerVPadding = if (isCompactHeight) 12.dp else 16.dp
+                val sectionGap = if (isCompactHeight) 10.dp else 12.dp
+                val itemGap = if (isCompactHeight) 10.dp else 12.dp
+                val controlHeight = if (isCompactHeight) 36.dp else 38.dp
                 val tabHeight = if (isCompactHeight) 32.dp else 34.dp
 
                 Column(
@@ -382,10 +388,14 @@ fun BridgeSettingsDialog(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        Column(modifier = Modifier.weight(1f)) {
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
                             Text(
                                 text = stringResource(R.string.bridge_dialog_title),
-                                style = if (isCompactHeight) MaterialTheme.typography.titleMedium else MaterialTheme.typography.titleLarge,
+                                style = (if (isCompactHeight) MaterialTheme.typography.titleMedium else MaterialTheme.typography.titleLarge)
+                                    .copy(fontWeight = FontWeight.SemiBold),
                                 color = DeskTextPrimary
                             )
                             Row(
@@ -400,14 +410,14 @@ fun BridgeSettingsDialog(
                                 }
                                 Box(
                                     modifier = Modifier
-                                        .size(7.dp)
+                                        .size(6.dp)
                                         .clip(CircleShape)
                                         .background(dot)
                                 )
                                 Text(
                                     text = bridgeState.connectionMessage,
                                     style = MaterialTheme.typography.bodyMedium.copy(
-                                        fontSize = if (isCompactHeight) 11.sp else 12.sp
+                                        fontSize = if (isCompactHeight) 10.5.sp else 11.5.sp
                                     ),
                                     color = DeskTextSecondary,
                                     maxLines = 1,
@@ -415,6 +425,7 @@ fun BridgeSettingsDialog(
                                 )
                             }
                         }
+                        Spacer(modifier = Modifier.width(8.dp))
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -432,12 +443,12 @@ fun BridgeSettingsDialog(
                             }
                             Surface(
                                 color = OledGlassControl,
-                                border = BorderStroke(0.75.dp, OledGlassBorder),
+                                border = BorderStroke(0.65.dp, OledGlassBorder),
                                 shape = CircleShape,
                                 modifier = Modifier.testTag("settings_oled_mode_badge")
                             ) {
                                 Row(
-                                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                                 ) {
@@ -458,18 +469,23 @@ fun BridgeSettingsDialog(
                                     )
                                 }
                             }
-                            IconButton(
+                            Surface(
                                 onClick = requestDismiss,
+                                shape = CircleShape,
+                                color = OledGlassControl,
+                                border = BorderStroke(0.65.dp, OledGlassBorder),
                                 modifier = Modifier
-                                    .size(if (isCompactHeight) 32.dp else 36.dp)
+                                    .size(if (isCompactHeight) 30.dp else 32.dp)
                                     .testTag("close_settings_btn")
                             ) {
-                                Icon(
-                                    Icons.Rounded.Close,
-                                    contentDescription = stringResource(R.string.cd_close),
-                                    tint = DeskTextSecondary,
-                                    modifier = Modifier.size(18.dp)
-                                )
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        Icons.Rounded.Close,
+                                        contentDescription = stringResource(R.string.cd_close),
+                                        tint = DeskTextSecondary,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
                             }
                         }
                     }
@@ -504,7 +520,7 @@ fun BridgeSettingsDialog(
                                 Text(
                                     text = label,
                                     style = MaterialTheme.typography.labelLarge.copy(
-                                        fontSize = 11.5.sp,
+                                        fontSize = 12.sp,
                                         fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium
                                     ),
                                     color = if (active) OledOnActiveLime else DeskTextSecondary,
@@ -596,6 +612,8 @@ fun BridgeSettingsDialog(
                                     onAddMacroClick = onAddMacroClick,
                                     onResetMacros = onResetMacros,
                                     onSetThemeMode = onSetThemeMode,
+                                    onSetSplashStyle = onSetSplashStyle,
+                                    onPreviewSplashStyle = { previewSplashStyle = it },
                                     onSetAppLanguage = onSetAppLanguage,
                                     onSetAmbientMotionEnabled = onSetAmbientMotionEnabled,
                                     onSetShowBottomQuickControls = onSetShowBottomQuickControls,
@@ -653,6 +671,24 @@ fun BridgeSettingsDialog(
                 qrDialogInitialTab = null
             }
         )
+    }
+
+    previewSplashStyle?.let { style ->
+        val isDark = IsDeskDarkTheme
+        Dialog(
+            onDismissRequest = { previewSplashStyle = null },
+            properties = DialogProperties(
+                usePlatformDefaultWidth = false,
+                decorFitsSystemWindows = false
+            )
+        ) {
+            EditorialSplashOverlay(
+                style = style,
+                isDarkTheme = isDark,
+                isPreview = true,
+                onFinished = { previewSplashStyle = null }
+            )
+        }
     }
 }
 
