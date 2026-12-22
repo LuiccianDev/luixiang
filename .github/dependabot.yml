@@ -1,0 +1,29 @@
+version: 2
+updates:
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    commit-message:
+      prefix: "ci"
+
+  - package-ecosystem: "npm"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    commit-message:
+      prefix: "chore(deps)"
+
+  - package-ecosystem: "cargo"
+    directory: "/rust-windows"
+    schedule:
+      interval: "weekly"
+    commit-message:
+      prefix: "chore(deps-rust)"
+
+  - package-ecosystem: "gradle"
+    directory: "/app-android"
+    schedule:
+      interval: "weekly"
+    commit-message:
+      prefix: "chore(deps-android)"
