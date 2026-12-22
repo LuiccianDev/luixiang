@@ -5,6 +5,10 @@
 //!   `AndroidTransportMode::BluetoothRfcomm`.
 //! - Uses Win32 Winsock2 `AF_BTH` / `BTHPROTO_RFCOMM` + `WSASetServiceW` (SDP) with zero
 //!   Windows Firewall rules or TCP ports required.
+//! - Enforces mandatory link-layer authentication (`SO_BTH_AUTHENTICATE`) and encryption
+//!   (`SO_BTH_ENCRYPT`) in fail-closed mode before `bind`, `listen`, and `WSASetServiceW`.
+//! - Wraps each accepted client socket in a reference-counted `SharedSocket` (`Arc`) that runs
+//!   `shutdown(SD_BOTH)` at most once and invokes `closesocket` only inside `Drop`.
 //! - Enforces NDJSON framing (max 64 KiB per line) and a mandatory first-frame Bearer token
 //!   handshake (`{"type":"auth","token":"..."}`) verified in constant time against DPAPI
 //!   within 5 seconds before dispatching any DeskDeck v1.2 commands.
@@ -29,6 +33,81 @@ use super::BridgeRuntimeDeps;
 pub const MAX_RFCOMM_LINE_BYTES: usize = 64 * 1024;
 const RFCOMM_AUTH_TIMEOUT: Duration = Duration::from_secs(5);
 const MAX_CONCURRENT_BT_CLIENTS: usize = 4;
+
+#[cfg_attr(not(windows), allow(dead_code))]
+const SOL_RFCOMM_LEVEL: i32 = 3;
+#[cfg_attr(not(windows), allow(dead_code))]
+const SO_BTH_AUTHENTICATE_OPT: i32 = 0x8000_0001_u32 as i32;
+#[cfg_attr(not(windows), allow(dead_code))]
+const SO_BTH_ENCRYPT_OPT: i32 = 2;
+
+/// Enables mandatory Winsock Bluetooth link authentication (`SO_BTH_AUTHENTICATE`) and
+/// encryption (`SO_BTH_ENCRYPT`) in fail-closed mode before `bind`/`listen`/`WSASetServiceW`.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn configure_rfcomm_link_security<F>(mut apply_opt: F) -> Result<(), String>
+where
+    F: FnMut(i32, i32, &[u8]) -> Result<(), i32>,
+{
+    let enable_opt = 1u32.to_ne_bytes();
+    apply_opt(SOL_RFCOMM_LEVEL, SO_BTH_AUTHENTICATE_OPT, &enable_opt).map_err(|code| {
+        format!(
+            "BRIDGE_BT_SECURITY_ERROR: No se pudo habilitar SO_BTH_AUTHENTICATE en RFCOMM (WSA {code})."
+        )
+    })?;
+    apply_opt(SOL_RFCOMM_LEVEL, SO_BTH_ENCRYPT_OPT, &enable_opt).map_err(|code| {
+        format!(
+            "BRIDGE_BT_SECURITY_ERROR: No se pudo habilitar SO_BTH_ENCRYPT en RFCOMM (WSA {code})."
+        )
+    })?;
+    Ok(())
+}
+
+/// Low-level socket lifecycle operations abstracted for deterministic unit testing.
+#[cfg_attr(not(windows), allow(dead_code))]
+trait SocketOps {
+    type Handle: Copy + Send + Sync;
+    fn shutdown_both(handle: Self::Handle);
+    fn close(handle: Self::Handle);
+}
+
+/// Reference-counted socket owner that runs `shutdown(SD_BOTH)` at most once and invokes
+/// `closesocket` strictly inside `Drop` after all sharing threads drop their `Arc` clones.
+#[cfg_attr(not(windows), allow(dead_code))]
+struct SharedSocket<O: SocketOps> {
+    handle: O::Handle,
+    shutdown_called: AtomicBool,
+}
+
+#[cfg_attr(not(windows), allow(dead_code))]
+impl<O: SocketOps> SharedSocket<O> {
+    fn new(handle: O::Handle) -> Arc<Self> {
+        Arc::new(Self {
+            handle,
+            shutdown_called: AtomicBool::new(false),
+        })
+    }
+
+    fn handle(&self) -> O::Handle {
+        self.handle
+    }
+
+    fn shutdown_once(&self) {
+        if !self.shutdown_called.swap(true, Ordering::AcqRel) {
+            O::shutdown_both(self.handle);
+        }
+    }
+
+    fn is_shutdown(&self) -> bool {
+        self.shutdown_called.load(Ordering::Acquire)
+    }
+}
+
+impl<O: SocketOps> Drop for SharedSocket<O> {
+    fn drop(&mut self) {
+        self.shutdown_once();
+        O::close(self.handle);
+    }
+}
 
 /// Formats a Windows `BLUETOOTH_ADDRESS.ullLong` (48-bit little-endian) into `AA:BB:CC:DD:EE:FF`.
 pub fn format_bt_mac(ull: u64) -> String {
@@ -395,12 +474,36 @@ impl BtRfcommListenerHandle {
         use std::mem::size_of;
         use std::sync::OnceLock;
         use windows::core::{GUID, PWSTR};
+        use windows::Win32::Devices::Bluetooth::{
+            SOL_RFCOMM, SO_BTH_AUTHENTICATE, SO_BTH_ENCRYPT,
+        };
         use windows::Win32::Networking::WinSock::{
-            accept, bind, closesocket, getsockname, listen, recv, send, shutdown, socket,
-            WSAGetLastError, WSASetServiceW, WSAStartup, CSADDR_INFO, INVALID_SOCKET,
+            accept, bind, closesocket, getsockname, listen, recv, send, setsockopt, shutdown,
+            socket, WSAGetLastError, WSASetServiceW, WSAStartup, CSADDR_INFO, INVALID_SOCKET,
             RNRSERVICE_DELETE, RNRSERVICE_REGISTER, SD_BOTH, SEND_RECV_FLAGS, SOCKADDR, SOCKET,
             SOCKET_ADDRESS, SOCKET_ERROR, SOCK_STREAM, WSADATA, WSAQUERYSETW,
         };
+
+        const _: () = assert!(SOL_RFCOMM as i32 == SOL_RFCOMM_LEVEL);
+        const _: () = assert!(SO_BTH_AUTHENTICATE as i32 == SO_BTH_AUTHENTICATE_OPT);
+        const _: () = assert!(SO_BTH_ENCRYPT as i32 == SO_BTH_ENCRYPT_OPT);
+
+        struct WinSockOps;
+        impl SocketOps for WinSockOps {
+            type Handle = SOCKET;
+
+            fn shutdown_both(handle: Self::Handle) {
+                unsafe {
+                    let _ = shutdown(handle, SD_BOTH);
+                }
+            }
+
+            fn close(handle: Self::Handle) {
+                unsafe {
+                    let _ = closesocket(handle);
+                }
+            }
+        }
 
         const AF_BTH: i32 = 32;
         const BTHPROTO_RFCOMM: i32 = 3;
@@ -484,6 +587,19 @@ impl BtRfcommListenerHandle {
                 )
             })?;
 
+            // Fail closed: require Bluetooth link-layer authentication and encryption
+            // before binding, listening, or publishing the SDP record.
+            if let Err(err) = configure_rfcomm_link_security(|level, optname, optval| {
+                if setsockopt(sock, level, optname, Some(optval)) == SOCKET_ERROR {
+                    Err(WSAGetLastError().0)
+                } else {
+                    Ok(())
+                }
+            }) {
+                let _ = closesocket(sock);
+                return Err(err);
+            }
+
             let bind_addr = SockAddrBth {
                 address_family: AF_BTH as u16,
                 bt_addr: 0,
@@ -562,33 +678,30 @@ impl BtRfcommListenerHandle {
                         }
                     };
 
+                    let shared_sock = SharedSocket::<WinSockOps>::new(client_sock);
                     let Ok(permit) = conn_semaphore.clone().try_acquire_owned() else {
-                        unsafe {
-                            let _ = shutdown(client_sock, SD_BOTH);
-                            let _ = closesocket(client_sock);
-                        }
+                        drop(shared_sock);
                         continue;
                     };
 
                     let (in_tx, in_rx) = mpsc::channel::<String>(128);
                     let (out_tx, mut out_rx) = mpsc::channel::<String>(128);
-                    let client_closed = Arc::new(AtomicBool::new(false));
-                    let client_closed_r = Arc::clone(&client_closed);
-                    let client_closed_w = Arc::clone(&client_closed);
-                    let sock_raw = client_sock.0;
+                    let rx_sock = Arc::clone(&shared_sock);
+                    let tx_sock = Arc::clone(&shared_sock);
+                    let session_sock = shared_sock;
 
                     // Blocking reader thread -> NDJSON lines into `in_tx`
                     let _ = std::thread::Builder::new()
                         .name("luixiang-bt-rfcomm-rx".to_string())
                         .spawn(move || {
-                            let s = SOCKET(sock_raw);
                             let mut buf = [0u8; 4096];
                             let mut pending = Vec::with_capacity(1024);
                             loop {
-                                if client_closed_r.load(Ordering::Acquire) {
+                                if rx_sock.is_shutdown() {
                                     break;
                                 }
-                                let n = unsafe { recv(s, &mut buf, SEND_RECV_FLAGS(0)) };
+                                let n =
+                                    unsafe { recv(rx_sock.handle(), &mut buf, SEND_RECV_FLAGS(0)) };
                                 if n <= 0 {
                                     break;
                                 }
@@ -596,27 +709,26 @@ impl BtRfcommListenerHandle {
                                     Ok(lines) => {
                                         for line in lines {
                                             if in_tx.blocking_send(line).is_err() {
-                                                client_closed_r.store(true, Ordering::Release);
+                                                rx_sock.shutdown_once();
                                                 break;
                                             }
                                         }
                                     }
                                     Err(_) => {
-                                        client_closed_r.store(true, Ordering::Release);
+                                        rx_sock.shutdown_once();
                                         break;
                                     }
                                 }
                             }
-                            client_closed_r.store(true, Ordering::Release);
+                            rx_sock.shutdown_once();
                         });
 
                     // Blocking writer thread <- JSON lines from `out_rx`
                     let _ = std::thread::Builder::new()
                         .name("luixiang-bt-rfcomm-tx".to_string())
                         .spawn(move || {
-                            let s = SOCKET(sock_raw);
                             while let Some(mut line) = out_rx.blocking_recv() {
-                                if client_closed_w.load(Ordering::Acquire) {
+                                if tx_sock.is_shutdown() {
                                     break;
                                 }
                                 line.push('\n');
@@ -624,35 +736,30 @@ impl BtRfcommListenerHandle {
                                 let mut written = 0usize;
                                 while written < bytes.len() {
                                     let n = unsafe {
-                                        send(s, &bytes[written..], SEND_RECV_FLAGS(0))
+                                        send(
+                                            tx_sock.handle(),
+                                            &bytes[written..],
+                                            SEND_RECV_FLAGS(0),
+                                        )
                                     };
                                     if n <= 0 {
-                                        client_closed_w.store(true, Ordering::Release);
+                                        tx_sock.shutdown_once();
                                         break;
                                     }
                                     written += n as usize;
                                 }
-                                if client_closed_w.load(Ordering::Acquire) {
+                                if tx_sock.is_shutdown() {
                                     break;
                                 }
                             }
-                            client_closed_w.store(true, Ordering::Release);
-                            unsafe {
-                                let _ = shutdown(s, SD_BOTH);
-                                let _ = closesocket(s);
-                            }
+                            tx_sock.shutdown_once();
                         });
 
                     let session_deps = deps_bg.clone();
-                    let client_closed_done = Arc::clone(&client_closed);
                     runtime.spawn(async move {
                         let _permit = permit;
                         run_rfcomm_session(in_rx, out_tx, session_deps).await;
-                        client_closed_done.store(true, Ordering::Release);
-                        unsafe {
-                            let s = SOCKET(sock_raw);
-                            let _ = shutdown(s, SD_BOTH);
-                        }
+                        session_sock.shutdown_once();
                     });
                 }
 
@@ -862,5 +969,166 @@ mod tests {
         assert_eq!(resp["error"], "UNAUTHORIZED");
 
         task.await.unwrap();
+    }
+
+    fn mock_socket_registry() -> &'static Mutex<std::collections::HashMap<usize, (usize, usize)>> {
+        static REGISTRY: std::sync::OnceLock<
+            Mutex<std::collections::HashMap<usize, (usize, usize)>>,
+        > = std::sync::OnceLock::new();
+        REGISTRY.get_or_init(|| Mutex::new(std::collections::HashMap::new()))
+    }
+
+    fn next_mock_socket_id() -> usize {
+        static NEXT_ID: AtomicUsize = AtomicUsize::new(1);
+        let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
+        mock_socket_registry()
+            .lock()
+            .unwrap()
+            .insert(id, (0, 0));
+        id
+    }
+
+    fn mock_socket_counts(id: usize) -> (usize, usize) {
+        *mock_socket_registry()
+            .lock()
+            .unwrap()
+            .get(&id)
+            .expect("registered mock socket id")
+    }
+
+    struct MockSocketOps;
+    impl SocketOps for MockSocketOps {
+        type Handle = usize;
+
+        fn shutdown_both(handle: Self::Handle) {
+            if let Some(entry) = mock_socket_registry().lock().unwrap().get_mut(&handle) {
+                entry.0 += 1;
+            }
+        }
+
+        fn close(handle: Self::Handle) {
+            if let Some(entry) = mock_socket_registry().lock().unwrap().get_mut(&handle) {
+                entry.1 += 1;
+            }
+        }
+    }
+
+    #[test]
+    fn shared_socket_shuts_down_idempotently_and_closes_once_on_last_drop() {
+        let id = next_mock_socket_id();
+        let rx_sock = SharedSocket::<MockSocketOps>::new(id);
+        let tx_sock = Arc::clone(&rx_sock);
+        let session_sock = Arc::clone(&rx_sock);
+
+        assert_eq!(rx_sock.handle(), id);
+        assert!(!rx_sock.is_shutdown());
+        assert_eq!(mock_socket_counts(id), (0, 0));
+
+        // Multiple shutdown calls across clones execute shutdown_both only once and never close.
+        session_sock.shutdown_once();
+        tx_sock.shutdown_once();
+        rx_sock.shutdown_once();
+        assert!(rx_sock.is_shutdown());
+        assert_eq!(mock_socket_counts(id), (1, 0));
+
+        // Dropping non-final clones must not invoke close.
+        drop(session_sock);
+        assert_eq!(mock_socket_counts(id), (1, 0));
+        drop(tx_sock);
+        assert_eq!(mock_socket_counts(id), (1, 0));
+
+        // Dropping the last reference invokes close exactly once without re-running shutdown.
+        drop(rx_sock);
+        assert_eq!(mock_socket_counts(id), (1, 1));
+    }
+
+    #[test]
+    fn shared_socket_drop_shuts_down_and_closes_once_without_explicit_shutdown() {
+        let id = next_mock_socket_id();
+        let sock = SharedSocket::<MockSocketOps>::new(id);
+        assert_eq!(mock_socket_counts(id), (0, 0));
+
+        drop(sock);
+        assert_eq!(mock_socket_counts(id), (1, 1));
+    }
+
+    #[test]
+    fn shared_socket_concurrent_threads_shutdown_once_and_close_once() {
+        let id = next_mock_socket_id();
+        let sock = SharedSocket::<MockSocketOps>::new(id);
+        let barrier = Arc::new(std::sync::Barrier::new(3));
+
+        let mut handles = Vec::new();
+        for _ in 0..3 {
+            let s = Arc::clone(&sock);
+            let b = Arc::clone(&barrier);
+            handles.push(std::thread::spawn(move || {
+                b.wait();
+                s.shutdown_once();
+                s.shutdown_once();
+            }));
+        }
+        drop(sock);
+
+        for h in handles {
+            h.join().unwrap();
+        }
+        assert_eq!(mock_socket_counts(id), (1, 1));
+    }
+
+    #[test]
+    fn configure_rfcomm_link_security_enables_auth_and_encrypt_in_order() {
+        let mut calls = Vec::new();
+        let res = configure_rfcomm_link_security(|level, optname, optval| {
+            calls.push((level, optname, optval.to_vec()));
+            Ok(())
+        });
+        assert!(res.is_ok());
+        assert_eq!(
+            calls,
+            vec![
+                (
+                    SOL_RFCOMM_LEVEL,
+                    SO_BTH_AUTHENTICATE_OPT,
+                    1u32.to_ne_bytes().to_vec()
+                ),
+                (
+                    SOL_RFCOMM_LEVEL,
+                    SO_BTH_ENCRYPT_OPT,
+                    1u32.to_ne_bytes().to_vec()
+                ),
+            ]
+        );
+    }
+
+    #[test]
+    fn configure_rfcomm_link_security_fails_closed_on_auth_or_encrypt_error() {
+        let mut calls_on_auth_err = 0usize;
+        let auth_err = configure_rfcomm_link_security(|_, optname, _| {
+            calls_on_auth_err += 1;
+            if optname == SO_BTH_AUTHENTICATE_OPT {
+                Err(10042)
+            } else {
+                Ok(())
+            }
+        })
+        .expect_err("must fail closed when SO_BTH_AUTHENTICATE fails");
+        assert_eq!(calls_on_auth_err, 1);
+        assert!(auth_err.contains("BRIDGE_BT_SECURITY_ERROR"));
+        assert!(auth_err.contains("SO_BTH_AUTHENTICATE"));
+
+        let mut calls_on_enc_err = 0usize;
+        let enc_err = configure_rfcomm_link_security(|_, optname, _| {
+            calls_on_enc_err += 1;
+            if optname == SO_BTH_ENCRYPT_OPT {
+                Err(10042)
+            } else {
+                Ok(())
+            }
+        })
+        .expect_err("must fail closed when SO_BTH_ENCRYPT fails");
+        assert_eq!(calls_on_enc_err, 2);
+        assert!(enc_err.contains("BRIDGE_BT_SECURITY_ERROR"));
+        assert!(enc_err.contains("SO_BTH_ENCRYPT"));
     }
 }
