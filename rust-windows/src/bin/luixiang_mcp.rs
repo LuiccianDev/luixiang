@@ -125,15 +125,30 @@ async fn connect_named_pipe_with_retry(
     pipe_path: &str,
     timeout: Duration,
 ) -> Result<tokio::net::windows::named_pipe::NamedPipeClient, String> {
+    use std::os::windows::io::AsRawHandle;
     use tokio::net::windows::named_pipe::ClientOptions;
+    use windows::Win32::Storage::FileSystem::{SECURITY_ANONYMOUS, SECURITY_SQOS_PRESENT};
+
+    use luixiang_desktop_notch::mcp_runtime::verify_pipe_server_identity;
 
     const ERROR_FILE_NOT_FOUND_CODE: i32 = 2;
     const ERROR_PIPE_BUSY_CODE: i32 = 231;
 
+    let mut options = ClientOptions::new();
+    options.security_qos_flags((SECURITY_SQOS_PRESENT | SECURITY_ANONYMOUS).0);
+
     let deadline = Instant::now() + timeout;
     loop {
-        match ClientOptions::new().open(pipe_path) {
-            Ok(client) => return Ok(client),
+        match options.open(pipe_path) {
+            Ok(client) => {
+                if let Err(reason) = verify_pipe_server_identity(client.as_raw_handle() as isize) {
+                    drop(client);
+                    return Err(format!(
+                        "Refused connection to Luixiang MCP Named Pipe ({pipe_path}): {reason}"
+                    ));
+                }
+                return Ok(client);
+            }
             Err(err) => {
                 let raw = err.raw_os_error();
                 let retryable = raw == Some(ERROR_PIPE_BUSY_CODE)

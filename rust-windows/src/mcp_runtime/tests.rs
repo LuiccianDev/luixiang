@@ -541,3 +541,64 @@
         assert!(validate_shelf_ref("link", "https://example.com/docs").is_ok());
         assert!(validate_shelf_ref("link", "http://localhost:3000/test").is_ok());
     }
+
+    #[test]
+    fn expected_luixiang_server_paths_supports_sibling_and_helpers_subdir_layouts() {
+        let sibling = expected_luixiang_server_paths(r"C:\Apps\Luixiang\luixiang-mcp.exe");
+        assert_eq!(sibling, vec![r"C:\Apps\Luixiang\luixiang.exe"]);
+
+        let helpers =
+            expected_luixiang_server_paths(r"C:\Program Files\Luixiang\helpers\luixiang-mcp.exe");
+        assert_eq!(
+            helpers,
+            vec![
+                r"C:\Program Files\Luixiang\helpers\luixiang.exe",
+                r"C:\Program Files\Luixiang\luixiang.exe",
+            ]
+        );
+
+        assert_eq!(
+            normalize_windows_path_for_compare(r"\\?\C:\Program Files/Luixiang\LUIXIANG.EXE"),
+            r"c:\program files\luixiang\luixiang.exe"
+        );
+    }
+
+    #[test]
+    fn validate_pipe_server_identity_enforces_sid_path_and_signature_parity() {
+        let user_sid = "S-1-5-21-1000-2000-3000-1001";
+        let other_sid = "S-1-5-21-1000-2000-3000-9999";
+        let helper = r"C:\Program Files\Luixiang\helpers\luixiang-mcp.exe";
+        let server = r"C:\Program Files\Luixiang\luixiang.exe";
+        let rogue = r"C:\Users\demo\AppData\Local\Temp\evil.exe";
+
+        // Unsigned local dev build passes when SID and expected luixiang.exe path match.
+        assert!(security::validate_pipe_server_identity_inputs(
+            user_sid, user_sid, server, helper, false, false
+        )
+        .is_ok());
+
+        // Signed helper accepts signed server.
+        assert!(security::validate_pipe_server_identity_inputs(
+            user_sid, user_sid, server, helper, true, true
+        )
+        .is_ok());
+
+        // Signed helper rejects unsigned server.
+        assert!(security::validate_pipe_server_identity_inputs(
+            user_sid, user_sid, server, helper, true, false
+        )
+        .is_err());
+
+        // Mismatched owner SID is rejected.
+        assert!(security::validate_pipe_server_identity_inputs(
+            other_sid, user_sid, server, helper, false, false
+        )
+        .is_err());
+
+        // Rogue server executable is rejected even under the same user SID.
+        assert!(security::validate_pipe_server_identity_inputs(
+            user_sid, user_sid, rogue, helper, false, false
+        )
+        .is_err());
+    }
+
