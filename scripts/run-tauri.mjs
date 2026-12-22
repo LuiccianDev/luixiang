@@ -2,6 +2,7 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { resolveExitCode } from './process-exit.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -18,8 +19,9 @@ function main() {
     if (mcpBuild.error) {
       throw mcpBuild.error;
     }
-    if (mcpBuild.status !== 0) {
-      process.exit(mcpBuild.status ?? 1);
+    const mcpExitCode = resolveExitCode(mcpBuild);
+    if (mcpExitCode !== 0) {
+      process.exit(mcpExitCode);
     }
   }
 
@@ -48,7 +50,7 @@ function main() {
   if (result.error) {
     throw result.error;
   }
-  process.exit(result.status ?? 0);
+  process.exit(resolveExitCode(result));
 }
 
 main();

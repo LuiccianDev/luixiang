@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { resolveExitCode } from './process-exit.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -84,10 +85,21 @@ function ensureDebugKeystore() {
     ],
     { stdio: 'inherit' }
   );
-  if (res.error || res.status !== 0) {
-    console.warn(
-      'Warning: Could not auto-generate app-android/debug.keystore with keytool. Ensure JDK is on PATH.'
+  if (res.error) {
+    console.error(
+      `Error: Could not auto-generate app-android/debug.keystore with ${keytoolName}: ${res.error.message}. Ensure JDK is on PATH.`
     );
+    process.exit(1);
+  }
+  const exitCode = resolveExitCode(res);
+  if (exitCode !== 0) {
+    const reason = res.signal
+      ? `signal ${res.signal} (exit code ${exitCode})`
+      : `exit code ${exitCode}`;
+    console.error(
+      `Error: Failed to auto-generate app-android/debug.keystore with ${keytoolName} (${reason}). Ensure JDK is on PATH.`
+    );
+    process.exit(exitCode);
   }
 }
 
@@ -104,7 +116,7 @@ function runAdb(adbArgs, { ignoreFailure = false } = {}) {
   if (res.error) {
     throw res.error;
   }
-  const code = res.status ?? 0;
+  const code = resolveExitCode(res);
   if (!ignoreFailure && code !== 0) {
     process.exit(code);
   }
@@ -165,7 +177,7 @@ function execGradle(args) {
   if (result.error) {
     throw result.error;
   }
-  return result.status ?? 0;
+  return resolveExitCode(result);
 }
 
 function main() {

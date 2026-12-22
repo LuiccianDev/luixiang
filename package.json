@@ -17,7 +17,7 @@
   "scripts": {
     "dev": "vite --port 3000 --strictPort",
     "dev:desktop": "node scripts/run-tauri.mjs dev",
-    "test": "tsx --test src/engine/engine.test.ts src/engine/connections.test.ts",
+    "test": "tsx --test \"src/**/*.test.ts\"",
     "build": "vite build",
     "build:msi": "node scripts/run-tauri.mjs build --bundles msi",
     "build:nsis": "node scripts/run-tauri.mjs build --bundles nsis",
