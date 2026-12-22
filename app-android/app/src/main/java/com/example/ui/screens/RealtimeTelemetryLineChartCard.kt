@@ -18,6 +18,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -54,24 +55,36 @@ import com.example.ui.theme.DeskTextSecondary
 import com.example.ui.theme.JetBrainsMono
 import kotlin.math.roundToInt
 
+@Immutable
+internal data class TelemetryChartSeries(
+    val points: List<Float>
+)
+
+@Immutable
+internal data class ChartStatSummary(
+    val avgText: String,
+    val peakText: String,
+    val limitText: String
+)
+
 @Composable
 internal fun RealtimeTelemetryLineChartCard(
     title: String,
     subtitle: String,
     primaryValue: String,
     badgeText: String,
-    values: List<Float>,
+    series: TelemetryChartSeries,
     lineColor: Color,
     isExceeded: Boolean,
     thresholdPercent: Int?,
-    statItems: List<Pair<String, String>>,
+    statSummary: ChartStatSummary,
     chartTestTag: String,
     modifier: Modifier = Modifier,
     badgeAlert: Boolean = false
 ) {
     var inspectedIndex by remember { mutableStateOf<Int?>(null) }
-    val safeValues = remember(values) {
-        if (values.size >= 2) values else listOf(0f, 0f)
+    val safeValues = remember(series) {
+        if (series.points.size >= 2) series.points else listOf(0f, 0f)
     }
     val space = DeskSpace
 
@@ -342,23 +355,21 @@ internal fun RealtimeTelemetryLineChartCard(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    statItems.forEach { (k, v) ->
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            Text(k, style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp), color = DeskTextMuted)
-                            Text(
-                                text = v,
-                                style = MaterialTheme.typography.labelSmall.copy(
-                                    fontFamily = JetBrainsMono,
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.SemiBold
-                                ),
-                                color = if (k == stringResource(R.string.chart_limit) && isExceeded) AccentRedSoft else DeskTextPrimary
-                            )
-                        }
-                    }
+                    TelemetryStatItem(
+                        label = stringResource(R.string.chart_avg),
+                        value = statSummary.avgText,
+                        valueColor = DeskTextPrimary
+                    )
+                    TelemetryStatItem(
+                        label = stringResource(R.string.chart_peak),
+                        value = statSummary.peakText,
+                        valueColor = DeskTextPrimary
+                    )
+                    TelemetryStatItem(
+                        label = stringResource(R.string.chart_limit),
+                        value = statSummary.limitText,
+                        valueColor = if (isExceeded) AccentRedSoft else DeskTextPrimary
+                    )
                 }
                 Text(
                     text = stringResource(R.string.network_window_label, safeValues.size),
@@ -370,6 +381,30 @@ internal fun RealtimeTelemetryLineChartCard(
     }
 }
 
+@Composable
+private fun TelemetryStatItem(
+    label: String,
+    value: String,
+    valueColor: Color
+) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        Text(label, style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp), color = DeskTextMuted)
+        Text(
+            text = value,
+            style = MaterialTheme.typography.labelSmall.copy(
+                fontFamily = JetBrainsMono,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.SemiBold
+            ),
+            color = valueColor
+        )
+    }
+}
+
+@Immutable
 internal data class HistoryStats(val avg: Int, val peak: Int)
 
 internal fun computeHistoryStats(history: List<Float>, fallback: Int): HistoryStats {

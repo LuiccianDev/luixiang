@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.PagerDefaults
+import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -51,8 +52,10 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.model.DeskPageId
 import com.example.data.model.MacroButton
+import com.example.ui.components.AuroraTouchState
 import com.example.ui.components.DeskModalMotionDefaults
 import com.example.ui.components.DeskPageMotionDefaults
+import com.example.ui.components.ambientPointerTracker
 import com.example.ui.components.computePageTransitionTransform
 import com.example.ui.components.livingAmbientDuotoneBackground
 import com.example.ui.components.shouldUseDistantJumpTransition
@@ -268,16 +271,28 @@ fun DeskDeckApp(
     )
 
     val isDark = IsDeskDarkTheme
-    BoxWithConstraints(
+    val ambientTouchState = remember { AuroraTouchState() }
+    Box(
         modifier = Modifier
             .fillMaxSize()
-            .livingAmbientDuotoneBackground(
-                isDark = isDark,
-                motionEnabled = bridgeSettings.config.ambientMotionEnabled,
-                isPaused = anyModalOpen || !isLifecycleResumed
+            .ambientPointerTracker(
+                touchState = ambientTouchState,
+                enabled = bridgeSettings.config.ambientMotionEnabled && systemAnimationsEnabled
             )
-            .windowInsetsPadding(WindowInsets.safeDrawing)
     ) {
+        DeskAmbientBackdropLayer(
+            isDark = isDark,
+            motionEnabled = bridgeSettings.config.ambientMotionEnabled,
+            isPaused = anyModalOpen || !isLifecycleResumed,
+            pagerState = pagerState,
+            touchState = ambientTouchState
+        )
+
+        BoxWithConstraints(
+            modifier = Modifier
+                .fillMaxSize()
+                .windowInsetsPadding(WindowInsets.safeDrawing)
+        ) {
         val responsiveSpacing = deskSpacingForHeight(maxHeight)
         val availableWidth = maxWidth
         CompositionLocalProvider(LocalDeskSpacing provides responsiveSpacing) {
@@ -383,6 +398,7 @@ fun DeskDeckApp(
                 .align(Alignment.TopCenter)
                 .padding(top = 10.dp, start = 16.dp, end = 16.dp)
         )
+        }
     }
 
     if (showSettingsModal) {
@@ -446,4 +462,27 @@ fun DeskDeckApp(
             onDelete = null
         )
     }
+}
+
+@Composable
+private fun DeskAmbientBackdropLayer(
+    isDark: Boolean,
+    motionEnabled: Boolean,
+    isPaused: Boolean,
+    pagerState: PagerState,
+    touchState: AuroraTouchState,
+    modifier: Modifier = Modifier
+) {
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .graphicsLayer()
+            .livingAmbientDuotoneBackground(
+                isDark = isDark,
+                motionEnabled = motionEnabled,
+                isPaused = isPaused || pagerState.isScrollInProgress,
+                touchState = touchState
+            )
+            .testTag("ambient_backdrop_layer")
+    )
 }

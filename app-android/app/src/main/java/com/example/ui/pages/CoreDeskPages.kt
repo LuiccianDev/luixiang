@@ -50,6 +50,7 @@ import com.example.data.model.AlertThresholds
 import com.example.data.model.BridgeCapabilities
 import com.example.data.model.MacroButton
 import com.example.data.model.MacroProfileId
+import com.example.data.model.MediaState
 import com.example.data.model.PcPowerAction
 import com.example.data.model.PcProcessInfo
 import com.example.data.model.PowerProfilePreset
@@ -105,7 +106,9 @@ fun HomeOverviewPage(
     onSelectOutputDevice: (String) -> Unit = {},
     onOpenMusicFocus: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
-    clockProvider: (@Composable () -> ClockSnapshot)? = null
+    clockProvider: (@Composable () -> ClockSnapshot)? = null,
+    mediaProvider: (@Composable () -> MediaState)? = null,
+    telemetryProvider: (@Composable () -> SystemTelemetry)? = null
 ) {
     val waitingCount = remember(state.sessions) {
         state.sessions.count { it.state == SessionState.WAITING }
@@ -151,9 +154,9 @@ fun HomeOverviewPage(
                         )
                     }
 
-                    MediaControllerCard(
-                        media = state.media,
-                        showSeekBar = true,
+                    HomeMediaControllerLeaf(
+                        fallbackMedia = state.media,
+                        mediaProvider = mediaProvider,
                         onPlayPause = onPlayPause,
                         onNext = onNext,
                         onPrevious = onPrevious,
@@ -170,8 +173,9 @@ fun HomeOverviewPage(
                     )
                 }
 
-                HomeHardwareHealthStrip(
-                    telemetry = state.telemetry,
+                HomeHardwareHealthLeaf(
+                    fallbackTelemetry = state.telemetry,
+                    telemetryProvider = telemetryProvider,
                     onOpenCharts = onOpenCharts,
                     singleRow = true,
                     modifier = Modifier.fillMaxWidth()
@@ -200,9 +204,9 @@ fun HomeOverviewPage(
                     clockProvider = clockProvider,
                     modifier = Modifier.padding(horizontal = 4.dp, vertical = 6.dp)
                 )
-                MediaControllerCard(
-                    media = state.media,
-                    showSeekBar = true,
+                HomeMediaControllerLeaf(
+                    fallbackMedia = state.media,
+                    mediaProvider = mediaProvider,
                     onPlayPause = onPlayPause,
                     onNext = onNext,
                     onPrevious = onPrevious,
@@ -215,8 +219,9 @@ fun HomeOverviewPage(
                     onExpandMusic = onOpenMusicFocus,
                     modifier = Modifier.fillMaxWidth()
                 )
-                HomeHardwareHealthStrip(
-                    telemetry = state.telemetry,
+                HomeHardwareHealthLeaf(
+                    fallbackTelemetry = state.telemetry,
+                    telemetryProvider = telemetryProvider,
                     onOpenCharts = onOpenCharts,
                     singleRow = false,
                     modifier = Modifier.fillMaxWidth()
@@ -240,6 +245,57 @@ private fun HomeClockWeatherLeaf(
         clock = activeClock,
         weather = weather,
         compact = compact,
+        modifier = modifier
+    )
+}
+
+@Composable
+private fun HomeMediaControllerLeaf(
+    fallbackMedia: MediaState,
+    mediaProvider: (@Composable () -> MediaState)?,
+    onPlayPause: () -> Unit,
+    onNext: () -> Unit,
+    onPrevious: () -> Unit,
+    onSeek: (Int) -> Unit,
+    onVolumeChange: (Int) -> Unit,
+    onToggleMute: () -> Unit,
+    showV12Extras: Boolean,
+    twoPaneLyrics: Boolean,
+    onSelectOutputDevice: (String) -> Unit,
+    onExpandMusic: (() -> Unit)?,
+    modifier: Modifier = Modifier
+) {
+    val activeMedia = mediaProvider?.invoke() ?: fallbackMedia
+    MediaControllerCard(
+        media = activeMedia,
+        showSeekBar = true,
+        onPlayPause = onPlayPause,
+        onNext = onNext,
+        onPrevious = onPrevious,
+        onSeek = onSeek,
+        onVolumeChange = onVolumeChange,
+        onToggleMute = onToggleMute,
+        showV12Extras = showV12Extras,
+        twoPaneLyrics = twoPaneLyrics,
+        onSelectOutputDevice = onSelectOutputDevice,
+        onExpandMusic = onExpandMusic,
+        modifier = modifier
+    )
+}
+
+@Composable
+private fun HomeHardwareHealthLeaf(
+    fallbackTelemetry: SystemTelemetry,
+    telemetryProvider: (@Composable () -> SystemTelemetry)?,
+    onOpenCharts: () -> Unit,
+    singleRow: Boolean,
+    modifier: Modifier = Modifier
+) {
+    val activeTelemetry = telemetryProvider?.invoke() ?: fallbackTelemetry
+    HomeHardwareHealthStrip(
+        telemetry = activeTelemetry,
+        onOpenCharts = onOpenCharts,
+        singleRow = singleRow,
         modifier = modifier
     )
 }
