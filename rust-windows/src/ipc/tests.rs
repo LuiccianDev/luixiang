@@ -23,6 +23,23 @@
     }
 
     #[test]
+    fn firewall_command_preview_fallback_uses_luixiang_notch_and_canonical_rule_name() {
+        assert_eq!(
+            BRIDGE_FIREWALL_RULE_NAME,
+            "Luixiang Android Bridge (LAN Privada TLS)"
+        );
+        let fallback_cmd = format_bridge_firewall_command_preview_with_exe(8765, None);
+        assert!(fallback_cmd.contains(
+            "-DisplayName \"Luixiang Android Bridge (LAN Privada TLS)\""
+        ));
+        assert!(fallback_cmd.contains(
+            "-Program \"$env:LOCALAPPDATA\\Programs\\Luixiang Notch\\luixiang.exe\""
+        ));
+        assert!(!fallback_cmd.contains("helpers\\"));
+        assert!(fallback_cmd.contains("-Protocol TCP -LocalPort 8765 -Profile Private -Action Allow"));
+    }
+
+    #[test]
     fn hit_regions_payload_deserializes_with_and_without_top_rects() {
         let legacy = serde_json::json!({
             "rects": [{ "x": 860.0, "y": 0.0, "width": 144.0, "height": 30.0 }],

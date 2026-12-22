@@ -96,7 +96,7 @@ signtool sign /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 `
 
 - **Modo USB (`adb reverse`, predeterminado):** **No requiere ninguna regla de Firewall**, ya que escucha exclusivamente en loopback (`127.0.0.1:8765`).
 - **Modo Bluetooth RFCOMM (SPP):** **No requiere reglas de Firewall ni puertos TCP** (`AF_BTH`/`BTHPROTO_RFCOMM`).
-- **Modo Wi-Fi LAN (`wss://`, opt-in):** Crear una regla de entrada restringida **únicamente al perfil de Red Privada (`Private`)** para el binario instalado `luixiang.exe` en TCP `8765`. **Nunca abrir el perfil `Public`.** (`bridge_firewall_status` en `ipc/bridge_cmds.rs` audita automáticamente que la regla no incluya `Public`). Ver [`ANDROID_CONNECTION_GUIDE.md`](./ANDROID_CONNECTION_GUIDE.md) para diagnóstico y reglas de desarrollo.
+- **Modo Wi-Fi LAN (`wss://`, opt-in):** Crear una regla de entrada restringida **únicamente al perfil de Red Privada (`Private`)** para el binario instalado `luixiang.exe` en TCP `8765`. **Nunca abrir el perfil `Public`.** (`bridge_firewall_status` en `ipc/bridge_cmds.rs` audita automáticamente que la regla no incluya `Public`). El instalador WiX MSI (`rust-windows/wix/firewall.wxs`) y los hooks NSIS (`rust-windows/nsis/hooks.nsh`, con degradación segura en instalaciones `currentUser` sin privilegios de administrador) registran automáticamente la regla `Luixiang Android Bridge (LAN Privada TLS)` al instalar y la eliminan al desinstalar sin tocar los datos de usuario. Ver [`ANDROID_CONNECTION_GUIDE.md`](./ANDROID_CONNECTION_GUIDE.md) para diagnóstico y reglas de desarrollo.
 
 ```powershell
 # Regla segura para instalación NSIS currentUser (ajustar ruta a $env:ProgramFiles si se instaló vía MSI)
