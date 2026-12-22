@@ -122,10 +122,21 @@ New-NetFirewallRule `
 
 ---
 
-## 6. Checklist Pre-Release en Windows
+## 6. Automatización CI/CD y Checklist Pre-Release
 
-- [ ] `npm run lint`, `npm run test` (56/56) y `npm run rust:test` (102 declarados: 98 lib + 4 `luixiang_mcp`) aprobados en verde.
-- [ ] `npm run build:installer` genera `.msi` (`es-ES` y `en-US`) y `-setup.exe` (NSIS) sin errores.
+### 6.1 Puertas Automáticas en GitHub Actions
+
+- **Integración Continua ([`.github/workflows/ci.yml`](../.github/workflows/ci.yml)):** Se ejecuta automáticamente en cada `pull_request` y `push` a `master` con 4 jobs en paralelo:
+  - `typescript` (`ubuntu-latest`): `npm ci`, `npm run lint`, `npm run test` y `npm run build`.
+  - `contracts` (`ubuntu-latest`): `npm run verify:contracts` (paridad de versiones entre los 4 manifiestos, contratos IPC Tauri y contrato DeskDeck Bridge v1.2).
+  - `rust` (`windows-latest`): `npm run rust:check` y `npm run rust:test` con caché de Cargo.
+  - `android` (`ubuntu-latest`, Java 17): `npm run android:test` mediante `scripts/run-android.mjs` con caché de Gradle.
+- **Publicación por Etiqueta ([`.github/workflows/release.yml`](../.github/workflows/release.yml)):** Al publicar un tag `v*` (por ejemplo `v0.1.1`), valida paridad de versión contra el tag (`scripts/check-manifests.mjs --tag`), ejecuta `npm run build:installer` en `windows-latest` verificando la presencia de `luixiang.exe`, `luixiang-mcp.exe`, los instaladores `.msi` (`es-ES`, `en-US`) y NSIS `-setup.exe`, compila el `.apk` de Android (`assembleRelease` si existen secretos `KEYSTORE_PATH`/`ANDROID_KEYSTORE_BASE64`, `STORE_PASSWORD` y `KEY_PASSWORD`, o `assembleLocalRelease` como respaldo) y adjunta todos los artefactos junto con `SHA256SUMS.txt` a un **GitHub Release en borrador (draft)**.
+
+### 6.2 Checklist Pre-Release en Windows
+
+- [ ] Todos los jobs de [`.github/workflows/ci.yml`](../.github/workflows/ci.yml) (`typescript`, `contracts`, `rust`, `android`) y `npm run verify:contracts` aprobados en verde.
+- [ ] El workflow [`.github/workflows/release.yml`](../.github/workflows/release.yml) (o `npm run build:installer` local) genera `.msi` (`es-ES` y `en-US`), `-setup.exe` (NSIS) y `.apk` de Android verificando la presencia de `luixiang.exe` y `luixiang-mcp.exe`.
 - [ ] Instalador NSIS probado en cuenta estándar sin elevación UAC, verificando presencia conjunta de `luixiang.exe` y `luixiang-mcp.exe` y desinstalación limpia desde Configuración de Windows.
 - [ ] Binarios e instaladores firmados y verificados con `signtool verify /pa` (para distribución externa).
 - [ ] Regla de Firewall verificada en perfil `Private` únicamente (bloqueada en `Public`).

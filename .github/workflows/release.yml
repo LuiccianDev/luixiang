@@ -1,0 +1,202 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: Verify Release Manifests & Contracts
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Verify cross-manifest version parity against release tag
+        run: node scripts/check-manifests.mjs --tag "${GITHUB_REF_NAME}"
+
+      - name: Run full contract parity suite
+        run: npm run verify:contracts
+
+  build-windows:
+    name: Build Windows Installers (MSI & NSIS)
+    needs: verify
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install Rust stable toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust-windows -> target
+
+      - name: Install frontend dependencies
+        run: npm ci --legacy-peer-deps
+
+      - name: Build Windows MSI and NSIS installers
+        run: npm run build:installer
+
+      - name: Verify binaries and installer artifacts
+        shell: pwsh
+        run: |
+          $releaseDir = "rust-windows/target/release"
+          $requiredBins = @(
+            "$releaseDir/luixiang.exe",
+            "$releaseDir/luixiang-mcp.exe"
+          )
+          foreach ($bin in $requiredBins) {
+            if (-not (Test-Path $bin)) {
+              Write-Error "Missing required release binary: $bin"
+              exit 1
+            }
+          }
+
+          $msiEs = Get-ChildItem -Path "$releaseDir/bundle/msi" -Filter "*_es-ES.msi" -ErrorAction SilentlyContinue
+          $msiEn = Get-ChildItem -Path "$releaseDir/bundle/msi" -Filter "*_en-US.msi" -ErrorAction SilentlyContinue
+          $nsis = Get-ChildItem -Path "$releaseDir/bundle/nsis" -Filter "*-setup.exe" -ErrorAction SilentlyContinue
+
+          if (-not $msiEs -or -not $msiEn -or -not $nsis) {
+            Write-Error "Missing expected installer artifacts (es-ES MSI, en-US MSI, or NSIS -setup.exe)."
+            exit 1
+          }
+
+          Write-Host "Verified release binaries:"
+          $requiredBins | ForEach-Object { Write-Host "  - $_" }
+          Write-Host "Verified installers:"
+          ($msiEs + $msiEn + $nsis) | ForEach-Object { Write-Host "  - $($_.FullName)" }
+
+      - name: Upload Windows installer artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-installers
+          path: |
+            rust-windows/target/release/bundle/msi/*.msi
+            rust-windows/target/release/bundle/nsis/*-setup.exe
+          if-no-files-found: error
+
+  build-android:
+    name: Build Android Companion APK
+    needs: verify
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Setup Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Setup Gradle caching
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-home-cache-cleanup: true
+
+      - name: Build Android release or localRelease APK
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PATH: ${{ secrets.KEYSTORE_PATH }}
+          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [[ -n "${ANDROID_KEYSTORE_BASE64}" && -n "${STORE_PASSWORD}" && -n "${KEY_PASSWORD}" ]]; then
+            DECODED_KEYSTORE="${RUNNER_TEMP}/luixiang-upload-key.jks"
+            printf '%s' "${ANDROID_KEYSTORE_BASE64}" | base64 --decode > "${DECODED_KEYSTORE}"
+            chmod 600 "${DECODED_KEYSTORE}"
+            export KEYSTORE_PATH="${DECODED_KEYSTORE}"
+            echo "Building signed Android release APK..."
+            node scripts/run-android.mjs :app:assembleRelease
+          elif [[ -n "${KEYSTORE_PATH}" && -f "${KEYSTORE_PATH}" && -n "${STORE_PASSWORD}" && -n "${KEY_PASSWORD}" ]]; then
+            echo "Building signed Android release APK from KEYSTORE_PATH..."
+            node scripts/run-android.mjs :app:assembleRelease
+          else
+            echo "Android signing secrets not configured; falling back to localRelease APK..."
+            npm run android:build-release
+          fi
+
+      - name: Clean up decoded keystore
+        if: always()
+        run: rm -f "${RUNNER_TEMP}/luixiang-upload-key.jks"
+
+      - name: Verify Android APK output
+        run: |
+          set -euo pipefail
+          APK_COUNT=$(find app-android/app/build/outputs/apk -type f -name '*.apk' | wc -l)
+          if [[ "${APK_COUNT}" -lt 1 ]]; then
+            echo "Error: No Android APK found under app-android/app/build/outputs/apk" >&2
+            exit 1
+          fi
+          find app-android/app/build/outputs/apk -type f -name '*.apk' -print
+
+      - name: Upload Android APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-apk
+          path: app-android/app/build/outputs/apk/**/*.apk
+          if-no-files-found: error
+
+  publish-draft-release:
+    name: Create Draft GitHub Release
+    needs:
+      - build-windows
+      - build-android
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download Windows installers
+        uses: actions/download-artifact@v4
+        with:
+          name: windows-installers
+          path: release-assets
+
+      - name: Download Android APK
+        uses: actions/download-artifact@v4
+        with:
+          name: android-apk
+          path: release-assets
+
+      - name: Flatten release assets and generate SHA256SUMS.txt
+        run: |
+          set -euo pipefail
+          mkdir -p dist-release
+          find release-assets -type f \( -name '*.msi' -o -name '*-setup.exe' -o -name '*.apk' \) -exec cp -v {} dist-release/ \;
+          (cd dist-release && sha256sum * > SHA256SUMS.txt)
+          cat dist-release/SHA256SUMS.txt
+
+      - name: Create Draft GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          draft: true
+          generate_release_notes: true
+          files: |
+            dist-release/*.msi
+            dist-release/*-setup.exe
+            dist-release/*.apk
+            dist-release/SHA256SUMS.txt

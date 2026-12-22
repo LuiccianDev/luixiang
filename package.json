@@ -34,7 +34,11 @@
     "android:stop": "node scripts/run-android.mjs --stop",
     "preview": "vite preview",
     "clean": "node -e \"const fs=require('node:fs');fs.rmSync('dist',{recursive:true,force:true});\"",
-    "lint": "tsc --noEmit"
+    "lint": "tsc --noEmit",
+    "check:manifests": "node scripts/check-manifests.mjs",
+    "check:ipc": "node scripts/check-ipc-contracts.mjs",
+    "check:bridge": "node scripts/check-bridge-contracts.mjs",
+    "verify:contracts": "node scripts/check-manifests.mjs && node scripts/check-ipc-contracts.mjs && node scripts/check-bridge-contracts.mjs"
   },
   "dependencies": {
     "@fontsource-variable/jetbrains-mono": "^5.3.1",
