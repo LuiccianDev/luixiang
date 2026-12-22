@@ -486,6 +486,9 @@ export const PALETTE_SWATCHES: Array<{
   },
 ];
 
+export const APP_VERSION: string =
+  typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '0.1.0';
+
 export const PRODUCT_INFO_ROWS: Array<{
   label: string;
   value: string;
@@ -500,7 +503,7 @@ export const PRODUCT_INFO_ROWS: Array<{
   },
   {
     label: 'Versión',
-    value: '0.1.0',
+    value: APP_VERSION,
     labelKey: 'settings.about.row.version',
   },
   {

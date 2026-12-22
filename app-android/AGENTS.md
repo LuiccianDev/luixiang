@@ -7,7 +7,7 @@ Contexto arquitectónico, decisiones clave e invariantes de **Luixiang Android**
 ## 1. Stack y Modelo del Sistema
 
 - **Stack (`gradle/libs.versions.toml`):** Kotlin `2.4.21` (sin fuentes Java ni layouts XML), AGP `9.1.1`, Android SDK `24–36` (`compileSdk 36.1`), Jetpack Compose BOM `2024.09.00` + Material 3, Ktor `3.1.2` (OkHttp `4.10.0`), Moshi `1.15.2` + KSP `2.3.14`, DataStore `1.1.7`, CameraX `1.5.0` + ML Kit Barcode `17.3.0`, Coil `2.7.0`, Robolectric `4.16.1`.
-- **Flujo unidireccional (`app/src/main/java/com/example/`):**
+- **Flujo unidireccional (`app/src/main/java/com/luixiang/deskdeck/`):**
 
 ```text
 MainActivity (appearanceState, LocaleContextHelper, ACTION_SEND)
@@ -41,7 +41,7 @@ MainActivity (appearanceState, LocaleContextHelper, ACTION_SEND)
   - Todo texto visible reside en `values/strings.xml` y `values-es/strings.xml` (paridad validada por `StringResourcesParityTest`), manteniendo validadores puros sin `Context` (mapeando `errorCode` en `DeskUiStrings.kt`), `contentDescription` significativos, objetivos táctiles `≥ 48.dp` y `testTag` en `snake_case`.
 - **Protección de firma y verificación sin emulador:**
   - Mantener intactos `signingConfigs` / `signingConfig` en `app/build.gradle.kts` y no generar `local.properties` ni tocar keystores.
-  - Toda prueba automatizada corre en JVM local (`app/src/test/java/com/example/`) usando `@Config(sdk = [36])` en clases Robolectric:
+  - Toda prueba automatizada corre en JVM local (`app/src/test/java/com/luixiang/deskdeck/`) usando `@Config(sdk = [36])` en clases Robolectric:
 
 ```powershell
 # Desde la raíz del proyecto (o .\gradlew.bat dentro de app-android/)

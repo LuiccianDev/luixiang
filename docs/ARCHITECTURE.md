@@ -47,7 +47,7 @@ Visión arquitectónica de **Luixiang** (**v0.1.0**): cómo interactúan la capa
 - **`data.ts`:** Datos iniciales, catálogos de módulos, presets de auroras y configuración por defecto segura (servicios opt-in apagados por defecto, ventana de Configuración cerrada al iniciar).
 
 ### Capa 2 — Motores Puros, i18n, Adaptador IPC y Pruebas (`src/engine/`, `src/i18n/`, `src/app/`)
-Toda lógica matemática, de estado puro, localización, comunicación IPC o validación de seguridad reside fuera de React y cuenta con **56 pruebas unitarias** ejecutables en Node con `npm run test` (`tsx --test`):
+Toda lógica matemática, de estado puro, localización, comunicación IPC o validación de seguridad reside fuera de React y cuenta con **61 pruebas unitarias** ejecutables en Node con `npm run test` (`tsx --test`):
 
 | Dominio | Módulos en `src/engine/`, `src/i18n/` y `src/app/` | Responsabilidad principal |
 | :--- | :--- | :--- |
@@ -71,7 +71,7 @@ Toda lógica matemática, de estado puro, localización, comunicación IPC o val
 - Vite 8 puro en `http://127.0.0.1:3000` (`strictPort: true`, `import.meta.dirname`), lanzado automáticamente por `rust-windows/tauri.conf.json` (`beforeDevCommand: "npm run dev"`).
 - No existe proxy Node/Express: todo el dictado SMART (STT) y `Ask AI` se ejecutan en Rust (`ai_service.rs` + clave DPAPI).
 
-### Runtime Nativo Windows (`/rust-windows` · 102 tests declarados)
+### Runtime Nativo Windows (`/rust-windows` · 109 tests declarados)
 - **`main.rs` y `desktop_window.rs`:** Host Tauri v2, icono de bandeja del sistema actualizado en vivo al idioma activo (`apply_tray_menu_language` / `GetUserDefaultUILanguage()`, sin opción de DevTools de depuración), permisos de media en WebView2 para orígenes locales confiables (`configure_webview2_media_permissions`), estilos Win32 `WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW`, `window_set_focusable` para `camera`/`ai`/`todo`/portapapeles, rastreador click-through a 60 Hz, listener de portapapeles y detección de `WTS_SESSION_LOCK`.
 - **`ipc/` (modularizado por dominio):** Comandos IPC tipados con envoltorio `IpcEnvelope<T>` (incluidos `water_get_today`, `water_add`, `water_reset`), validación de Windows Hello en `notch_patch_settings` al desactivar `vaultPolicy.requireWindowsHello` y ejecución no bloqueante (`run_blocking_ipc`).
 - **`storage.rs` y `vault.rs`:** Escritura atómica de `config.json` (`schemaVersion: 2`, retrocompatible con `ringConfig`/`open_ring` y con `language` sanitizado), base SQLite WAL (`luixiang.db`) con `hydration_daily` (poda > 90 días), `notifications`, IDs UUID canónicos, exclusión de portapapeles confidencial y bóveda DPAPI en Windows Credential Manager (`Zeroizing<String>`) + CredUI anclado + degradación segura sin Windows Hello.
