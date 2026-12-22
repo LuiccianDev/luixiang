@@ -36,7 +36,7 @@ npm run dev:desktop
 
 ## Verificación Obligatoria
 
-Ejecuta los comandos correspondientes al área modificada antes de abrir o mergear cambios:
+GitHub Actions (`.github/workflows/ci.yml`) ejecuta automáticamente todas estas comprobaciones en cada pull request y push a `master` mediante los jobs paralelos `typescript`, `rust-windows` y `android`, agregados en el check requerido `CI Gate` (`ci-gate`). Además, ejecuta localmente los comandos correspondientes al área modificada antes de abrir o mergear cambios:
 
 ```powershell
 # Frontend TypeScript (lint, strict types, tests y build)

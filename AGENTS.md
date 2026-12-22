@@ -49,7 +49,7 @@ Toda modificación de seguridad debe alinearse con [`docs/SECURITY_AND_VAULT.md`
 ## 4. Verificación y Diseño
 
 - **UI Web/Escritorio:** Seguir [`DESIGN.md`](./DESIGN.md), Tailwind CSS v4 (`src/index.css`), accesibilidad semántica (`focus-visible`, `aria-label`, `prefers-reduced-motion`) y cambios quirúrgicos sin refactorizar código no relacionado.
-- **Puerta de calidad antes de cerrar cambios:**
+- **Puerta de calidad antes de cerrar cambios:** GitHub Actions (`.github/workflows/ci.yml`) aplica automáticamente esta puerta de calidad en pull requests y pushes a `master` (`typescript`, `rust-windows`, `android` y el agregador `ci-gate`). En local, ejecuta:
 
 ```powershell
 # Frontend TypeScript (engine + connections)
