@@ -1,0 +1,138 @@
+name: Bump Release PR
+
+on:
+  workflow_dispatch:
+    inputs:
+      bump:
+        description: "SemVer part to bump when version is not specified"
+        type: choice
+        default: patch
+        options:
+          - patch
+          - minor
+          - major
+      version:
+        description: "Optional explicit SemVer (e.g. 0.2.0); overrides bump"
+        type: string
+        required: false
+        default: ""
+      dry_run:
+        description: "Verify version bump and tests without opening a PR"
+        type: boolean
+        required: false
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: bump-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  bump:
+    name: Prepare release PR
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      pull-requests: write
+    outputs:
+      branch: ${{ steps.version.outputs.branch }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "22"
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Compute target version
+        id: version
+        shell: bash
+        env:
+          INPUT_BUMP: ${{ inputs.bump }}
+          INPUT_VERSION: ${{ inputs.version }}
+        run: |
+          TARGET=$(node -e '
+            const fs = require("node:fs");
+            const explicit = (process.env.INPUT_VERSION || "").trim().replace(/^v/, "");
+            if (explicit) {
+              if (!/^\d+\.\d+\.\d+$/.test(explicit)) {
+                console.error(`Invalid semantic version "${explicit}"; expected X.Y.Z`);
+                process.exit(1);
+              }
+              console.log(explicit);
+            } else {
+              const cur = JSON.parse(fs.readFileSync("package.json", "utf8")).version;
+              const [major, minor, patch] = cur.split(".").map(Number);
+              const bump = process.env.INPUT_BUMP;
+              if (bump === "major") console.log(`${major + 1}.0.0`);
+              else if (bump === "minor") console.log(`${major}.${minor + 1}.0`);
+              else console.log(`${major}.${minor}.${patch + 1}`);
+            }
+          ')
+          echo "target=$TARGET" >> "$GITHUB_OUTPUT"
+          echo "branch=release/v$TARGET" >> "$GITHUB_OUTPUT"
+
+      - name: Bump version files & verify
+        shell: bash
+        env:
+          TARGET: ${{ steps.version.outputs.target }}
+        run: |
+          node scripts/release.mjs --set-version "$TARGET"
+          npm install --package-lock-only --ignore-scripts
+          node scripts/release.mjs --check
+          node scripts/release.mjs --extract-notes "v$TARGET" --output pr_body.md
+          npm run lint
+          npx tsc --noEmit --noUnusedLocals --noUnusedParameters
+          npm run test
+          npm run build
+
+      - name: Create release branch and Pull Request
+        if: ${{ !inputs.dry_run }}
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.RELEASE_PR_TOKEN || secrets.GITHUB_TOKEN }}
+          TARGET: ${{ steps.version.outputs.target }}
+          BRANCH_NAME: ${{ steps.version.outputs.branch }}
+        run: |
+          gh auth setup-git
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout -B "$BRANCH_NAME"
+          git add package.json package-lock.json rust-windows/Cargo.toml rust-windows/tauri.conf.json app-android/app/build.gradle.kts CHANGELOG.md
+          git commit -m "chore(release): v$TARGET"
+          git push origin "$BRANCH_NAME" --force
+          {
+            cat pr_body.md
+            echo ""
+            echo "---"
+            echo "After merging this PR to \`master\`, create and push the release tag:"
+            echo "\`\`\`bash"
+            echo "git checkout master && git pull"
+            echo "git tag -a v$TARGET -m \"Release v$TARGET\""
+            echo "git push origin v$TARGET"
+            echo "\`\`\`"
+          } > full_pr_body.md
+          gh pr create \
+            --head "$BRANCH_NAME" \
+            --base master \
+            --title "chore(release): v$TARGET" \
+            --body-file full_pr_body.md || echo "Pull request already exists or updated"
+
+  ci:
+    name: CI on release branch
+    needs: bump
+    if: ${{ !inputs.dry_run }}
+    permissions:
+      contents: read
+    uses: ./.github/workflows/ci.yml
+    with:
+      ref: ${{ needs.bump.outputs.branch }}
