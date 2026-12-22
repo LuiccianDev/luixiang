@@ -482,10 +482,180 @@
             signer_verified: false,
         };
         let (key_a, can_cache_a) = resolve_always_allow_policy(&native_peer_a, true);
-        let (key_b, _) = resolve_always_allow_policy(&native_peer_b, true);
+        let (key_b, can_cache_b) = resolve_always_allow_policy(&native_peer_b, true);
         assert!(can_cache_a);
+        assert!(
+            !can_cache_b,
+            "Unsigned executables (signer_verified = false) must never cache AlwaysAllow"
+        );
         assert_ne!(key_a, key_b, "Distinct executables must never share AlwaysAllow keys");
         assert_eq!(key_a, r"c:\apps\claude\claude.exe");
+
+        // Destructive tools (base_allow_always = false) must never cache even when signed
+        let (_, destructive_can_cache) = resolve_always_allow_policy(&native_peer_a, false);
+        assert!(
+            !destructive_can_cache,
+            "Destructive tools must never cache AlwaysAllow even for signed clients"
+        );
+    }
+
+    #[test]
+    fn inspect_pipe_peer_flags_any_non_helper_script_runner_ancestor_in_chain() {
+        let helper_path = r"C:\Program Files\Luixiang\luixiang-mcp.exe";
+        let chain = vec![
+            (100, helper_path.to_string()),
+            (200, r"C:\Apps\Claude\claude.exe".to_string()),
+            (300, r"C:\Windows\System32\wscript.exe".to_string()),
+        ];
+
+        let peer = security::inspect_process_chain_with(
+            100,
+            &chain,
+            |exe| exe.eq_ignore_ascii_case(helper_path),
+            |exe| exe.eq_ignore_ascii_case(r"C:\Apps\Claude\claude.exe"),
+        );
+
+        assert_eq!(peer.client_pid, 100);
+        assert_eq!(peer.client_executable, r"C:\Apps\Claude\claude.exe");
+        assert!(
+            peer.is_script_runner,
+            "Any non-helper script-runner ancestor must set is_script_runner = true"
+        );
+        assert!(peer.signer_verified);
+
+        let (_, can_cache) = resolve_always_allow_policy(&peer, true);
+        assert!(
+            !can_cache,
+            "Peer with script-runner ancestor must never cache AlwaysAllow"
+        );
+    }
+
+    #[test]
+    fn spoofed_luixiang_helper_outside_install_dir_is_not_skipped() {
+        let root = std::env::temp_dir().join(format!(
+            "luixiang-helper-test-{}-{}",
+            std::process::id(),
+            unix_timestamp_ms()
+        ));
+        let install_dir = root.join("install");
+        let spoof_dir = root.join("spoof");
+        std::fs::create_dir_all(&install_dir).expect("create install dir");
+        std::fs::create_dir_all(&spoof_dir).expect("create spoof dir");
+
+        let host_exe = install_dir.join("luixiang.exe");
+        let genuine_helper = install_dir.join("luixiang-mcp.exe");
+        let spoofed_helper = spoof_dir.join("luixiang-mcp.exe");
+        std::fs::write(&host_exe, b"host-binary").expect("write host");
+        std::fs::write(&genuine_helper, b"genuine-helper-binary").expect("write genuine helper");
+        std::fs::write(&spoofed_helper, b"genuine-helper-binary").expect("write spoofed helper");
+
+        let expected_digest =
+            security::compute_file_sha256(&genuine_helper).expect("compute helper sha256");
+
+        let genuine_str = genuine_helper.to_string_lossy().to_string();
+        let spoofed_str = spoofed_helper.to_string_lossy().to_string();
+
+        // Genuine helper inside install dir passes via Authenticode or matching SHA-256
+        assert!(security::is_luixiang_helper_exe_with(
+            &genuine_str,
+            &host_exe,
+            None,
+            |_| true,
+        ));
+        assert!(security::is_luixiang_helper_exe_with(
+            &genuine_str,
+            &host_exe,
+            Some(&expected_digest),
+            |_| false,
+        ));
+        // Wrong digest + failed Authenticode fails closed
+        let wrong_digest = [0u8; 32];
+        assert!(!security::is_luixiang_helper_exe_with(
+            &genuine_str,
+            &host_exe,
+            Some(&wrong_digest),
+            |_| false,
+        ));
+        // Spoofed helper outside install dir is rejected even with matching digest or signature
+        assert!(!security::is_luixiang_helper_exe_with(
+            &spoofed_str,
+            &host_exe,
+            Some(&expected_digest),
+            |_| true,
+        ));
+
+        // End-to-end parent attribution: spoofed helper must NOT be skipped to signed parent
+        let chain = vec![
+            (500, spoofed_str.clone()),
+            (600, r"C:\Apps\Claude\claude.exe".to_string()),
+        ];
+        let peer = security::inspect_process_chain_with(
+            500,
+            &chain,
+            |exe| {
+                security::is_luixiang_helper_exe_with(
+                    exe,
+                    &host_exe,
+                    Some(&expected_digest),
+                    |_| false,
+                )
+            },
+            |exe| exe.eq_ignore_ascii_case(r"C:\Apps\Claude\claude.exe"),
+        );
+
+        assert_eq!(peer.client_executable, spoofed_str);
+        assert!(!peer.signer_verified);
+        let (_, can_cache) = resolve_always_allow_policy(&peer, true);
+        assert!(!can_cache);
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn collect_process_chain_stops_when_parent_started_after_child_or_times_fail() {
+        let mut parent_map = HashMap::new();
+        parent_map.insert(300, 200);
+        parent_map.insert(200, 100);
+
+        let mut paths = HashMap::new();
+        paths.insert(300, r"C:\Program Files\Luixiang\luixiang-mcp.exe".to_string());
+        paths.insert(200, r"C:\Apps\Wrapper\wrapper.exe".to_string());
+        paths.insert(100, r"C:\Apps\Recycled\Claude.exe".to_string());
+
+        // PID 300 (t=2000) -> PID 200 (t=1500, valid parent) -> PID 100 (t=2500, recycled!)
+        let mut times = HashMap::new();
+        times.insert(300, 2000u64);
+        times.insert(200, 1500u64);
+        times.insert(100, 2500u64);
+
+        let chain = security::collect_process_chain_with(
+            300,
+            &parent_map,
+            |pid| paths.get(&pid).cloned(),
+            |pid| times.get(&pid).copied(),
+        );
+        assert_eq!(chain.len(), 2);
+        assert_eq!(chain[0].0, 300);
+        assert_eq!(chain[1].0, 200);
+
+        // Fail closed when GetProcessTimes returns None for parent
+        let chain_missing_time = security::collect_process_chain_with(
+            300,
+            &parent_map,
+            |pid| paths.get(&pid).cloned(),
+            |pid| if pid == 300 { Some(2000) } else { None },
+        );
+        assert_eq!(chain_missing_time.len(), 1);
+        assert_eq!(chain_missing_time[0].0, 300);
+
+        // Fail closed when resolve_process_image_path returns None for start_pid
+        let chain_missing_path = security::collect_process_chain_with(
+            300,
+            &parent_map,
+            |_| None,
+            |pid| times.get(&pid).copied(),
+        );
+        assert!(chain_missing_path.is_empty());
     }
 
     #[tokio::test]

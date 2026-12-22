@@ -688,10 +688,11 @@ impl Default for McpServerConfig {
     }
 }
 
-/// Detects script runners (`node.exe`, `python.exe`, `pwsh.exe`, etc.) so the UI warns
-/// explicitly that authorizing them grants access to any script they execute.
+/// Detects script runners (`node.exe`, `python.exe`, `pwsh.exe`, `wscript.exe`, etc.) so the UI
+/// warns explicitly that authorizing them grants access to any script they execute.
 pub fn is_script_runner_executable(path_or_name: &str) -> bool {
     let base = path_or_name
+        .trim()
         .rsplit(['\\', '/'])
         .next()
         .unwrap_or("")
@@ -704,12 +705,30 @@ pub fn is_script_runner_executable(path_or_name: &str) -> bool {
             | "python.exe"
             | "python3"
             | "python3.exe"
+            | "pythonw"
+            | "pythonw.exe"
+            | "py"
+            | "py.exe"
+            | "uv"
+            | "uv.exe"
             | "pwsh"
             | "pwsh.exe"
             | "powershell"
             | "powershell.exe"
             | "cmd"
             | "cmd.exe"
+            | "wscript"
+            | "wscript.exe"
+            | "cscript"
+            | "cscript.exe"
+            | "mshta"
+            | "mshta.exe"
+            | "wsl"
+            | "wsl.exe"
+            | "dotnet"
+            | "dotnet.exe"
+            | "bash"
+            | "bash.exe"
             | "bun"
             | "bun.exe"
             | "deno"
@@ -788,5 +807,44 @@ mod tests {
         assert!(is_script_runner_executable(r"C:\Python312\python.exe"));
         assert!(is_script_runner_executable("pwsh.exe"));
         assert!(!is_script_runner_executable(r"C:\Users\dev\AppData\Local\Programs\cursor\Cursor.exe"));
+    }
+
+    #[test]
+    fn script_runner_detection_flags_windows_script_hosts_and_interpreters() {
+        for exe in [
+            r"C:\Windows\System32\wscript.exe",
+            r"C:\Windows\System32\cscript.exe",
+            r"C:\Windows\System32\mshta.exe",
+            r"C:\Windows\System32\wsl.exe",
+            r"C:\Python312\pythonw.exe",
+            r"C:\Windows\py.exe",
+            r"C:\Users\dev\.cargo\bin\uv.exe",
+            r"C:\Program Files\dotnet\dotnet.exe",
+            r"C:\Program Files\Git\bin\bash.exe",
+            "wscript.exe",
+            "cscript.exe",
+            "mshta.exe",
+            "wsl.exe",
+            "pythonw.exe",
+            "py.exe",
+            "uv.exe",
+            "dotnet.exe",
+            "bash.exe",
+        ] {
+            assert!(
+                is_script_runner_executable(exe),
+                "Expected script runner to be flagged: {exe}"
+            );
+        }
+
+        for desktop_app in [
+            r"C:\Users\dev\AppData\Local\Programs\Claude\Claude.exe",
+            r"C:\Program Files\Luixiang\luixiang.exe",
+        ] {
+            assert!(
+                !is_script_runner_executable(desktop_app),
+                "Expected desktop app not to be flagged as script runner: {desktop_app}"
+            );
+        }
     }
 }

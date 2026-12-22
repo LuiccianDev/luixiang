@@ -116,35 +116,52 @@ pub fn inspect_pipe_peer(raw_pipe_handle: isize) -> PeerProcessInfo {
     }
 
     let chain = collect_process_chain(pid);
-    // If direct peer is our stdio helper (`luixiang-mcp.exe`), inspect its hosting parent.
-    let target_pid = chain
-        .iter()
-        .find(|(_, exe)| !is_luixiang_helper_exe(exe))
-        .map(|(p, _)| *p)
-        .unwrap_or(pid);
+    inspect_process_chain_with(
+        pid,
+        &chain,
+        is_luixiang_helper_exe,
+        verify_authenticode_offline,
+    )
+}
 
-    let target_exe = chain
+#[cfg(not(windows))]
+pub fn inspect_pipe_peer(_raw_pipe_handle: isize) -> PeerProcessInfo {
+    PeerProcessInfo::default()
+}
+
+pub(super) fn inspect_process_chain_with<FHelper, FVerify>(
+    pid: u32,
+    chain: &[(u32, String)],
+    mut is_verified_helper: FHelper,
+    mut verify_signer: FVerify,
+) -> PeerProcessInfo
+where
+    FHelper: FnMut(&str) -> bool,
+    FVerify: FnMut(&str) -> bool,
+{
+    let annotated: Vec<(u32, &str, bool)> = chain
         .iter()
-        .find(|(p, _)| *p == target_pid)
-        .map(|(_, exe)| exe.clone())
-        .or_else(|| resolve_process_image_path(target_pid))
+        .map(|(p, exe)| (*p, exe.as_str(), is_verified_helper(exe)))
+        .collect();
+
+    // If direct peer is our verified stdio helper (`luixiang-mcp.exe`), attribute to the first
+    // non-helper ancestor. Fail closed (empty target_exe) if no non-helper process is found.
+    let target_exe = annotated
+        .iter()
+        .find(|(_, _, is_helper)| !*is_helper)
+        .map(|(_, exe, _)| (*exe).to_string())
         .unwrap_or_default();
 
-    let is_script_runner = if chain.first().is_some_and(|(_, e)| is_luixiang_helper_exe(e)) {
-        // Check immediate launcher chain before stopping at a non-runner desktop app.
-        let mut flagged = is_script_runner_executable(&target_exe);
-        if !flagged && is_shell_wrapper(&target_exe) {
-            flagged = true;
-        }
-        flagged
-    } else {
-        is_script_runner_executable(&target_exe)
-    };
+    // Check every non-helper ancestor in the collected chain for script runners.
+    let is_script_runner = is_script_runner_executable(&target_exe)
+        || annotated
+            .iter()
+            .any(|(_, exe, is_helper)| !*is_helper && is_script_runner_executable(exe));
 
     let signer_verified = if target_exe.is_empty() {
         false
     } else {
-        verify_authenticode_offline(&target_exe)
+        verify_signer(&target_exe)
     };
 
     PeerProcessInfo {
@@ -155,13 +172,9 @@ pub fn inspect_pipe_peer(raw_pipe_handle: isize) -> PeerProcessInfo {
     }
 }
 
-#[cfg(not(windows))]
-pub fn inspect_pipe_peer(_raw_pipe_handle: isize) -> PeerProcessInfo {
-    PeerProcessInfo::default()
-}
-
-fn is_luixiang_helper_exe(path: &str) -> bool {
+fn has_luixiang_helper_basename(path: &str) -> bool {
     let base = path
+        .trim()
         .rsplit(['\\', '/'])
         .next()
         .unwrap_or("")
@@ -169,57 +182,191 @@ fn is_luixiang_helper_exe(path: &str) -> bool {
     base == "luixiang-mcp.exe" || base == "luixiang-mcp"
 }
 
-fn is_shell_wrapper(path: &str) -> bool {
-    is_script_runner_executable(path)
+fn canonical_dirs_match(a: &std::path::Path, b: &std::path::Path) -> bool {
+    #[cfg(windows)]
+    {
+        a.to_string_lossy()
+            .eq_ignore_ascii_case(&b.to_string_lossy())
+    }
+    #[cfg(not(windows))]
+    {
+        a == b
+    }
+}
+
+pub(super) fn compute_file_sha256(path: &std::path::Path) -> Option<[u8; 32]> {
+    use ring::digest::{Context, SHA256};
+    use std::io::Read;
+
+    let mut file = std::fs::File::open(path).ok()?;
+    let mut ctx = Context::new(&SHA256);
+    let mut buf = [0u8; 8192];
+    loop {
+        let n = file.read(&mut buf).ok()?;
+        if n == 0 {
+            break;
+        }
+        ctx.update(&buf[..n]);
+    }
+    let digest = ctx.finish();
+    let mut out = [0u8; 32];
+    out.copy_from_slice(digest.as_ref());
+    Some(out)
+}
+
+fn parse_hex_sha256(hex: &str) -> Option<[u8; 32]> {
+    let trimmed = hex.trim();
+    if trimmed.len() != 64 {
+        return None;
+    }
+    let mut out = [0u8; 32];
+    for (i, slot) in out.iter_mut().enumerate() {
+        let pair = trimmed.get(i * 2..i * 2 + 2)?;
+        *slot = u8::from_str_radix(pair, 16).ok()?;
+    }
+    Some(out)
+}
+
+fn cached_expected_helper_sha256(host_exe: &std::path::Path) -> Option<[u8; 32]> {
+    use std::sync::OnceLock;
+    static EXPECTED_HELPER_SHA256: OnceLock<Option<[u8; 32]>> = OnceLock::new();
+
+    *EXPECTED_HELPER_SHA256.get_or_init(|| {
+        if let Some(env_hex) = option_env!("LUIXIANG_MCP_HELPER_SHA256") {
+            return parse_hex_sha256(env_hex);
+        }
+        let canonical_host = std::fs::canonicalize(host_exe).ok()?;
+        let install_dir = canonical_host.parent()?;
+        let helper_exe = install_dir.join("luixiang-mcp.exe");
+        if helper_exe.is_file() {
+            return compute_file_sha256(&helper_exe);
+        }
+        let helper_bin = install_dir.join("luixiang-mcp");
+        if helper_bin.is_file() {
+            return compute_file_sha256(&helper_bin);
+        }
+        None
+    })
+}
+
+pub(super) fn is_luixiang_helper_exe_with<FVerify>(
+    candidate_path: &str,
+    host_exe_path: &std::path::Path,
+    expected_helper_sha256: Option<&[u8; 32]>,
+    verify_authenticode: FVerify,
+) -> bool
+where
+    FVerify: FnOnce(&str) -> bool,
+{
+    if !has_luixiang_helper_basename(candidate_path) {
+        return false;
+    }
+
+    let Ok(canonical_host) = std::fs::canonicalize(host_exe_path) else {
+        return false;
+    };
+    let Some(canonical_install_dir) = canonical_host.parent() else {
+        return false;
+    };
+    let Ok(canonical_candidate) = std::fs::canonicalize(std::path::Path::new(candidate_path.trim()))
+    else {
+        return false;
+    };
+
+    let Some(canonical_name) = canonical_candidate.file_name().and_then(|n| n.to_str()) else {
+        return false;
+    };
+    if !has_luixiang_helper_basename(canonical_name) {
+        return false;
+    }
+
+    let Some(canonical_candidate_dir) = canonical_candidate.parent() else {
+        return false;
+    };
+    if !canonical_dirs_match(canonical_candidate_dir, canonical_install_dir) {
+        return false;
+    }
+
+    let canonical_candidate_str = canonical_candidate.to_string_lossy();
+    if verify_authenticode(&canonical_candidate_str) {
+        return true;
+    }
+
+    if let Some(expected_digest) = expected_helper_sha256 {
+        if let Some(actual_digest) = compute_file_sha256(&canonical_candidate) {
+            return crate::command_bus::constant_time_eq(&actual_digest, expected_digest);
+        }
+    }
+
+    false
 }
 
 #[cfg(windows)]
-fn collect_process_chain(start_pid: u32) -> Vec<(u32, String)> {
-    use std::collections::HashSet;
-    use windows::Win32::Foundation::CloseHandle;
-    use windows::Win32::System::Diagnostics::ToolHelp::{
-        CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W,
-        TH32CS_SNAPPROCESS,
+fn is_luixiang_helper_exe(path: &str) -> bool {
+    let Ok(host_exe) = std::env::current_exe() else {
+        return false;
+    };
+    let expected_digest = cached_expected_helper_sha256(&host_exe);
+    is_luixiang_helper_exe_with(
+        path,
+        &host_exe,
+        expected_digest.as_ref(),
+        verify_authenticode_offline,
+    )
+}
+
+#[cfg(windows)]
+fn resolve_process_creation_time(pid: u32) -> Option<u64> {
+    use windows::Win32::Foundation::{CloseHandle, FILETIME};
+    use windows::Win32::System::Threading::{
+        GetProcessTimes, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
     };
 
-    let mut parent_map: HashMap<u32, (u32, String)> = HashMap::new();
-    unsafe {
-        if let Ok(snap) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) {
-            let mut entry = PROCESSENTRY32W {
-                dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32,
-                ..Default::default()
-            };
-            if Process32FirstW(snap, &mut entry).is_ok() {
-                loop {
-                    let end = entry
-                        .szExeFile
-                        .iter()
-                        .position(|&c| c == 0)
-                        .unwrap_or(entry.szExeFile.len());
-                    let exe_name = String::from_utf16_lossy(&entry.szExeFile[..end]);
-                    parent_map.insert(entry.th32ProcessID, (entry.th32ParentProcessID, exe_name));
-                    if Process32NextW(snap, &mut entry).is_err() {
-                        break;
-                    }
-                }
-            }
-            let _ = CloseHandle(snap);
-        }
+    if pid == 0 || pid == 4 {
+        return None;
     }
+    unsafe {
+        let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
+        let mut creation = FILETIME::default();
+        let mut exit = FILETIME::default();
+        let mut kernel = FILETIME::default();
+        let mut user = FILETIME::default();
+        let ok = GetProcessTimes(handle, &mut creation, &mut exit, &mut kernel, &mut user).is_ok();
+        let _ = CloseHandle(handle);
+        if !ok {
+            return None;
+        }
+        let ts = ((creation.dwHighDateTime as u64) << 32) | (creation.dwLowDateTime as u64);
+        if ts == 0 {
+            return None;
+        }
+        Some(ts)
+    }
+}
+
+pub(super) fn collect_process_chain_with<FPath, FTime>(
+    start_pid: u32,
+    parent_map: &HashMap<u32, u32>,
+    mut resolve_image_path: FPath,
+    mut resolve_creation_time: FTime,
+) -> Vec<(u32, String)>
+where
+    FPath: FnMut(u32) -> Option<String>,
+    FTime: FnMut(u32) -> Option<u64>,
+{
+    use std::collections::HashSet;
 
     let mut chain = Vec::new();
     let mut visited = HashSet::new();
     let mut cur = start_pid;
+    let mut cur_created: Option<u64> = None;
+
     for _ in 0..16 {
         if cur == 0 || cur == 4 || !visited.insert(cur) {
             break;
         }
-        let full_path = resolve_process_image_path(cur).or_else(|| {
-            parent_map
-                .get(&cur)
-                .map(|(_, name)| name.clone())
-        });
-        let Some(exe_path) = full_path else {
+        // Fail closed when full image path cannot be resolved.
+        let Some(exe_path) = resolve_image_path(cur) else {
             break;
         };
         let base = exe_path
@@ -229,17 +376,79 @@ fn collect_process_chain(start_pid: u32) -> Vec<(u32, String)> {
             .to_ascii_lowercase();
         if matches!(
             base.as_str(),
-            "explorer.exe" | "services.exe" | "svchost.exe" | "wininit.exe" | "csrss.exe" | "smss.exe"
+            "explorer.exe"
+                | "services.exe"
+                | "svchost.exe"
+                | "wininit.exe"
+                | "csrss.exe"
+                | "smss.exe"
         ) {
             break;
         }
         chain.push((cur, exe_path));
-        match parent_map.get(&cur) {
-            Some((ppid, _)) if *ppid != cur => cur = *ppid,
-            _ => break,
+
+        let Some(&ppid) = parent_map.get(&cur) else {
+            break;
+        };
+        if ppid == 0 || ppid == 4 || ppid == cur {
+            break;
         }
+
+        // Fail closed if creation timestamps cannot be queried or parent started after child
+        // (indicating a recycled parent PID).
+        let child_created = match cur_created {
+            Some(ts) => ts,
+            None => match resolve_creation_time(cur) {
+                Some(ts) => ts,
+                None => break,
+            },
+        };
+        let Some(parent_created) = resolve_creation_time(ppid) else {
+            break;
+        };
+        if parent_created > child_created {
+            break;
+        }
+
+        cur = ppid;
+        cur_created = Some(parent_created);
     }
     chain
+}
+
+#[cfg(windows)]
+fn collect_process_chain(start_pid: u32) -> Vec<(u32, String)> {
+    use windows::Win32::Foundation::CloseHandle;
+    use windows::Win32::System::Diagnostics::ToolHelp::{
+        CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W,
+        TH32CS_SNAPPROCESS,
+    };
+
+    let mut parent_map: HashMap<u32, u32> = HashMap::new();
+    unsafe {
+        if let Ok(snap) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) {
+            let mut entry = PROCESSENTRY32W {
+                dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32,
+                ..Default::default()
+            };
+            if Process32FirstW(snap, &mut entry).is_ok() {
+                loop {
+                    parent_map.insert(entry.th32ProcessID, entry.th32ParentProcessID);
+                    if Process32NextW(snap, &mut entry).is_err() {
+                        break;
+                    }
+                }
+            }
+            let _ = CloseHandle(snap);
+        }
+    }
+
+    collect_process_chain_with(
+        start_pid,
+        &parent_map,
+        resolve_process_image_path,
+        resolve_process_creation_time,
+    )
 }
 
 #[cfg(windows)]
