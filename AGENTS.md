@@ -15,8 +15,8 @@ src/ (React 19 + Vite 8)  ──IPC──▶  rust-windows/ (Tauri v2 + Win32)  
 
 | Zona | Propósito | Frontera Clave |
 | :--- | :--- | :--- |
-| `src/config/` y `src/engine/` | Contratos, i18n (`src/i18n/`), motores puros y adaptador `nativeIpc.ts` | Lógica pura testeable en Node (`tsx --test`) sin depender del DOM ni de `window.__TAURI__` directo. |
-| `src/components/` y `src/hooks/` | UI del Notch (7 vistas), Dock, 11 pestañas de Configuración (4 sub-pestañas en Conexiones) y runtimes | Consume motores e IPC; las pantallas pesadas (`SettingsModal`, `ClipboardStrip`) cargan con `React.lazy`. |
+| `src/config/` y `src/engine/` | Contratos, i18n (`src/i18n/`), motores puros y adaptador `nativeIpc.ts` | Lógica pura testeable en Vitest (`node` por defecto; `// @vitest-environment happy-dom` en módulos DOM) sin requerir `window.__TAURI__` real. |
+| `src/components/`, `src/hooks/` y `src/app/` | UI del Notch (7 vistas), Dock, 11 pestañas de Configuración (4 sub-pestañas en Conexiones), runtimes y persistencia | Consume motores e IPC; las pantallas pesadas (`SettingsModal`, `ClipboardStrip`) cargan con `React.lazy`. Tests automáticos `*.test.{ts,tsx}` en Vitest + `happy-dom` + React Testing Library (`src/test/setup.ts`). |
 | `vite.config.ts` | Servidor Vite 8 HMR (`127.0.0.1:3000`, `strictPort`) y build `dist/` | Alimenta `npm run dev:desktop` en Tauri v2 (`import.meta.dirname`, chunks `vendor-react`/`motion`/`icons`). |
 | `rust-windows/` | Host nativo Win32, persistencia, DPAPI, MCP y Bridge ([`rust-windows/README.md`](./rust-windows/README.md)) | Posee todo acceso a secretos, hardware (WASAPI/GSMTC/WMI), sockets y Named Pipes. |
 | `scripts/` | Runners multiplataforma `run-tauri.mjs` y `run-android.mjs` | Tauri CLI ejecuta `beforeDevCommand`/`beforeBuildCommand` desde la raíz; `run-android.mjs` autodetecta `%LOCALAPPDATA%\Android\Sdk` y `adb`. |
@@ -52,10 +52,11 @@ Toda modificación de seguridad debe alinearse con [`docs/SECURITY_AND_VAULT.md`
 - **Puerta de calidad antes de cerrar cambios:**
 
 ```powershell
-# Frontend TypeScript (engine + connections)
+# Frontend TypeScript (Vitest: node + happy-dom, descubrimiento automático src/**/*.test.{ts,tsx})
 npm run lint
 npx tsc --noEmit --noUnusedLocals --noUnusedParameters
 npm run test
+npm run test:coverage
 npm run build
 
 # Host Nativo Rust (lib + luixiang_mcp)
