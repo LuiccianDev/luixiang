@@ -1000,11 +1000,41 @@ pub fn show_overlay_window_noactivate(_app: &AppHandle, _hwnd_raw: isize, _sourc
 #[cfg(not(windows))]
 fn hide_overlay_window_for_fullscreen(_app: &AppHandle, _hwnd_raw: isize) {}
 
-/// Extracts a normalized `scheme://host[:port]` origin only for trusted local app hosts
-/// served by Tauri or Vite (`http://localhost`, `http://127.0.0.1`, `http://tauri.localhost`,
-/// `https://tauri.localhost`, `tauri://localhost`). Rejects arbitrary origins, userinfo (`@`),
-/// subdomains (`localhost.evil.com`), and malformed ports.
-pub fn extract_trusted_local_media_origin(uri: &str) -> Option<String> {
+#[cfg(any(windows, test))]
+const TAURI_TRUSTED_MEDIA_ORIGINS: &[&str] = &[
+    "http://tauri.localhost",
+    "https://tauri.localhost",
+    "tauri://localhost",
+];
+
+#[cfg(any(windows, test))]
+const DEV_LOOPBACK_MEDIA_ORIGINS: &[&str] = &[
+    "http://localhost:3000",
+    "http://127.0.0.1:3000",
+];
+
+#[cfg(any(windows, test))]
+fn fallback_trusted_media_origins(allow_dev_localhost: bool) -> Vec<&'static str> {
+    let mut origins = TAURI_TRUSTED_MEDIA_ORIGINS.to_vec();
+    if allow_dev_localhost {
+        origins.extend_from_slice(DEV_LOOPBACK_MEDIA_ORIGINS);
+    }
+    origins
+}
+
+#[cfg(any(windows, test))]
+fn stale_media_origins_to_reset(allow_dev_localhost: bool) -> &'static [&'static str] {
+    if allow_dev_localhost {
+        &[]
+    } else {
+        DEV_LOOPBACK_MEDIA_ORIGINS
+    }
+}
+
+fn extract_trusted_local_media_origin_with_policy(
+    uri: &str,
+    allow_dev_localhost: bool,
+) -> Option<String> {
     let trimmed = uri.trim();
     let (scheme_raw, rest) = trimmed.split_once("://")?;
     let scheme = scheme_raw.to_ascii_lowercase();
@@ -1029,9 +1059,10 @@ pub fn extract_trusted_local_media_origin(uri: &str) -> Option<String> {
     };
 
     let host = host_raw.to_ascii_lowercase();
-    let allowed = match scheme.as_str() {
-        "http" => matches!(host.as_str(), "localhost" | "127.0.0.1" | "tauri.localhost"),
-        "https" | "tauri" => host == "tauri.localhost" || (scheme == "tauri" && host == "localhost"),
+    let allowed = match (scheme.as_str(), host.as_str(), port_opt) {
+        ("http" | "https", "tauri.localhost", None) => true,
+        ("tauri", "localhost", None) => true,
+        ("http", "localhost" | "127.0.0.1", Some("3000")) => allow_dev_localhost,
         _ => false,
     };
     if !allowed {
@@ -1044,14 +1075,26 @@ pub fn extract_trusted_local_media_origin(uri: &str) -> Option<String> {
     })
 }
 
-/// Returns `true` only when `uri` belongs to a trusted local Tauri/Vite origin.
+/// Extracts a normalized `scheme://host[:port]` origin only for trusted local app hosts.
+/// Release builds allow only bundled Tauri origins without ports (`http://tauri.localhost`,
+/// `https://tauri.localhost`, `tauri://localhost`); debug builds additionally allow the Vite dev
+/// server on port `3000` (`http://localhost:3000`, `http://127.0.0.1:3000`). Rejects arbitrary
+/// origins, userinfo (`@`), subdomains (`localhost.evil.com`), and malformed or unexpected ports.
+pub fn extract_trusted_local_media_origin(uri: &str) -> Option<String> {
+    extract_trusted_local_media_origin_with_policy(uri, cfg!(debug_assertions))
+}
+
+/// Returns `true` only when `uri` belongs to a trusted local Tauri origin (or Vite port `3000`
+/// in debug builds).
 pub fn is_trusted_local_media_origin(uri: &str) -> bool {
     extract_trusted_local_media_origin(uri).is_some()
 }
 
 /// Grants `CAMERA` and `MICROPHONE` permissions in WebView2 for trusted local app origins on both
 /// live `PermissionRequested` events and persisted `EBWebView` profile settings (clearing any
-/// cached `DENY` state from earlier non-interactive sessions).
+/// cached `DENY` state from earlier non-interactive sessions). In release builds, only bundled
+/// Tauri origins are granted and any stale persisted grants for port `3000` loopback origins are
+/// reset to `COREWEBVIEW2_PERMISSION_STATE_DEFAULT`.
 #[cfg(windows)]
 pub fn configure_webview2_media_permissions(window: &WebviewWindow) {
     let initial_origin = window
@@ -1063,7 +1106,7 @@ pub fn configure_webview2_media_permissions(window: &WebviewWindow) {
         use webview2_com::Microsoft::Web::WebView2::Win32::{
             ICoreWebView2PermissionRequestedEventArgs2, ICoreWebView2Profile4, ICoreWebView2_13,
             COREWEBVIEW2_PERMISSION_KIND_CAMERA, COREWEBVIEW2_PERMISSION_KIND_MICROPHONE,
-            COREWEBVIEW2_PERMISSION_STATE_ALLOW,
+            COREWEBVIEW2_PERMISSION_STATE_ALLOW, COREWEBVIEW2_PERMISSION_STATE_DEFAULT,
         };
         use webview2_com::{
             take_pwstr, PermissionRequestedEventHandler, SetPermissionStateCompletedHandler,
@@ -1119,20 +1162,14 @@ pub fn configure_webview2_media_permissions(window: &WebviewWindow) {
                 let source_uri = take_pwstr(source_raw);
                 push_origin(extract_trusted_local_media_origin(&source_uri));
             }
-            for fallback_origin in [
-                "http://localhost:3000",
-                "http://127.0.0.1:3000",
-                "http://tauri.localhost",
-                "https://tauri.localhost",
-                "tauri://localhost",
-            ] {
+            for fallback_origin in fallback_trusted_media_origins(cfg!(debug_assertions)) {
                 push_origin(Some(fallback_origin.to_string()));
             }
 
             if let Ok(webview13) = core_webview.cast::<ICoreWebView2_13>() {
                 if let Ok(profile) = webview13.Profile() {
                     if let Ok(profile4) = profile.cast::<ICoreWebView2Profile4>() {
-                        for origin in origins {
+                        let apply_media_permission = |origin: &str, state| {
                             let origin_wide: Vec<u16> =
                                 origin.encode_utf16().chain(std::iter::once(0)).collect();
                             let origin_pcwstr = PCWSTR::from_raw(origin_wide.as_ptr());
@@ -1141,15 +1178,26 @@ pub fn configure_webview2_media_permissions(window: &WebviewWindow) {
                                 COREWEBVIEW2_PERMISSION_KIND_CAMERA,
                                 COREWEBVIEW2_PERMISSION_KIND_MICROPHONE,
                             ] {
-                                let completed =
-                                    SetPermissionStateCompletedHandler::create(Box::new(|_| Ok(())));
+                                let completed = SetPermissionStateCompletedHandler::create(
+                                    Box::new(|_| Ok(())),
+                                );
                                 let _ = profile4.SetPermissionState(
                                     kind,
                                     origin_pcwstr,
-                                    COREWEBVIEW2_PERMISSION_STATE_ALLOW,
+                                    state,
                                     &completed,
                                 );
                             }
+                        };
+
+                        for origin in &origins {
+                            apply_media_permission(origin, COREWEBVIEW2_PERMISSION_STATE_ALLOW);
+                        }
+                        for stale_origin in stale_media_origins_to_reset(cfg!(debug_assertions)) {
+                            apply_media_permission(
+                                stale_origin,
+                                COREWEBVIEW2_PERMISSION_STATE_DEFAULT,
+                            );
                         }
                     }
                 }
@@ -2365,35 +2413,173 @@ mod tests {
 
     #[test]
     fn trusted_local_media_origin_allows_local_hosts_and_rejects_spoofed_origins() {
+        // Release policy: allow only bundled Tauri origins without ports.
         assert_eq!(
-            extract_trusted_local_media_origin("http://localhost:3000/index.html").as_deref(),
-            Some("http://localhost:3000")
-        );
-        assert_eq!(
-            extract_trusted_local_media_origin("http://127.0.0.1:5173/?window=settings").as_deref(),
-            Some("http://127.0.0.1:5173")
-        );
-        assert_eq!(
-            extract_trusted_local_media_origin("http://tauri.localhost/index.html").as_deref(),
+            extract_trusted_local_media_origin_with_policy(
+                "http://tauri.localhost/index.html",
+                false
+            )
+            .as_deref(),
             Some("http://tauri.localhost")
         );
         assert_eq!(
-            extract_trusted_local_media_origin("https://tauri.localhost/index.html?tab=audio")
-                .as_deref(),
+            extract_trusted_local_media_origin_with_policy(
+                "https://tauri.localhost/index.html?tab=audio",
+                false
+            )
+            .as_deref(),
             Some("https://tauri.localhost")
         );
         assert_eq!(
-            extract_trusted_local_media_origin("tauri://localhost/index.html").as_deref(),
+            extract_trusted_local_media_origin_with_policy("tauri://localhost/index.html", false)
+                .as_deref(),
+            Some("tauri://localhost")
+        );
+        assert_eq!(
+            extract_trusted_local_media_origin_with_policy("http://localhost:3000/index.html", false),
+            None
+        );
+        assert_eq!(
+            extract_trusted_local_media_origin_with_policy(
+                "http://127.0.0.1:3000/?window=settings",
+                false
+            ),
+            None
+        );
+        assert_eq!(
+            extract_trusted_local_media_origin_with_policy(
+                "http://127.0.0.1:5173/?window=settings",
+                false
+            ),
+            None
+        );
+        assert_eq!(
+            extract_trusted_local_media_origin_with_policy(
+                "http://tauri.localhost:3000/index.html",
+                false
+            ),
+            None
+        );
+        assert_eq!(
+            extract_trusted_local_media_origin_with_policy(
+                "https://tauri.localhost:443/index.html",
+                false
+            ),
+            None
+        );
+        assert_eq!(
+            extract_trusted_local_media_origin_with_policy(
+                "tauri://localhost:3000/index.html",
+                false
+            ),
+            None
+        );
+
+        // Debug policy: additionally allow Vite dev server strictly on port 3000.
+        assert_eq!(
+            extract_trusted_local_media_origin_with_policy("http://localhost:3000/index.html", true)
+                .as_deref(),
+            Some("http://localhost:3000")
+        );
+        assert_eq!(
+            extract_trusted_local_media_origin_with_policy(
+                "http://127.0.0.1:3000/?window=settings",
+                true
+            )
+            .as_deref(),
+            Some("http://127.0.0.1:3000")
+        );
+        assert_eq!(
+            extract_trusted_local_media_origin_with_policy(
+                "http://127.0.0.1:5173/?window=settings",
+                true
+            ),
+            None
+        );
+        assert_eq!(
+            extract_trusted_local_media_origin_with_policy("http://localhost:5173/", true),
+            None
+        );
+        assert_eq!(
+            extract_trusted_local_media_origin_with_policy("http://localhost/", true),
+            None
+        );
+        assert_eq!(
+            extract_trusted_local_media_origin_with_policy("https://localhost:3000/", true),
+            None
+        );
+        assert_eq!(
+            extract_trusted_local_media_origin_with_policy("http://tauri.localhost/index.html", true)
+                .as_deref(),
+            Some("http://tauri.localhost")
+        );
+        assert_eq!(
+            extract_trusted_local_media_origin_with_policy(
+                "https://tauri.localhost/index.html?tab=audio",
+                true
+            )
+            .as_deref(),
+            Some("https://tauri.localhost")
+        );
+        assert_eq!(
+            extract_trusted_local_media_origin_with_policy("tauri://localhost/index.html", true)
+                .as_deref(),
             Some("tauri://localhost")
         );
 
-        assert!(!is_trusted_local_media_origin("http://localhost.evil.com/index.html"));
-        assert!(!is_trusted_local_media_origin("http://127.0.0.1.attacker.test"));
-        assert!(!is_trusted_local_media_origin("http://user@localhost:3000/"));
-        assert!(!is_trusted_local_media_origin("https://example.com"));
-        assert!(!is_trusted_local_media_origin("file:///C:/Windows/System32"));
-        assert!(!is_trusted_local_media_origin("http://localhost:abc/"));
-        assert!(!is_trusted_local_media_origin(""));
+        // Spoofed and malformed origins are rejected in both modes.
+        for allow_dev in [false, true] {
+            for rejected in [
+                "http://localhost.evil.com:3000/index.html",
+                "http://localhost.evil.com/index.html",
+                "http://127.0.0.1.attacker.test:3000",
+                "http://user@localhost:3000/",
+                "https://example.com",
+                "file:///C:/Windows/System32",
+                "http://localhost:abc/",
+                "tauri://tauri.localhost/index.html",
+                "",
+            ] {
+                assert_eq!(
+                    extract_trusted_local_media_origin_with_policy(rejected, allow_dev),
+                    None,
+                    "expected {rejected:?} to be rejected (allow_dev={allow_dev})"
+                );
+            }
+        }
+
+        // Public wrapper follows cfg!(debug_assertions).
+        assert!(is_trusted_local_media_origin("http://tauri.localhost/index.html"));
+        assert_eq!(
+            is_trusted_local_media_origin("http://localhost:3000/index.html"),
+            cfg!(debug_assertions)
+        );
+        assert!(!is_trusted_local_media_origin("http://127.0.0.1:5173/?window=settings"));
+
+        // Persisted fallback origins and stale-entry resets match build mode.
+        assert_eq!(
+            fallback_trusted_media_origins(false),
+            vec![
+                "http://tauri.localhost",
+                "https://tauri.localhost",
+                "tauri://localhost",
+            ]
+        );
+        assert_eq!(
+            fallback_trusted_media_origins(true),
+            vec![
+                "http://tauri.localhost",
+                "https://tauri.localhost",
+                "tauri://localhost",
+                "http://localhost:3000",
+                "http://127.0.0.1:3000",
+            ]
+        );
+        assert_eq!(
+            stale_media_origins_to_reset(false),
+            &["http://localhost:3000", "http://127.0.0.1:3000"]
+        );
+        assert!(stale_media_origins_to_reset(true).is_empty());
     }
 
     #[test]
