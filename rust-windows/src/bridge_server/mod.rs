@@ -30,7 +30,7 @@ use zeroize::Zeroizing;
 use crate::android_bridge::{
     build_hello_ack, normalize_power_profile, query_contains_token_param, validate_bridge_request,
     ActiveQrSession, AndroidBridgeConfig, AndroidTransportMode, BluetoothAdapterStatusDto,
-    BridgeAck, BridgeGuardError, BridgeInboundMessage, PairRequest, QrPairingSessionDto,
+    BridgeAck, BridgeGuardError, BridgeInboundMessage, QrPairingSessionDto,
 };
 use crate::bridge_mdns::{
     detect_lan_host_hint, detect_primary_lan_ipv4, local_mdns_hostname, MdnsAdvertiserHandle,
@@ -74,12 +74,12 @@ pub use bt_rfcomm::{query_local_bluetooth_adapter, BtRfcommListenerHandle};
 pub use deps::{BridgeRuntimeDeps, PomodoroStateSnapshot, TlsConnectionTag};
 pub use manager::BridgeServerManager;
 
-use auth::{authorize_http_request, guard_error_response, BridgeErrorBody};
+use auth::{authorize_http_request, BridgeErrorBody};
 use dispatcher::process_inbound_message;
 use gate::{push_ack, queue_critical_notch_gate};
 use http_routes::{
     build_pomodoro_ws_json, build_stay_awake_ws_json, collect_system_snapshot_json, handle_health,
-    handle_metrics, handle_pair, handle_rest_shelf_push, persist_and_emit_shelf_push,
+    handle_metrics, handle_rest_shelf_push, persist_and_emit_shelf_push,
 };
 use ws::{handle_ws_upgrade, InboundProcessResult, WsClientSessionState};
 
@@ -92,7 +92,6 @@ pub fn build_bridge_router(deps: BridgeRuntimeDeps) -> Router {
     Router::new()
         .route("/api/health", get(handle_health))
         .route("/api/metrics", get(handle_metrics))
-        .route("/api/pair", post(handle_pair))
         .route("/api/shelf/push", post(handle_rest_shelf_push))
         .route("/ws", get(handle_ws_upgrade))
         .with_state(deps)

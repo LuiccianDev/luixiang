@@ -185,7 +185,6 @@ class BridgeProtocolUnitTest {
             val publicCfg = BridgeConfig(mode = ConnectionMode.WIFI_LAN, host = "8.8.8.8", port = 8765, authToken = "top-secret")
             val publicSent = client.dispatchCommand(
                 config = publicCfg,
-                endpoint = "/api/audio",
                 bodyJson = JSONObject().put("type", "audio").put("requestId", "blocked-1"),
                 allowRestWhenPreview = true
             )
@@ -196,7 +195,6 @@ class BridgeProtocolUnitTest {
             val usbCfg = BridgeConfig(mode = ConnectionMode.USB_ADB, port = 8765, authToken = "top-secret")
             val wsOnlyBlocked = client.dispatchCommand(
                 config = usbCfg,
-                endpoint = "/api/audio",
                 bodyJson = JSONObject().put("type", "audio").put("requestId", "ws-only-1"),
                 allowRestWhenPreview = true
             )
@@ -206,8 +204,8 @@ class BridgeProtocolUnitTest {
             // USB loopback request for /api/shelf/push succeeds with Bearer header and updates lastCommandAck
             val usbSent = client.dispatchCommand(
                 config = usbCfg,
-                endpoint = "/api/shelf/push",
                 bodyJson = JSONObject().put("type", "shelf_push").put("requestId", "cmd-77"),
+                restFallbackEndpoint = DeskDeckClient.REST_SHELF_PUSH_ENDPOINT,
                 allowRestWhenPreview = true
             )
             assertTrue(usbSent)
@@ -275,7 +273,6 @@ class BridgeProtocolUnitTest {
                 .put("requestId", "cmd-pp-1")
             val sent = client.dispatchCommand(
                 config = connectedCfg,
-                endpoint = "/api/system/power-profile",
                 bodyJson = bodyJson,
                 allowRestWhenPreview = true
             )

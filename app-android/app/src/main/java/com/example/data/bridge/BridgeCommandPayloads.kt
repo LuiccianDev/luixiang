@@ -17,6 +17,8 @@ import java.util.UUID
  */
 internal object BridgeCommandPayloads {
 
+    const val CLIENT_NAME = "DeskDeck-Android"
+
     fun nextRequestId(): String = UUID.randomUUID().toString().replace("-", "").take(12)
 
     fun baseCommand(type: String): JSONObject = JSONObject()
@@ -27,7 +29,7 @@ internal object BridgeCommandPayloads {
     fun buildHelloHandshake(config: BridgeConfig, protocolVersion: String): JSONObject = JSONObject()
         .put("type", "hello")
         .put("requestId", nextRequestId())
-        .put("client", "DeskDeck-Android")
+        .put("client", CLIENT_NAME)
         .put("protocolVersion", protocolVersion)
         .put("mode", config.mode.name)
         .put("capabilities", JSONArray(BridgeCapabilities.allV12))

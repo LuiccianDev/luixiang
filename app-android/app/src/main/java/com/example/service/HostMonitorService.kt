@@ -22,6 +22,7 @@ import com.example.data.model.BridgeConfig
 import com.example.data.model.SystemTelemetry
 import com.example.data.model.TelemetryTransportMode
 import com.example.data.model.ThresholdAlert
+import com.example.data.bridge.BridgeCommandPayloads
 import com.example.data.bridge.BridgeEndpointValidator
 import com.example.data.bridge.ExponentialBackoffReconnectStrategy
 import com.example.data.bridge.ReconnectDecision
@@ -405,13 +406,7 @@ class HostMonitorService : Service() {
                         latencyMs = 0L,
                         detail = "Ktor WS live · ${config.pcName} (${config.mode.badge})"
                     )
-                    val hello = JSONObject()
-                        .put("type", "hello")
-                        .put("requestId", UUID.randomUUID().toString().replace("-", "").take(12))
-                        .put("client", "DeskDeck-Monitor")
-                        .put("protocolVersion", "1.2")
-                        .put("mode", config.mode.name)
-                        .put("capabilities", JSONArray(listOf(BridgeCapabilities.SYSTEM_STATS)))
+                    val hello = buildHostMonitorHelloJson(config)
                     send(Frame.Text(hello.toString()))
 
                     val subscribe = JSONObject()
@@ -777,3 +772,11 @@ class HostMonitorService : Service() {
 
     override fun onBind(intent: Intent?): IBinder? = null
 }
+
+internal fun buildHostMonitorHelloJson(config: BridgeConfig): JSONObject = JSONObject()
+    .put("type", "hello")
+    .put("requestId", UUID.randomUUID().toString().replace("-", "").take(12))
+    .put("client", BridgeCommandPayloads.CLIENT_NAME)
+    .put("protocolVersion", "1.2")
+    .put("mode", config.mode.name)
+    .put("capabilities", JSONArray(listOf(BridgeCapabilities.SYSTEM_STATS)))

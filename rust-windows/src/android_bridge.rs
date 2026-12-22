@@ -247,6 +247,8 @@ pub enum BridgeInboundMessage {
     },
     /// v1.2 Notch Extension: Phone battery presence reported over WS.
     PhoneStatus {
+        #[serde(rename = "requestId", default)]
+        request_id: Option<String>,
         #[serde(rename = "deviceId", default)]
         device_id: Option<String>,
         #[serde(rename = "batteryPercent")]

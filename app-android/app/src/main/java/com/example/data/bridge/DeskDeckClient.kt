@@ -79,7 +79,7 @@ class DeskDeckClient internal constructor(
         private const val INITIAL_BACKOFF_MS = 1_500L
         private const val MAX_BACKOFF_MS = 15_000L
         private const val WS_PING_INTERVAL_MS = 15_000L
-        private val REST_FALLBACK_ENDPOINTS = setOf("/api/shelf/push")
+        internal const val REST_SHELF_PUSH_ENDPOINT = "/api/shelf/push"
 
         internal fun computeReconnectDelayMs(attempt: Int): Long {
             val safeAttempt = attempt.coerceAtLeast(1)
@@ -478,16 +478,16 @@ class DeskDeckClient internal constructor(
     }
 
     suspend fun sendMacroAction(config: BridgeConfig, macro: MacroButton): Boolean =
-        dispatchCommand(config, "/api/action", BridgeCommandPayloads.macroAction(macro))
+        dispatchCommand(config, BridgeCommandPayloads.macroAction(macro))
 
     suspend fun sendMediaCommand(config: BridgeConfig, command: String, value: Int? = null): Boolean =
-        dispatchCommand(config, "/api/media", BridgeCommandPayloads.mediaCommand(command, value))
+        dispatchCommand(config, BridgeCommandPayloads.mediaCommand(command, value))
 
     suspend fun sendObsToggle(config: BridgeConfig, onAir: Boolean): Boolean =
-        dispatchCommand(config, "/api/obs", BridgeCommandPayloads.obsToggle(onAir))
+        dispatchCommand(config, BridgeCommandPayloads.obsToggle(onAir))
 
     suspend fun sendRuleToggle(config: BridgeConfig, ruleId: String, active: Boolean): Boolean =
-        dispatchCommand(config, "/api/rules", BridgeCommandPayloads.ruleToggle(ruleId, active))
+        dispatchCommand(config, BridgeCommandPayloads.ruleToggle(ruleId, active))
 
     suspend fun sendMasterAudioCommand(
         config: BridgeConfig,
@@ -495,7 +495,6 @@ class DeskDeckClient internal constructor(
         isMuted: Boolean
     ): Boolean = dispatchCommand(
         config,
-        "/api/audio",
         BridgeCommandPayloads.masterAudio(volumePercent, isMuted)
     )
 
@@ -504,7 +503,6 @@ class DeskDeckClient internal constructor(
         outputDevice: String
     ): Boolean = dispatchCommand(
         config,
-        "/api/audio",
         BridgeCommandPayloads.audioOutputDevice(outputDevice)
     )
 
@@ -515,7 +513,6 @@ class DeskDeckClient internal constructor(
         isMuted: Boolean
     ): Boolean = dispatchCommand(
         config,
-        "/api/audio",
         BridgeCommandPayloads.appAudio(channelId, volumePercent, isMuted)
     )
 
@@ -525,21 +522,20 @@ class DeskDeckClient internal constructor(
         isMuted: Boolean
     ): Boolean = dispatchCommand(
         config,
-        "/api/audio",
         BridgeCommandPayloads.micAudio(volumePercent, isMuted)
     )
 
     suspend fun sendBrightnessCommand(config: BridgeConfig, brightnessPercent: Int): Boolean =
-        dispatchCommand(config, "/api/system/brightness", BridgeCommandPayloads.brightness(brightnessPercent))
+        dispatchCommand(config, BridgeCommandPayloads.brightness(brightnessPercent))
 
     suspend fun sendPowerCommand(config: BridgeConfig, action: PcPowerAction): Boolean =
-        dispatchCommand(config, "/api/system/power", BridgeCommandPayloads.power(action))
+        dispatchCommand(config, BridgeCommandPayloads.power(action))
 
     suspend fun sendPowerProfileCommand(config: BridgeConfig, preset: PowerProfilePreset): Boolean =
-        dispatchCommand(config, "/api/system/power-profile", BridgeCommandPayloads.powerProfile(preset))
+        dispatchCommand(config, BridgeCommandPayloads.powerProfile(preset))
 
     suspend fun sendKillProcessCommand(config: BridgeConfig, pid: Int, name: String): Boolean =
-        dispatchCommand(config, "/api/process/kill", BridgeCommandPayloads.killProcess(pid, name))
+        dispatchCommand(config, BridgeCommandPayloads.killProcess(pid, name))
 
     // --- Luixiang Desktop v1.2 Commands ---
 
@@ -550,7 +546,6 @@ class DeskDeckClient internal constructor(
         choiceLabel: String? = null
     ): Boolean = dispatchCommand(
         config,
-        "/api/agents/reply",
         BridgeCommandPayloads.agentReply(promptId, decision, choiceLabel)
     )
 
@@ -560,7 +555,6 @@ class DeskDeckClient internal constructor(
         deleted: Boolean = false
     ): Boolean = dispatchCommand(
         config,
-        "/api/notes/upsert",
         BridgeCommandPayloads.noteUpsert(note, deleted)
     )
 
@@ -570,7 +564,6 @@ class DeskDeckClient internal constructor(
         durationMinutes: Int
     ): Boolean = dispatchCommand(
         config,
-        "/api/stay-awake",
         BridgeCommandPayloads.stayAwakeSet(enabled, durationMinutes)
     )
 
@@ -580,7 +573,6 @@ class DeskDeckClient internal constructor(
         durationMinutes: Int = 25
     ): Boolean = dispatchCommand(
         config,
-        "/api/pomodoro",
         BridgeCommandPayloads.pomodoroControl(command, durationMinutes)
     )
 
@@ -590,7 +582,6 @@ class DeskDeckClient internal constructor(
         viewId: String? = null
     ): Boolean = dispatchCommand(
         config,
-        "/api/notch/control",
         BridgeCommandPayloads.notchControl(action, viewId)
     )
 
@@ -601,8 +592,8 @@ class DeskDeckClient internal constructor(
         content: String
     ): Boolean = dispatchCommand(
         config = config,
-        endpoint = "/api/shelf/push",
         bodyJson = BridgeCommandPayloads.shelfPush(kind, title, content),
+        restFallbackEndpoint = REST_SHELF_PUSH_ENDPOINT,
         allowRestWhenPreview = config.authToken.isNotBlank()
     )
 
@@ -614,7 +605,6 @@ class DeskDeckClient internal constructor(
         if (_status.value != ConnectionStatus.CONNECTED) return false
         return dispatchCommand(
             config,
-            "/api/phone/status",
             BridgeCommandPayloads.phoneStatus(batteryPercent, isCharging)
         )
     }
@@ -624,8 +614,8 @@ class DeskDeckClient internal constructor(
 
     internal suspend fun dispatchCommand(
         config: BridgeConfig,
-        endpoint: String,
         bodyJson: JSONObject,
+        restFallbackEndpoint: String? = null,
         allowRestWhenPreview: Boolean = false
     ): Boolean {
         val validation = BridgeEndpointValidator.validate(config)
@@ -640,11 +630,12 @@ class DeskDeckClient internal constructor(
             }.getOrDefault(false)
         }
 
-        if (endpoint !in REST_FALLBACK_ENDPOINTS) {
+        val fallbackEndpoint = restFallbackEndpoint?.takeIf { it == REST_SHELF_PUSH_ENDPOINT }
+        if (fallbackEndpoint == null) {
             if (_status.value != ConnectionStatus.PREVIEW) {
                 val disconnectedAck = BridgeCommandAck(
                     requestId = bodyJson.optString("requestId", ""),
-                    commandType = bodyJson.optString("type", endpoint),
+                    commandType = bodyJson.optString("type", ""),
                     ok = false,
                     message = "Requires active WebSocket connection"
                 )
@@ -660,7 +651,7 @@ class DeskDeckClient internal constructor(
 
         return restClient.postFallbackCommand(
             config = config,
-            endpoint = endpoint,
+            endpoint = fallbackEndpoint,
             bodyJson = bodyJson,
             onResponseBody = ::parseIncomingJson,
             onFallbackAck = { ack ->

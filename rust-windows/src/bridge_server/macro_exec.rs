@@ -71,6 +71,7 @@ pub(super) fn classify_whitelisted_macro(
             "code" | "vscode" => Ok(WhitelistedMacro::LaunchApp("code")),
             "explorer" | "files" => Ok(WhitelistedMacro::LaunchApp("explorer")),
             "browser" | "edge" | "chrome" => Ok(WhitelistedMacro::LaunchApp("browser")),
+            "chat_dock" => Ok(WhitelistedMacro::EventOnly),
             _ => Err(format!(
                 "Aplicación '{raw}' no está en la lista blanca de seguridad."
             )),
@@ -98,6 +99,15 @@ pub(super) fn classify_whitelisted_macro(
             _ => Err(format!("Acción de sistema '{raw}' no permitida.")),
         },
         "MEDIA" => Ok(WhitelistedMacro::EventOnly),
+        "OBS" | "WEBHOOK" => {
+            if raw.is_empty() {
+                Err(format!(
+                    "La acción '{kind}' requiere un payload no vacío."
+                ))
+            } else {
+                Ok(WhitelistedMacro::EventOnly)
+            }
+        }
         _ => Err(format!("Tipo de macro '{action_type}' no soportado.")),
     }
 }
@@ -388,11 +398,31 @@ mod tests {
             WhitelistedMacro::Hotkey("ALT+R")
         );
 
-        // Blocked: Game Bar, arbitrary shell/executables
+        assert_eq!(
+            classify_whitelisted_macro("APP_LAUNCH", "chat_dock").unwrap(),
+            WhitelistedMacro::EventOnly
+        );
+        assert_eq!(
+            classify_whitelisted_macro("OBS", "toggle_stream").unwrap(),
+            WhitelistedMacro::EventOnly
+        );
+        assert_eq!(
+            classify_whitelisted_macro("OBS", "scene:Main").unwrap(),
+            WhitelistedMacro::EventOnly
+        );
+        assert_eq!(
+            classify_whitelisted_macro("WEBHOOK", "https://hooks.local/stream").unwrap(),
+            WhitelistedMacro::EventOnly
+        );
+
+        // Blocked: Game Bar, arbitrary shell/executables, empty OBS/WEBHOOK payloads
         assert!(classify_whitelisted_macro("HOTKEY", "WIN+G").is_err());
         assert!(classify_whitelisted_macro("APP_LAUNCH", "cmd.exe /c whoami").is_err());
         assert!(classify_whitelisted_macro("APP_LAUNCH", "powershell.exe").is_err());
-        assert!(classify_whitelisted_macro("OBS", "toggle_stream").is_err());
+        assert!(classify_whitelisted_macro("OBS", "").is_err());
+        assert!(classify_whitelisted_macro("OBS", "   ").is_err());
+        assert!(classify_whitelisted_macro("WEBHOOK", "").is_err());
+        assert!(classify_whitelisted_macro("WEBHOOK", "   ").is_err());
     }
 
     #[test]

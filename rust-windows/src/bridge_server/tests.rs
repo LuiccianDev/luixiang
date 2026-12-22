@@ -459,13 +459,13 @@
             .expect("pinned https health");
             assert!(ok_health.contains("200") && ok_health.contains("\"bindMode\":\"wifi_wss\""));
 
-            // SEC-05: Active QR session succeeds ONCE at POST /api/pair and is immediately consumed
+            // POST /api/pair route has been removed (pairing happens via WS hello pairingSessionId)
             let pair_body = serde_json::json!({
                 "requestId": "pair-req-1",
                 "sessionId": qr0.session_id,
             })
             .to_string();
-            let pair_ok = send_pinned_https_request(
+            let pair_removed = send_pinned_https_request(
                 addr,
                 &format!("127.0.0.1:{port}"),
                 &fp,
@@ -476,77 +476,16 @@
                 ),
             )
             .await
-            .expect("pair ok");
-            assert!(pair_ok.contains("200") && pair_ok.contains("\"paired\":true"));
+            .expect("pair 404 response");
             assert!(
-                mgr.current_qr_session().is_none(),
-                "QR session must be invalidated immediately after first successful POST /api/pair"
+                pair_removed.contains("404"),
+                "Removed POST /api/pair must return 404, got: {pair_removed}"
             );
 
-            // Replay of the same QR sessionId must be rejected immediately with 403 QrSessionExpired
-            let pair_replay = send_pinned_https_request(
-                addr,
-                &format!("127.0.0.1:{port}"),
-                &fp,
-                &format!(
-                    "POST /api/pair HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nAuthorization: Bearer wss-secret-token\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
-                    pair_body.len(),
-                    pair_body
-                ),
-            )
-            .await
-            .expect("pair replay response");
-            assert!(
-                pair_replay.contains("403") && pair_replay.contains("QrSessionExpired"),
-                "Replaying a consumed QR session must return 403 QrSessionExpired"
-            );
-
-            // Rotate a fresh QR, then expire it -> returns 403 QrSessionExpired
-            let qr_exp = mgr.rotate_qr().expect("rotate qr for expiry check");
-            let pair_exp_body = serde_json::json!({
-                "requestId": "pair-req-exp",
-                "sessionId": qr_exp.session_id,
-            })
-            .to_string();
+            // SEC-05: Expire QR session -> WebSocket Hello with expired pairingSessionId rejects with QrSessionExpired
             mgr.expire_qr_for_test();
             assert!(mgr.current_qr_session().expect("qr").expired);
-            let pair_expired = send_pinned_https_request(
-                addr,
-                &format!("127.0.0.1:{port}"),
-                &fp,
-                &format!(
-                    "POST /api/pair HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nAuthorization: Bearer wss-secret-token\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
-                    pair_exp_body.len(),
-                    pair_exp_body
-                ),
-            )
-            .await
-            .expect("pair expired response");
-            assert!(pair_expired.contains("403") && pair_expired.contains("QrSessionExpired"));
 
-            // Rotate QR -> old session stays rejected, new session succeeds
-            let qr1 = mgr.rotate_qr().expect("rotate qr");
-            assert_ne!(qr1.session_id, qr0.session_id);
-            let pair_new_body = serde_json::json!({
-                "requestId": "pair-req-2",
-                "sessionId": qr1.session_id,
-            })
-            .to_string();
-            let pair_after_rotate = send_pinned_https_request(
-                addr,
-                &format!("127.0.0.1:{port}"),
-                &fp,
-                &format!(
-                    "POST /api/pair HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nAuthorization: Bearer wss-secret-token\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
-                    pair_new_body.len(),
-                    pair_new_body
-                ),
-            )
-            .await
-            .expect("pair after rotate");
-            assert!(pair_after_rotate.contains("200") && pair_after_rotate.contains("\"paired\":true"));
-
-            // SEC-05: WebSocket Hello with expired/stale pairingSessionId (qr0) rejects with QrSessionExpired
             let connector_exp = build_pinned_tls13_connector(&fp);
             let tcp_ws_exp = tokio::net::TcpStream::connect(addr).await.expect("ws exp tcp");
             let server_name_exp = rustls_pki_types::ServerName::try_from("127.0.0.1").unwrap().to_owned();
@@ -616,8 +555,9 @@
                 .await
                 .expect("wss client_async");
 
-            // Rotate fresh QR for WS Hello pairingSessionId check (qr1 was consumed by single-use POST /api/pair)
+            // Rotate fresh QR for WS Hello pairingSessionId check -> new session succeeds
             let qr2 = mgr.rotate_qr().expect("rotate qr2 for wss hello");
+            assert_ne!(qr2.session_id, qr0.session_id);
             let hello_json = serde_json::json!({
                 "type": "hello",
                 "requestId": "wss-hello-1",
@@ -1394,5 +1334,179 @@
                 .any(|r| r.action == "auth_rejected:Unauthorized (+597 suppressed)"),
             "Coalesced count should be reported on next window"
         );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn phone_status_emits_presence_and_acks_when_request_id_present() {
+        let dir = std::env::temp_dir().join(format!("luixiang-phonestatus-{}", unix_timestamp_ms()));
+        let _ = std::fs::create_dir_all(&dir);
+        let (deps, events) = make_test_deps(&dir, "phone-token");
+
+        // Pre-hello phone_status with requestId returns failure ack
+        let mut pre_hello_session = WsClientSessionState::new();
+        let pre_msg: BridgeInboundMessage = serde_json::from_str(
+            r#"{"type":"phone_status","requestId":"ps-pre","batteryPercent":75,"isCharging":false}"#,
+        )
+        .expect("parse phone_status with requestId");
+        assert_eq!(inbound_request_meta(&pre_msg), (Some("ps-pre"), "phone_status"));
+        let pre_res = process_inbound_message(&deps, &mut pre_hello_session, pre_msg).await;
+        assert_eq!(pre_res.outbound_json.len(), 1);
+        let pre_ack: serde_json::Value = serde_json::from_str(&pre_res.outbound_json[0]).unwrap();
+        assert_eq!(pre_ack["ok"], false);
+        assert_eq!(pre_ack["requestId"], "ps-pre");
+        assert_eq!(pre_ack["commandType"], "phone_status");
+
+        // Authenticated session: phone_status WITH requestId emits presence AND ack
+        let mut session = WsClientSessionState::new();
+        session.hello_negotiated = true;
+        session.client_name = "DeskDeck-Android".to_string();
+
+        let with_id: BridgeInboundMessage = serde_json::from_str(
+            r#"{"type":"phone_status","requestId":"ps-1","batteryPercent":84,"isCharging":true}"#,
+        )
+        .expect("parse phone_status with requestId");
+        let res_with = process_inbound_message(&deps, &mut session, with_id).await;
+        assert_eq!(res_with.outbound_json.len(), 1);
+        let ack: serde_json::Value = serde_json::from_str(&res_with.outbound_json[0]).unwrap();
+        assert_eq!(ack["type"], "ack");
+        assert_eq!(ack["requestId"], "ps-1");
+        assert_eq!(ack["commandType"], "phone_status");
+        assert_eq!(ack["ok"], true);
+
+        // Older client: phone_status WITHOUT requestId deserializes cleanly, emits presence, sends no ack
+        let without_id: BridgeInboundMessage = serde_json::from_str(
+            r#"{"type":"phone_status","batteryPercent":52,"isCharging":false}"#,
+        )
+        .expect("parse legacy phone_status without requestId");
+        assert_eq!(inbound_request_meta(&without_id), (None, "phone_status"));
+        let res_without = process_inbound_message(&deps, &mut session, without_id).await;
+        assert!(res_without.outbound_json.is_empty());
+
+        let emitted = events.0.lock().unwrap();
+        let presence_events: Vec<_> = emitted
+            .iter()
+            .filter(|(e, _)| e == "bridge:device_presence")
+            .collect();
+        assert_eq!(presence_events.len(), 2);
+        assert_eq!(presence_events[0].1["deviceId"], "dev-deskdeck-android");
+        assert_eq!(presence_events[0].1["batteryPercent"], 84);
+        assert_eq!(presence_events[0].1["isCharging"], true);
+        assert_eq!(presence_events[1].1["batteryPercent"], 52);
+        assert_eq!(presence_events[1].1["isCharging"], false);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn system_power_and_process_kill_dispatch_directly_when_notch_confirm_disabled() {
+        let dir = std::env::temp_dir().join(format!("luixiang-powerkill-{}", unix_timestamp_ms()));
+        let _ = std::fs::create_dir_all(&dir);
+        let (deps, events) = make_test_deps(&dir, "pk-token");
+        {
+            let mut cfg = deps.config.write().await;
+            cfg.require_notch_confirm_for_power_and_kill = false;
+        }
+
+        let mut session = WsClientSessionState::new();
+        session.hello_negotiated = true;
+        session.client_name = "DeskDeck-Android".to_string();
+
+        // Valid system_power dispatches directly
+        let pwr_ok = process_inbound_message(
+            &deps,
+            &mut session,
+            BridgeInboundMessage::SystemPower {
+                request_id: "pwr-ok".to_string(),
+                action: "sleep".to_string(),
+            },
+        )
+        .await;
+        assert_eq!(pwr_ok.outbound_json.len(), 1);
+        let pwr_ok_ack: serde_json::Value = serde_json::from_str(&pwr_ok.outbound_json[0]).unwrap();
+        assert_eq!(pwr_ok_ack["ok"], true);
+        assert_eq!(pwr_ok_ack["commandType"], "system_power");
+        assert_eq!(pwr_ok_ack["requestId"], "pwr-ok");
+
+        // Invalid system_power is denied
+        let pwr_bad = process_inbound_message(
+            &deps,
+            &mut session,
+            BridgeInboundMessage::SystemPower {
+                request_id: "pwr-bad".to_string(),
+                action: "format_disk".to_string(),
+            },
+        )
+        .await;
+        assert_eq!(pwr_bad.outbound_json.len(), 1);
+        let pwr_bad_ack: serde_json::Value = serde_json::from_str(&pwr_bad.outbound_json[0]).unwrap();
+        assert_eq!(pwr_bad_ack["ok"], false);
+        assert_eq!(pwr_bad_ack["commandType"], "system_power");
+
+        // Valid process_kill dispatches directly
+        let kill_ok = process_inbound_message(
+            &deps,
+            &mut session,
+            BridgeInboundMessage::ProcessKill {
+                request_id: "kill-ok".to_string(),
+                pid: 4242,
+                name: "Code.exe".to_string(),
+            },
+        )
+        .await;
+        assert_eq!(kill_ok.outbound_json.len(), 1);
+        let kill_ok_ack: serde_json::Value = serde_json::from_str(&kill_ok.outbound_json[0]).unwrap();
+        assert_eq!(kill_ok_ack["ok"], true);
+        assert_eq!(kill_ok_ack["commandType"], "process_kill");
+
+        // Invalid process_kill (pid == 0) is denied
+        let kill_bad = process_inbound_message(
+            &deps,
+            &mut session,
+            BridgeInboundMessage::ProcessKill {
+                request_id: "kill-bad".to_string(),
+                pid: 0,
+                name: "System".to_string(),
+            },
+        )
+        .await;
+        assert_eq!(kill_bad.outbound_json.len(), 1);
+        let kill_bad_ack: serde_json::Value = serde_json::from_str(&kill_bad.outbound_json[0]).unwrap();
+        assert_eq!(kill_bad_ack["ok"], false);
+        assert_eq!(kill_bad_ack["commandType"], "process_kill");
+
+        let emitted = events.0.lock().unwrap().clone();
+        assert!(emitted
+            .iter()
+            .any(|(e, p)| e == "bridge:system_power" && p["action"] == "sleep"));
+        assert!(!emitted
+            .iter()
+            .any(|(e, p)| e == "bridge:system_power" && p["action"] == "format_disk"));
+        assert!(emitted
+            .iter()
+            .any(|(e, p)| e == "bridge:process_kill" && p["pid"] == 4242 && p["name"] == "Code.exe"));
+        assert!(!emitted
+            .iter()
+            .any(|(e, p)| e == "bridge:process_kill" && p["pid"] == 0));
+
+        let audit_rows = deps
+            .db
+            .lock()
+            .unwrap()
+            .list_audit("android", "all", 50)
+            .unwrap();
+        assert!(audit_rows
+            .iter()
+            .any(|r| r.action == "system_power:sleep" && r.outcome == "ok"));
+        assert!(audit_rows
+            .iter()
+            .any(|r| r.action == "system_power:invalid" && r.outcome == "denied"));
+        assert!(audit_rows
+            .iter()
+            .any(|r| r.action == "process_kill" && r.outcome == "ok"));
+        assert!(audit_rows
+            .iter()
+            .any(|r| r.action == "process_kill:invalid" && r.outcome == "denied"));
+
         let _ = std::fs::remove_dir_all(&dir);
     }

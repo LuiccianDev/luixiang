@@ -73,7 +73,6 @@ WS Outbound Commands:
 REST Endpoints (Host Rust):
 • GET /api/health
 • GET /api/metrics
-• POST /api/pair
 • POST /api/shelf/push
 """.trimIndent()
 

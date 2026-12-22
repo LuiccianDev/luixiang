@@ -34,7 +34,10 @@ pub(super) fn inbound_request_meta(msg: &BridgeInboundMessage) -> (Option<&str>,
         BridgeInboundMessage::ShelfPush { request_id, .. } => {
             (Some(request_id.as_str()), "shelf_push")
         }
-        BridgeInboundMessage::PhoneStatus { .. } => (None, "phone_status"),
+        BridgeInboundMessage::PhoneStatus { request_id, .. } => (
+            request_id.as_deref().filter(|s| !s.trim().is_empty()),
+            "phone_status",
+        ),
         BridgeInboundMessage::Action { request_id, .. } => (Some(request_id.as_str()), "action"),
         BridgeInboundMessage::Obs { request_id, .. } => (Some(request_id.as_str()), "obs"),
         BridgeInboundMessage::Rule { request_id, .. } => (Some(request_id.as_str()), "rule"),
@@ -460,11 +463,45 @@ pub(super) async fn process_inbound_message(
                     ),
                 );
             } else {
-                deps.record_audit(&session.client_name, "system_power", AuditOutcome::Blocked);
-                push_ack(
-                    &mut outbound_json,
-                    BridgeAck::failure(request_id, "system_power", "Notch confirmation required", ts_ms),
-                );
+                let normalized = action.trim().to_ascii_lowercase();
+                match normalized.as_str() {
+                    "lock" | "display_off" | "sleep" | "restart" | "shutdown" => {
+                        deps.events.emit_json(
+                            "bridge:system_power",
+                            serde_json::json!({ "action": normalized }),
+                        );
+                        deps.record_audit(
+                            &session.client_name,
+                            &format!("system_power:{normalized}"),
+                            AuditOutcome::Ok,
+                        );
+                        push_ack(
+                            &mut outbound_json,
+                            BridgeAck::success(
+                                request_id,
+                                "system_power",
+                                format!("System power dispatched: {normalized}"),
+                                ts_ms,
+                            ),
+                        );
+                    }
+                    _ => {
+                        deps.record_audit(
+                            &session.client_name,
+                            "system_power:invalid",
+                            AuditOutcome::Denied,
+                        );
+                        push_ack(
+                            &mut outbound_json,
+                            BridgeAck::failure(
+                                request_id,
+                                "system_power",
+                                "Invalid system_power action",
+                                ts_ms,
+                            ),
+                        );
+                    }
+                }
             }
         }
         BridgeInboundMessage::ProcessKill {
@@ -489,11 +526,38 @@ pub(super) async fn process_inbound_message(
                         ts_ms,
                     ),
                 );
-            } else {
-                deps.record_audit(&session.client_name, "process_kill", AuditOutcome::Blocked);
+            } else if pid == 0 {
+                deps.record_audit(
+                    &session.client_name,
+                    "process_kill:invalid",
+                    AuditOutcome::Denied,
+                );
                 push_ack(
                     &mut outbound_json,
-                    BridgeAck::failure(request_id, "process_kill", "Notch confirmation required", ts_ms),
+                    BridgeAck::failure(
+                        request_id,
+                        "process_kill",
+                        "Invalid process_kill pid (must be > 0)",
+                        ts_ms,
+                    ),
+                );
+            } else {
+                deps.events.emit_json(
+                    "bridge:process_kill",
+                    serde_json::json!({
+                        "pid": pid,
+                        "name": name,
+                    }),
+                );
+                deps.record_audit(&session.client_name, "process_kill", AuditOutcome::Ok);
+                push_ack(
+                    &mut outbound_json,
+                    BridgeAck::success(
+                        request_id,
+                        "process_kill",
+                        format!("Process kill dispatched: PID {pid}"),
+                        ts_ms,
+                    ),
                 );
             }
         }
@@ -810,6 +874,7 @@ pub(super) async fn process_inbound_message(
             }
         }
         BridgeInboundMessage::PhoneStatus {
+            request_id,
             device_id,
             battery_percent,
             is_charging,
@@ -829,6 +894,12 @@ pub(super) async fn process_inbound_message(
                     "isCharging": is_charging,
                 }),
             );
+            if let Some(req_id) = request_id.filter(|s| !s.trim().is_empty()) {
+                push_ack(
+                    &mut outbound_json,
+                    BridgeAck::success(req_id, "phone_status", "Phone status updated", ts_ms),
+                );
+            }
         }
         BridgeInboundMessage::Action {
             request_id,
