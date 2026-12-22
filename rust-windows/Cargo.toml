@@ -48,7 +48,7 @@ zeroize = "1.8"
 tokio-tungstenite = "0.24"
 
 [dependencies.windows]
-version = "0.58"
+version = "0.62"
 features = [
     "Foundation",
     "Foundation_Collections",
