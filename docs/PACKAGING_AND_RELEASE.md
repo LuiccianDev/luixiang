@@ -130,7 +130,7 @@ New-NetFirewallRule `
   - `typescript` (`ubuntu-latest`): `npm ci`, `npm run lint`, `npm run test` y `npm run build`.
   - `contracts` (`ubuntu-latest`): `npm run verify:contracts` (paridad de versiones entre los 4 manifiestos, contratos IPC Tauri y contrato DeskDeck Bridge v1.2).
   - `rust` (`windows-latest`): `npm run rust:check` y `npm run rust:test` con caché de Cargo.
-  - `android` (`ubuntu-latest`, Java 17): `npm run android:test` mediante `scripts/run-android.mjs` con caché de Gradle.
+  - `android` (`ubuntu-latest`, Java 21): `npm run android:test` mediante `scripts/run-android.mjs` con caché de Gradle.
 - **Publicación por Etiqueta ([`.github/workflows/release.yml`](../.github/workflows/release.yml)):** Al publicar un tag `v*` (por ejemplo `v0.1.1`), valida paridad de versión contra el tag (`scripts/check-manifests.mjs --tag`), ejecuta `npm run build:installer` en `windows-latest` verificando la presencia de `luixiang.exe`, `luixiang-mcp.exe`, los instaladores `.msi` (`es-ES`, `en-US`) y NSIS `-setup.exe`, compila el `.apk` de Android (`assembleRelease` si existen secretos `KEYSTORE_PATH`/`ANDROID_KEYSTORE_BASE64`, `STORE_PASSWORD` y `KEY_PASSWORD`, o `assembleLocalRelease` como respaldo) y adjunta todos los artefactos junto con `SHA256SUMS.txt` a un **GitHub Release en borrador (draft)**.
 
 ### 6.2 Checklist Pre-Release en Windows
