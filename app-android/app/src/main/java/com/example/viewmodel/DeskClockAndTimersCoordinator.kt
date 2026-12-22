@@ -5,6 +5,7 @@ import com.example.data.model.BridgeCapabilities
 import com.example.data.model.ConnectionStatus
 import com.example.data.model.DeviceBatteryInfo
 import com.example.data.preferences.DeskPreferencesRepository
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -37,14 +38,16 @@ internal class DeskClockAndTimersCoordinator(
     private val latestBattery: AtomicReference<DeviceBatteryInfo>,
     private val clockLoopWakeups: AtomicInteger,
     private val stopwatchLoopWakeups: AtomicInteger,
-    private val localeProvider: () -> Locale = { Locale.ENGLISH }
+    private val localeProvider: () -> Locale = { Locale.ENGLISH },
+    private val clockDispatcher: CoroutineDispatcher = Dispatchers.Default,
+    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO
 ) {
     private var cachedDateKey: String = ""
     private var cachedDateFormatted: String = ""
     private var cachedMonthYearLabel: String = ""
 
     fun startClockAndBatteryLoop() {
-        scope.launch(Dispatchers.Default) {
+        scope.launch(clockDispatcher) {
             val activeWorkFlow = uiState
                 .map { state ->
                     state.connectionStatus == ConnectionStatus.CONNECTED ||
@@ -78,7 +81,7 @@ internal class DeskClockAndTimersCoordinator(
                                 lastReportedCharging = battery.isCharging
                                 secondsSincePhoneStatus = 0
                                 val cfg = uiState.value.config
-                                launch(Dispatchers.IO) {
+                                launch(ioDispatcher) {
                                     bridgeClient.sendPhoneStatus(cfg, battery.percent, battery.isCharging)
                                 }
                             } else {
@@ -152,7 +155,7 @@ internal class DeskClockAndTimersCoordinator(
     }
 
     fun startStopwatchLoop() {
-        scope.launch(Dispatchers.Default) {
+        scope.launch(clockDispatcher) {
             stopwatchRunningFlow.collectLatest { running ->
                 if (!running) return@collectLatest
                 while (isActive) {

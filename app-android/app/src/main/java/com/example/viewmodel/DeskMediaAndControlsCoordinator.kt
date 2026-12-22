@@ -22,9 +22,9 @@ internal class DeskMediaAndControlsCoordinator(
     private val bridgeClient: DeskDeckClient,
     private val ensureCapability: (String, String) -> Boolean,
     private val showFeedback: (String) -> Unit,
-    private val sliderGuard: SliderOptimisticGuard = SliderOptimisticGuard()
+    private val sliderGuard: SliderOptimisticGuard = SliderOptimisticGuard(),
+    private val sliderDispatcher: CoalescingSliderDispatcher = CoalescingSliderDispatcher(scope = scope)
 ) {
-    private val sliderDispatcher = CoalescingSliderDispatcher(scope = scope)
     private val mediaPlaylist = listOf(
         Triple("Midnight Circuit", "Neon Harbor · Low Tide Lights", 214),
         Triple("Glass Horizon", "Kestrel Drive · Night Telemetry", 242),
