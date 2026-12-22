@@ -51,7 +51,7 @@ jobs:
           cache: npm
 
       - name: Install dependencies
-        run: npm ci
+        run: npm ci --legacy-peer-deps
 
       - name: Compute target version
         id: version
@@ -87,7 +87,7 @@ jobs:
           TARGET: ${{ steps.version.outputs.target }}
         run: |
           node scripts/release.mjs --set-version "$TARGET"
-          npm install --package-lock-only --ignore-scripts
+          npm install --package-lock-only --ignore-scripts --legacy-peer-deps
           node scripts/release.mjs --check
           node scripts/release.mjs --extract-notes "v$TARGET" --output pr_body.md
           npm run lint
