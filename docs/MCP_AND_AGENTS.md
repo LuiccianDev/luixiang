@@ -74,7 +74,7 @@ La sección **Conexión rápida de clientes (Connect)** genera la configuración
 | Cliente | Ruta / Comando de registro en Windows | Soporte Hooks |
 | :--- | :--- | :--- |
 | **Claude Desktop** | `%APPDATA%\Claude\claude_desktop_config.json` | No |
-| **Claude Code** | `claude mcp add --scope user luixiang -- luixiang-mcp.exe` | **Sí** |
+| **Claude Code** | `%USERPROFILE%\.claude.json` (CLI: `claude mcp add --scope user luixiang -- "<ruta>\luixiang-mcp.exe" --stdio`) | **Sí** |
 | **Cursor** | `%USERPROFILE%\.cursor\mcp.json` | **Sí** |
 | **Codex** | `%USERPROFILE%\.codex\config.toml` (`startup_timeout_sec = 30`, `tool_timeout_sec = 180`) | **Sí** |
 | **Antigravity** | `%USERPROFILE%\.gemini\antigravity\mcp_config.json` | **Sí** |
