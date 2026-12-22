@@ -1396,3 +1396,69 @@
         );
         let _ = std::fs::remove_dir_all(&dir);
     }
+
+    #[tokio::test]
+    async fn ws_wifi_lan_hello_treats_blank_pairing_session_id_as_none_and_rejects_expired_non_empty() {
+        let dir = std::env::temp_dir().join(format!("luixiang-blanksid-{}", unix_timestamp_ms()));
+        let _ = std::fs::create_dir_all(&dir);
+        let (deps, _) = make_test_deps(&dir, "blanksid-token");
+        {
+            let mut cfg = deps.config.write().await;
+            cfg.transport = AndroidTransportMode::WifiLanWss;
+        }
+        // Leave qr_session as None (simulating expired/absent QR window)
+
+        for blank in [Some(String::new()), Some("   ".to_string())] {
+            let mut session = WsClientSessionState::new();
+            let res = process_inbound_message(
+                &deps,
+                &mut session,
+                BridgeInboundMessage::Hello {
+                    request_id: "h-blank".to_string(),
+                    client: "Pixel-LAN".to_string(),
+                    protocol_version: "1.2".to_string(),
+                    mode: "WIFI_LAN".to_string(),
+                    capabilities: vec!["system_stats".to_string()],
+                    pairing_session_id: blank,
+                },
+            )
+            .await;
+            assert!(
+                session.hello_negotiated,
+                "Blank pairingSessionId must be ignored like None"
+            );
+            assert!(
+                res.outbound_json.iter().any(|s| s.contains("\"type\":\"hello_ack\"")),
+                "Expected hello_ack for blank pairingSessionId: {:?}",
+                res.outbound_json
+            );
+        }
+
+        // Non-empty expired pairingSessionId must still be rejected (SEC-05)
+        let mut rejected_session = WsClientSessionState::new();
+        let res = process_inbound_message(
+            &deps,
+            &mut rejected_session,
+            BridgeInboundMessage::Hello {
+                request_id: "h-exp".to_string(),
+                client: "Pixel-LAN".to_string(),
+                protocol_version: "1.2".to_string(),
+                mode: "WIFI_LAN".to_string(),
+                capabilities: vec!["system_stats".to_string()],
+                pairing_session_id: Some("pair-expired".to_string()),
+            },
+        )
+        .await;
+        assert!(
+            !rejected_session.hello_negotiated,
+            "Non-empty expired pairingSessionId must not complete hello"
+        );
+        assert!(
+            res.outbound_json
+                .iter()
+                .any(|s| s.contains("\"ok\":false") && s.contains("QrSessionExpired")),
+            "Expected QrSessionExpired for non-empty expired pairingSessionId: {:?}",
+            res.outbound_json
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }

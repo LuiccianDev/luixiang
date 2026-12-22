@@ -95,8 +95,13 @@ pub(super) async fn process_inbound_message(
                 client.trim().to_string()
             };
 
+            let non_empty_sid = pairing_session_id
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty());
+
             if let (AndroidTransportMode::WifiLanWss, Some(sid)) =
-                (cfg.transport, pairing_session_id.as_deref())
+                (cfg.transport, non_empty_sid)
             {
                 let valid = deps
                     .qr_session

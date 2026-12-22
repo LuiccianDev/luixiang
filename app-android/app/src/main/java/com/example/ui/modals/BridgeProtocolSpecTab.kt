@@ -60,7 +60,7 @@ Auth: Authorization: Bearer <token> (No ?token= or Origin header)
 Transports:
 • USB ADB Reverse: ws://127.0.0.1:8765/ws  (adb reverse tcp:8765 tcp:8765)
 • Wi-Fi LAN (TLS 1.3 + SHA-256 Pin): wss://<LAN-IP>:8765/ws
-• Pairing QR: {"v":1,"mode":"lan","host":"...","port":8765,"certSha256":"...","sessionId":"...","expiresAtMs":...}
+• Pairing QR: {"v":"1.2","sessionId":"pair-1001","host":"192.168.1.42","port":8765,"service":"_luixiang._tcp.local","certSha256":"...","vaultSlot":"luixiang/deskdeck_bridge_token","expiresInSec":60}
 
 v1.2 Capabilities (hello -> hello_ack):
 • system_stats · media_lyrics · audio_mixer · notes_sync

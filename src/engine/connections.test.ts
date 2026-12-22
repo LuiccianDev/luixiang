@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  DESKDECK_VAULT_SLOT,
   MCP_APPROVAL_TIMEOUT_SEC,
   MCP_CLIENT_STARTUP_TIMEOUT_SEC,
   MCP_CLIENT_TOOL_TIMEOUT_SEC,
@@ -247,12 +248,34 @@ test('Agent Approval Gate enforces 120s expiry, lock-screen auto-deny, choices, 
     fingerprintSha256: '9E:4A:1C:7B:2D:8F:01:23:45:67:89:AB:CD:EF:01:23:45:67:89:AB:CD:EF:01:23:45:67:89:AB:CD:EF:12:34',
   });
   const parsedQr = JSON.parse(realQrJson) as Record<string, unknown>;
+  assert.deepEqual(Object.keys(parsedQr).sort(), [
+    'certSha256',
+    'expiresInSec',
+    'host',
+    'port',
+    'service',
+    'sessionId',
+    'v',
+    'vaultSlot',
+  ]);
   assert.equal(parsedQr.v, '1.2');
+  assert.equal(parsedQr.sessionId, qr.sessionId);
   assert.equal(parsedQr.host, '192.168.1.42');
   assert.equal(parsedQr.port, 8765);
+  assert.equal(parsedQr.service, '_luixiang._tcp.local');
   assert.equal(typeof parsedQr.certSha256, 'string');
   assert.equal((parsedQr.certSha256 as string).length, 64);
+  assert.equal(parsedQr.vaultSlot, DESKDECK_VAULT_SLOT);
+  assert.equal(parsedQr.expiresInSec, 60);
   assert.equal('token' in parsedQr, false);
+
+  const fallbackSlotQr = JSON.parse(
+    buildPairingQrPayloadJson({
+      ...qr,
+      vaultSlot: '',
+    })
+  ) as Record<string, unknown>;
+  assert.equal(fallbackSlotQr.vaultSlot, DESKDECK_VAULT_SLOT);
   const realMatrix = encodeQrMatrix(realQrJson);
   assert.equal(realMatrix.length, realMatrix[0].length);
   assert.ok(realMatrix.length >= 45 && (realMatrix.length - 17) % 4 === 0);

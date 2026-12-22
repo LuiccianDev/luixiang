@@ -279,7 +279,7 @@ class DeskDeckClient internal constructor(
         _reconnectState.value = ReconnectState()
 
         connectionLoopJob = scope.launch {
-            runConnectionLoop(config, generation)
+            runConnectionLoop(generation)
         }
     }
 
@@ -288,19 +288,20 @@ class DeskDeckClient internal constructor(
         connect(currentConfig)
     }
 
-    private suspend fun runConnectionLoop(config: BridgeConfig, generation: Long) {
+    private suspend fun runConnectionLoop(generation: Long) {
         var attempt = 0
         while (scope.isActive && !userRequestedDisconnect && generation == connectionGeneration) {
-            val isBt = config.mode == ConnectionMode.BLUETOOTH_RFCOMM
+            val cfg = currentConfig
+            val isBt = cfg.mode == ConnectionMode.BLUETOOTH_RFCOMM
             val endpointLabel = if (isBt) {
-                config.bluetoothDeviceName.trim().ifEmpty { config.bluetoothDeviceAddress.trim() }
+                cfg.bluetoothDeviceName.trim().ifEmpty { cfg.bluetoothDeviceAddress.trim() }
             } else {
-                "${config.effectiveHost}:${config.port}"
+                "${cfg.effectiveHost}:${cfg.port}"
             }
             _status.value = ConnectionStatus.CONNECTING
             _lastStatusMessage.value = if (attempt == 0) {
                 if (isBt) "Connecting Bluetooth RFCOMM to $endpointLabel..."
-                else "Connecting Ktor WS to $endpointLabel (${config.mode.badge})..."
+                else "Connecting Ktor WS to $endpointLabel (${cfg.mode.badge})..."
             } else {
                 "Reconnecting (#$attempt) to $endpointLabel..."
             }
@@ -315,19 +316,20 @@ class DeskDeckClient internal constructor(
                     wsConnector
                 }
                 activeConnector.openAndListen(
-                    config = config,
+                    config = cfg,
                     onConnected = { sender ->
                         if (generation != connectionGeneration || userRequestedDisconnect) return@openAndListen
+                        val activeConfig = currentConfig
                         activeTextSender = sender
                         attempt = 0
                         reconnectStrategy.reset()
                         _reconnectAttempt.value = 0
                         _reconnectState.value = ReconnectState()
                         _status.value = ConnectionStatus.CONNECTED
-                        _lastStatusMessage.value = "Connected to ${config.pcName} (${config.mode.badge})"
+                        _lastStatusMessage.value = "Connected to ${activeConfig.pcName} (${activeConfig.mode.badge})"
 
                         // Protocol v1.2 handshake with capability negotiation
-                        val hello = buildHelloHandshakeJson(config)
+                        val hello = buildHelloHandshakeJson(activeConfig)
                         sender(hello.toString())
                     },
                     onTextMessage = { raw ->
@@ -377,7 +379,7 @@ class DeskDeckClient internal constructor(
                 val decision = reconnectStrategy.nextDecision(
                     attempt = nextAttempt,
                     isAuthRejected = authRejected,
-                    autoReconnectEnabled = config.autoReconnect
+                    autoReconnectEnabled = currentConfig.autoReconnect
                 )
             ) {
                 is ReconnectDecision.Stop -> {
@@ -675,6 +677,9 @@ class DeskDeckClient internal constructor(
         parsed.negotiatedProtocolVersion?.let { _negotiatedProtocolVersion.value = it }
         parsed.resolvedCapabilities?.let { _enabledCapabilities.value = it }
         parsed.lastCommandAck?.let { _lastCommandAck.value = it }
+        if (parsed.events.any { it is BridgeIncomingEvent.HelloAck } && currentConfig.pairingSessionId.isNotEmpty()) {
+            currentConfig = currentConfig.copy(pairingSessionId = "")
+        }
         parsed.events.forEach { _incomingEvents.tryEmit(it) }
     }
 }

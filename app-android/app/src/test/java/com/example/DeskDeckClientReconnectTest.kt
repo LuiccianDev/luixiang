@@ -1,24 +1,35 @@
 package com.example
 
+import com.example.data.bridge.BridgeIncomingEvent
 import com.example.data.bridge.BridgeWebSocketConnector
 import com.example.data.bridge.DeskDeckClient
 import com.example.data.bridge.ExponentialBackoffReconnectStrategy
 import com.example.data.bridge.ReconnectDecision
 import com.example.data.bridge.ReconnectPolicy
+import com.example.data.model.BridgeCapabilities
 import com.example.data.model.BridgeConfig
 import com.example.data.model.ConnectionMode
 import com.example.data.model.ConnectionStatus
+import com.example.data.preferences.DeskPreferencesRepository
+import com.example.viewmodel.DeskBridgeEventHandler
+import com.example.viewmodel.DeskUiState
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import java.io.IOException
 import java.util.concurrent.CopyOnWriteArrayList
@@ -229,6 +240,124 @@ class DeskDeckClientReconnectTest {
         } finally {
             holdConnected.complete(Unit)
             client.close()
+        }
+    }
+
+    @Test
+    fun deskDeckClient_sendsPairingSessionIdUntilHelloAckAndOmitsOnReconnect() = runBlocking {
+        val sentHellos = CopyOnWriteArrayList<JSONObject>()
+        val openCalls = AtomicInteger(0)
+        val thirdHelloSent = CompletableDeferred<Unit>()
+        val holdThirdSession = CompletableDeferred<Unit>()
+
+        val connector = BridgeWebSocketConnector { _, onConnected, onTextMessage ->
+            when (openCalls.incrementAndGet()) {
+                1 -> {
+                    // First connection drops BEFORE hello_ack -> pairingSessionId must be preserved
+                    onConnected { text ->
+                        sentHellos.add(JSONObject(text))
+                        true
+                    }
+                }
+                2 -> {
+                    // Second connection receives hello_ack -> pairingSessionId must be consumed
+                    onConnected { text ->
+                        sentHellos.add(JSONObject(text))
+                        true
+                    }
+                    onTextMessage(
+                        """{"type":"hello_ack","serverName":"LUIXIANG-PC","version":"1.2.0","protocolVersion":"1.2","bindMode":"wifi_wss","enabledCapabilities":["system_stats"]}"""
+                    )
+                }
+                else -> {
+                    // Reconnect after hello_ack -> must NOT send pairingSessionId
+                    onConnected { text ->
+                        sentHellos.add(JSONObject(text))
+                        thirdHelloSent.complete(Unit)
+                        true
+                    }
+                    holdThirdSession.await()
+                }
+            }
+        }
+
+        val client = DeskDeckClient(
+            reconnectStrategy = ExponentialBackoffReconnectStrategy(
+                policy = ReconnectPolicy(initialDelayMs = 10L, maxDelayMs = 50L, jitterRatio = 0.0)
+            ),
+            delayProvider = { /* no-op */ },
+            ioDispatcher = Dispatchers.Default,
+            customWsConnector = connector
+        )
+
+        val validSha256 = "0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF"
+        try {
+            withTimeout(4_000L) {
+                client.connect(
+                    BridgeConfig(
+                        mode = ConnectionMode.WIFI_LAN,
+                        host = "192.168.1.42",
+                        port = 8765,
+                        authToken = "lan-secret-token",
+                        certSha256 = validSha256,
+                        pairingSessionId = "pair-1001",
+                        autoReconnect = true
+                    )
+                )
+                thirdHelloSent.await()
+
+                assertEquals(3, sentHellos.size)
+                assertEquals("pair-1001", sentHellos[0].optString("pairingSessionId"))
+                assertEquals("pair-1001", sentHellos[1].optString("pairingSessionId"))
+                assertFalse(
+                    "Reconnect hello after hello_ack must omit pairingSessionId",
+                    sentHellos[2].has("pairingSessionId")
+                )
+            }
+        } finally {
+            holdThirdSession.complete(Unit)
+            client.close()
+        }
+    }
+
+    @Test
+    fun deskBridgeEventHandler_clearsPairingSessionIdOnHelloAck() {
+        val app = RuntimeEnvironment.getApplication()
+        val prefsRepo = DeskPreferencesRepository.getInstance(app)
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        val uiState = MutableStateFlow(
+            DeskUiState(
+                config = BridgeConfig(
+                    mode = ConnectionMode.WIFI_LAN,
+                    host = "192.168.1.42",
+                    port = 8765,
+                    pairingSessionId = "pair-1001"
+                )
+            )
+        )
+        val handler = DeskBridgeEventHandler(
+            scope = scope,
+            uiState = uiState,
+            prefsRepo = prefsRepo,
+            previewPromptIds = emptySet(),
+            pushNotification = {},
+            showFeedback = {},
+            systemStatsDisabledMessage = { "disabled" }
+        )
+
+        try {
+            handler.handle(
+                BridgeIncomingEvent.HelloAck(
+                    serverName = "LUIXIANG-PC",
+                    serverVersion = "1.2.0",
+                    protocolVersion = "1.2",
+                    bindMode = "wifi_wss",
+                    enabledCapabilities = BridgeCapabilities.allV12
+                )
+            )
+            assertEquals("", uiState.value.config.pairingSessionId)
+        } finally {
+            scope.cancel()
         }
     }
 }

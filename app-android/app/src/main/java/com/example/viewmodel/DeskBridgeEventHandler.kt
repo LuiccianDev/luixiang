@@ -40,6 +40,11 @@ internal class DeskBridgeEventHandler(
                 HostTelemetryRepository.clearPreviewDetails()
                 uiState.update {
                     clearPreviewMocksOnConnect(it, previewPromptIds).copy(
+                        config = if (it.config.pairingSessionId.isNotEmpty()) {
+                            it.config.copy(pairingSessionId = "")
+                        } else {
+                            it.config
+                        },
                         negotiatedProtocolVersion = proto,
                         enabledCapabilities = resolvedCaps,
                         notchStyle = event.notchStyle ?: it.notchStyle,
