@@ -430,3 +430,219 @@ pub(super) async fn handle_hook_approve(
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn gate_cancel_guard_cancels_active_prompt_on_drop_only_when_active() {
+        let approval = ApprovalCoordinator::new();
+        let prompt = PendingApproval::new_permission(
+            "req-guard-1",
+            "Codex",
+            "Test guard",
+            true,
+            false,
+            false,
+        );
+        let _rx = approval.open_gate(prompt, "codex.exe", "shelf_list", false);
+        assert!(approval.current_prompt().is_some());
+
+        {
+            let _guard = GateCancelGuard {
+                approval: &approval,
+                request_id: "req-guard-1".to_string(),
+                active: true,
+            };
+        }
+        assert!(
+            approval.current_prompt().is_none(),
+            "Active guard drop must cancel pending prompt"
+        );
+
+        let prompt2 = PendingApproval::new_permission(
+            "req-guard-2",
+            "Codex",
+            "Test guard inactive",
+            true,
+            false,
+            false,
+        );
+        let _rx2 = approval.open_gate(prompt2, "codex.exe", "shelf_list", false);
+        {
+            let _guard = GateCancelGuard {
+                approval: &approval,
+                request_id: "req-guard-2".to_string(),
+                active: false,
+            };
+        }
+        assert!(
+            approval.current_prompt().is_some(),
+            "Deactivated guard drop must leave pending prompt intact"
+        );
+    }
+
+    #[cfg(windows)]
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn handle_tools_call_enforces_validation_permissions_and_approval_gate() {
+        let (dir, deps, _events, approval, db, _tx) =
+            super::super::tests::make_isolated_mcp_deps("gate-tools-call", true);
+        let client_info = Arc::new(RwLock::new(SessionClientInfo {
+            client_name: "Claude".to_string(),
+            client_id: "Claude".to_string(),
+            peer: PeerProcessInfo {
+                client_pid: 4001,
+                client_executable: r"C:\Apps\Claude\claude.exe".to_string(),
+                is_script_runner: false,
+                signer_verified: true,
+            },
+        }));
+        let (_shutdown_tx, shutdown_rx) = watch::channel(false);
+
+        // Missing name -> -32602
+        let missing_name: serde_json::Value = serde_json::from_str(
+            &handle_tools_call(&deps, &client_info, json!(1), json!({}), shutdown_rx.clone())
+                .await,
+        )
+        .unwrap();
+        assert_eq!(missing_name["error"]["code"], -32602);
+
+        // Unknown tool -> -32602
+        let unknown_tool: serde_json::Value = serde_json::from_str(
+            &handle_tools_call(
+                &deps,
+                &client_info,
+                json!(2),
+                json!({ "name": "nonexistent_tool" }),
+                shutdown_rx.clone(),
+            )
+            .await,
+        )
+        .unwrap();
+        assert_eq!(unknown_tool["error"]["code"], -32602);
+
+        // Permission disabled -> -32003 + Blocked audit
+        let denied_perm: serde_json::Value = serde_json::from_str(
+            &handle_tools_call(
+                &deps,
+                &client_info,
+                json!(3),
+                json!({ "name": "shelf_list", "arguments": {} }),
+                shutdown_rx.clone(),
+            )
+            .await,
+        )
+        .unwrap();
+        assert_eq!(denied_perm["error"]["code"], -32003);
+        let blocked_rows = db.lock().unwrap().list_audit("mcp", "blocked", 10).unwrap();
+        assert!(blocked_rows.iter().any(|r| r.action == "shelf_list"));
+
+        // Enable read_files_shelf -> sensitive tool opens gate, deny resolves cleanly
+        {
+            let mut cfg = deps.config.write().unwrap();
+            cfg.permissions.read_files_shelf = true;
+            cfg.require_approval_on_sensitive = true;
+        }
+        let approval_bg = Arc::clone(&approval);
+        let resolver = tokio::spawn(async move {
+            loop {
+                if let Some(p) = approval_bg.current_prompt() {
+                    let _ = approval_bg.resolve(
+                        &p.request_id,
+                        ApprovalState::Denied,
+                        None,
+                        crate::command_bus::ResolutionSource::Notch,
+                    );
+                    break;
+                }
+                tokio::task::yield_now().await;
+            }
+        });
+        let gate_denied: serde_json::Value = serde_json::from_str(
+            &handle_tools_call(
+                &deps,
+                &client_info,
+                json!(4),
+                json!({ "name": "shelf_list", "arguments": {} }),
+                shutdown_rx.clone(),
+            )
+            .await,
+        )
+        .unwrap();
+        resolver.await.unwrap();
+        assert_eq!(gate_denied["error"]["code"], -32001);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(windows)]
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn handle_hook_approve_rejects_when_disabled_and_resolves_choice() {
+        let (dir, deps, _events, approval, _db, _tx) =
+            super::super::tests::make_isolated_mcp_deps("gate-hook-approve", false);
+        let client_info = Arc::new(RwLock::new(SessionClientInfo {
+            client_name: "Codex".to_string(),
+            client_id: "Codex".to_string(),
+            peer: PeerProcessInfo {
+                client_pid: 5001,
+                client_executable: r"C:\Apps\Codex\codex.exe".to_string(),
+                is_script_runner: false,
+                signer_verified: true,
+            },
+        }));
+        let (_shutdown_tx, shutdown_rx) = watch::channel(false);
+
+        // Disabled MCP server -> -32003
+        let disabled: serde_json::Value = serde_json::from_str(
+            &handle_hook_approve(
+                &deps,
+                &client_info,
+                json!(1),
+                json!({ "title": "Confirm" }),
+                shutdown_rx.clone(),
+            )
+            .await,
+        )
+        .unwrap();
+        assert_eq!(disabled["error"]["code"], -32003);
+
+        // Enable MCP server and resolve choice prompt immediately
+        deps.config.write().unwrap().enabled = true;
+        let approval_bg = Arc::clone(&approval);
+        let resolver = tokio::spawn(async move {
+            loop {
+                if let Some(p) = approval_bg.current_prompt() {
+                    let _ = approval_bg.resolve(
+                        &p.request_id,
+                        ApprovalState::ChoiceSelected,
+                        Some("Option A".to_string()),
+                        crate::command_bus::ResolutionSource::Notch,
+                    );
+                    break;
+                }
+                tokio::task::yield_now().await;
+            }
+        });
+        let choice_resp: serde_json::Value = serde_json::from_str(
+            &handle_hook_approve(
+                &deps,
+                &client_info,
+                json!(2),
+                json!({
+                    "kind": "choice",
+                    "title": "Pick mode",
+                    "choices": ["Option A", "Option B"]
+                }),
+                shutdown_rx,
+            )
+            .await,
+        )
+        .unwrap();
+        resolver.await.unwrap();
+        assert_eq!(choice_resp["result"]["decision"], "choice");
+        assert_eq!(choice_resp["result"]["choiceLabel"], "Option A");
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

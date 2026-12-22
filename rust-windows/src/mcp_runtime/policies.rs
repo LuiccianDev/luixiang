@@ -130,3 +130,120 @@ pub fn default_plugins() -> Vec<McpPluginEntry> {
         },
     ]
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn resolve_always_allow_policy_enforces_script_runner_empty_exe_and_base_flag() {
+        let native = PeerProcessInfo {
+            client_pid: 10,
+            client_executable: r" C:\Apps\Claude\Claude.EXE ".to_string(),
+            is_script_runner: false,
+            signer_verified: true,
+        };
+        assert_eq!(
+            resolve_always_allow_policy(&native, true),
+            (r"c:\apps\claude\claude.exe".to_string(), true)
+        );
+        assert_eq!(
+            resolve_always_allow_policy(&native, false),
+            (r"c:\apps\claude\claude.exe".to_string(), false)
+        );
+
+        let runner = PeerProcessInfo {
+            client_pid: 11,
+            client_executable: r"C:\Node\node.exe".to_string(),
+            is_script_runner: true,
+            signer_verified: true,
+        };
+        assert_eq!(
+            resolve_always_allow_policy(&runner, true),
+            (r"c:\node\node.exe".to_string(), false)
+        );
+
+        let empty = PeerProcessInfo {
+            client_pid: 99,
+            client_executable: "   ".to_string(),
+            is_script_runner: false,
+            signer_verified: false,
+        };
+        assert_eq!(
+            resolve_always_allow_policy(&empty, true),
+            ("unverified-pid:99".to_string(), false)
+        );
+    }
+
+    #[test]
+    fn is_blocked_windows_unc_or_device_path_blocks_all_prefixes_empty_and_nul() {
+        for blocked in [
+            "",
+            "   ",
+            "C:\\Users\\bad\0path.txt",
+            r"\\server\share\a.txt",
+            "//server/share/a.txt",
+            r"\/server\share",
+            r"/\server/share",
+            r"\\.\COM1",
+            r"\\?\C:\Windows\win.ini",
+        ] {
+            assert!(
+                is_blocked_windows_unc_or_device_path(blocked),
+                "Expected blocked path: {blocked:?}"
+            );
+        }
+
+        for allowed in [
+            r"C:\Users\dev\notes.md",
+            "D:/projects/luixiang/README.md",
+            "relative/path.txt",
+        ] {
+            assert!(
+                !is_blocked_windows_unc_or_device_path(allowed),
+                "Expected allowed path: {allowed:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn is_allowed_http_url_accepts_clean_http_https_and_rejects_unsafe_urls() {
+        for ok in [
+            "https://example.com",
+            "HTTP://localhost:3000/api?x=1#top",
+            "  https://docs.rs/tokio  ",
+        ] {
+            assert!(is_allowed_http_url(ok), "Expected allowed URL: {ok:?}");
+        }
+
+        for bad in [
+            "",
+            "   ",
+            "http://",
+            "https:///no-host",
+            "https://example.com/has space",
+            "https://example.com/tab\there",
+            "ftp://example.com/file",
+            "javascript:alert(1)",
+            "file:///C:/Windows/win.ini",
+        ] {
+            assert!(!is_allowed_http_url(bad), "Expected rejected URL: {bad:?}");
+        }
+    }
+
+    #[test]
+    fn validate_shelf_ref_and_default_plugins_follow_security_defaults() {
+        assert!(validate_shelf_ref("file", r"C:\Temp\doc.pdf").is_ok());
+        assert!(validate_shelf_ref("file", r"\\host\share\doc.pdf").is_err());
+        assert!(validate_shelf_ref("link", "https://example.com/guide").is_ok());
+        assert!(validate_shelf_ref("link", "smb://host/share").is_err());
+        assert!(validate_shelf_ref("text", "plain snippet").is_ok());
+        assert!(validate_shelf_ref("text", "   ").is_err());
+        assert!(validate_shelf_ref("text", "has\0nul").is_err());
+
+        let plugins = default_plugins();
+        assert_eq!(plugins.len(), 6);
+        let hello = plugins.iter().find(|p| p.id == "face_id_hello").unwrap();
+        assert!(!hello.enabled, "Experimental Face ID plugin must default OFF");
+    }
+}

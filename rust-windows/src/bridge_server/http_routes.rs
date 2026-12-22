@@ -315,3 +315,215 @@ pub(super) async fn handle_pair(
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axum::body::Body;
+    use axum::http::Request;
+
+    #[test]
+    fn ws_json_builders_and_shelf_push_helper_apply_defaults_and_reject_empty() {
+        let awake = build_stay_awake_ws_json(StayAwakeStateSnapshot {
+            enabled: true,
+            duration_minutes: 30,
+            remaining_seconds: 1800,
+        })
+        .unwrap();
+        let awake_val: serde_json::Value = serde_json::from_str(&awake).unwrap();
+        assert_eq!(awake_val["type"], "stay_awake");
+        assert_eq!(awake_val["enabled"], true);
+
+        let pomo = build_pomodoro_ws_json(&PomodoroStateSnapshot {
+            is_running: true,
+            remaining_seconds: 600,
+            total_seconds: 1500,
+            mode_label: "Focus".to_string(),
+        })
+        .unwrap();
+        let pomo_val: serde_json::Value = serde_json::from_str(&pomo).unwrap();
+        assert_eq!(pomo_val["type"], "pomodoro");
+        assert_eq!(pomo_val["modeLabel"], "Focus");
+
+        let dir = std::env::temp_dir().join(format!(
+            "luixiang-bridge-http-helper-{}-{}",
+            std::process::id(),
+            unix_timestamp_ms()
+        ));
+        let _ = std::fs::create_dir_all(&dir);
+        let (deps, events) = super::super::tests::make_test_deps(&dir, "tok-http");
+
+        assert!(persist_and_emit_shelf_push(&deps, "Client", "text", "", "   ").is_err());
+
+        let saved_link =
+            persist_and_emit_shelf_push(&deps, "Client", "link", "  ", "https://example.com")
+                .expect("persist link");
+        assert_eq!(saved_link.title, "Shared Link");
+        assert_eq!(saved_link.kind, "link");
+
+        let saved_default = persist_and_emit_shelf_push(&deps, "Client", "", "", "snippet")
+            .expect("persist default snippet");
+        assert_eq!(saved_default.kind, "text");
+        assert_eq!(saved_default.title, "Shared Snippet");
+
+        let emitted = events.0.lock().unwrap().clone();
+        assert!(emitted.iter().any(|(e, _)| e == "bridge:shelf_push"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn router_enforces_auth_capabilities_pairing_and_shelf_push_via_tower_oneshot() {
+        let dir = std::env::temp_dir().join(format!(
+            "luixiang-bridge-http-router-{}-{}",
+            std::process::id(),
+            unix_timestamp_ms()
+        ));
+        let _ = std::fs::create_dir_all(&dir);
+        let (deps, _events) = super::super::tests::make_test_deps(&dir, "secret-http");
+        let app = build_bridge_router(deps.clone());
+
+        // 1. /api/health without auth -> 401
+        let unauth_resp = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/api/health")
+                    .header("host", "127.0.0.1:8765")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(unauth_resp.status(), StatusCode::UNAUTHORIZED);
+
+        // 2. /api/health with valid Bearer -> 200
+        let ok_health = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/api/health")
+                    .header("host", "127.0.0.1:8765")
+                    .header("authorization", "Bearer secret-http")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(ok_health.status(), StatusCode::OK);
+        let health_json: serde_json::Value = serde_json::from_slice(
+            &axum::body::to_bytes(ok_health.into_body(), 4096).await.unwrap(),
+        )
+        .unwrap();
+        assert_eq!(health_json["protocolVersion"], "1.2");
+        assert_eq!(health_json["bindMode"], "usb");
+
+        // 3. /api/metrics when system_stats disabled -> 403 CAPABILITY_DISABLED
+        deps.config
+            .write()
+            .await
+            .capabilities
+            .insert("system_stats".to_string(), false);
+        let metrics_blocked = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/api/metrics")
+                    .header("host", "127.0.0.1:8765")
+                    .header("authorization", "Bearer secret-http")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(metrics_blocked.status(), StatusCode::FORBIDDEN);
+        let metrics_err: serde_json::Value = serde_json::from_slice(
+            &axum::body::to_bytes(metrics_blocked.into_body(), 4096).await.unwrap(),
+        )
+        .unwrap();
+        assert_eq!(metrics_err["code"], "CAPABILITY_DISABLED");
+
+        // 4. /api/pair invalid JSON -> 400, valid one-time QR -> 200, replay -> 403
+        let pair_bad_json = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/pair")
+                    .header("host", "127.0.0.1:8765")
+                    .header("authorization", "Bearer secret-http")
+                    .body(Body::from("{not-json"))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(pair_bad_json.status(), StatusCode::BAD_REQUEST);
+
+        let qr_session = ActiveQrSession::rotate(
+            "192.168.1.50",
+            8765,
+            "sha256:abcdef0123456789",
+        )
+        .unwrap();
+        let sid = qr_session.session_id.clone();
+        *deps.qr_session.lock().unwrap() = Some(qr_session);
+
+        let pair_body = serde_json::json!({ "sessionId": sid, "requestId": "pair-1" }).to_string();
+        let pair_ok = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/pair")
+                    .header("host", "127.0.0.1:8765")
+                    .header("authorization", "Bearer secret-http")
+                    .body(Body::from(pair_body.clone()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(pair_ok.status(), StatusCode::OK);
+
+        // Replaying the same one-time QR session must fail with 403
+        let pair_replay = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/pair")
+                    .header("host", "127.0.0.1:8765")
+                    .header("authorization", "Bearer secret-http")
+                    .body(Body::from(pair_body))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(pair_replay.status(), StatusCode::FORBIDDEN);
+
+        // 5. /api/shelf/push with notch_controls enabled -> 200 + persisted in SQLite
+        deps.config
+            .write()
+            .await
+            .capabilities
+            .insert("notch_controls".to_string(), true);
+        let shelf_ok = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/shelf/push")
+                    .header("host", "127.0.0.1:8765")
+                    .header("authorization", "Bearer secret-http")
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        r#"{"requestId":"sh-1","kind":"text","title":"Note","content":"from android"}"#,
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(shelf_ok.status(), StatusCode::OK);
+        assert_eq!(deps.db.lock().unwrap().list_shelf_items().unwrap().len(), 1);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

@@ -841,3 +841,124 @@ fn capture_primary_screen_and_ocr(max_chars: usize) -> Result<String, String> {
         Err("Windows Media OCR is only available on Windows".to_string())
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn build_sanitized_command_preview_includes_only_parameter_names_never_values() {
+        let def = find_tool_definition("shelf_add").expect("shelf_add definition");
+
+        let empty_preview = build_sanitized_command_preview(&def, &json!({}));
+        assert_eq!(empty_preview, "shelf_add()");
+
+        let non_obj_preview = build_sanitized_command_preview(&def, &json!("secret-value"));
+        assert_eq!(non_obj_preview, "shelf_add()");
+
+        let args = json!({
+            "kind": "link",
+            "title": "Top Secret Spec",
+            "ref_value": "https://private.internal/token=12345"
+        });
+        let preview = build_sanitized_command_preview(&def, &args);
+        assert!(preview.starts_with("shelf_add(") && preview.ends_with(')'));
+        assert!(preview.contains("kind"));
+        assert!(preview.contains("title"));
+        assert!(preview.contains("ref_value"));
+        assert!(!preview.contains("Top Secret Spec"));
+        assert!(!preview.contains("12345"));
+    }
+
+    #[test]
+    fn execute_mcp_tool_validates_inputs_and_persists_to_isolated_sqlite() {
+        let (dir, deps, events, _approval, db, _tx) =
+            super::super::tests::make_isolated_mcp_deps("tools-exec", true);
+
+        // clipboard_search rejects blank query and returns matching rows
+        assert!(execute_mcp_tool(&deps, "clipboard_search", &json!({ "query": "  " })).is_err());
+        db.lock()
+            .unwrap()
+            .insert_clipboard_if_allowed("c-1", "text", "rust windows test", false, &[])
+            .unwrap();
+        let search = execute_mcp_tool(&deps, "clipboard_search", &json!({ "query": "rust" }))
+            .expect("clipboard_search ok");
+        assert_eq!(search["entries"].as_array().unwrap().len(), 1);
+
+        // shelf_add rejects UNC file paths and allows valid https link
+        assert!(execute_mcp_tool(
+            &deps,
+            "shelf_add",
+            &json!({ "kind": "file", "title": "Bad", "ref_value": r"\\evil\share\x.txt" })
+        )
+        .is_err());
+
+        let added = execute_mcp_tool(
+            &deps,
+            "shelf_add",
+            &json!({ "kind": "link", "title": "Docs", "ref_value": "https://example.com" }),
+        )
+        .expect("shelf_add ok");
+        let item_id = added["item"]["itemId"].as_str().unwrap().to_string();
+
+        let listed = execute_mcp_tool(&deps, "shelf_list", &json!({ "limit": 10 })).unwrap();
+        assert_eq!(listed["items"].as_array().unwrap().len(), 1);
+
+        let inspected =
+            execute_mcp_tool(&deps, "shelf_inspect", &json!({ "item_id": item_id })).unwrap();
+        assert_eq!(inspected["item"]["title"], "Docs");
+
+        // pomodoro_control validates command enum and emits event
+        assert!(execute_mcp_tool(&deps, "pomodoro_control", &json!({ "command": "explode" })).is_err());
+        let pomo = execute_mcp_tool(
+            &deps,
+            "pomodoro_control",
+            &json!({ "command": "start", "duration_minutes": 25 }),
+        )
+        .expect("pomodoro start");
+        assert_eq!(pomo["ok"], true);
+        assert_eq!(pomo["command"], "start");
+
+        // water_log adds and resets hydration
+        let w1 = execute_mcp_tool(&deps, "water_log", &json!({ "amount_ml": 300 })).unwrap();
+        assert_eq!(w1["totalMl"], 300);
+        let w2 = execute_mcp_tool(&deps, "water_log", &json!({ "reset": true })).unwrap();
+        assert_eq!(w2["totalMl"], 0);
+
+        // notch_notify rejects invalid open_target and emits valid alert
+        assert!(execute_mcp_tool(
+            &deps,
+            "notch_notify",
+            &json!({ "title": "Hi", "message": "Bad URL", "open_target": "https://bad host" })
+        )
+        .is_err());
+        let notified = execute_mcp_tool(
+            &deps,
+            "notch_notify",
+            &json!({ "title": "Build", "message": "Green", "level": "success" }),
+        )
+        .expect("notch_notify ok");
+        assert_eq!(notified["displayed"], true);
+
+        // settings_patch blocks privileged security domains while allowing shell style
+        assert!(execute_mcp_tool(
+            &deps,
+            "settings_patch",
+            &json!({ "patch": { "vaultPolicy": { "requireWindowsHello": false } } })
+        )
+        .is_err());
+        let patched = execute_mcp_tool(
+            &deps,
+            "settings_patch",
+            &json!({ "patch": { "shell": { "style": "island" } } }),
+        )
+        .expect("settings_patch shell ok");
+        assert_eq!(patched["shell"]["style"], "island");
+
+        let emitted = events.0.lock().unwrap().clone();
+        assert!(emitted.iter().any(|(e, _)| e == "bridge:pomodoro_control"));
+        assert!(emitted.iter().any(|(e, _)| e == "mcp:water_logged"));
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
