@@ -455,7 +455,7 @@ export function FaceCameraModule({
               }}
             >
               {cameraError && (
-                <div className="relative z-20 flex max-w-[200px] flex-col items-center gap-1.5 rounded-[12px] border border-white/10 bg-black/75 px-2.5 py-2 backdrop-blur-md">
+                <div className="relative z-20 flex max-w-[200px] flex-col items-center gap-1.5 rounded-[12px] border border-white/10 bg-black/75 px-2.5 py-2">
                   <p className="line-clamp-3 text-[9.5px] leading-snug text-zinc-200">
                     {cameraError}
                   </p>
