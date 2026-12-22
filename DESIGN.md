@@ -16,7 +16,7 @@ Cuando dos decisiones de interfaz compiten, se resuelven siempre en este orden e
 
 ### 1.1 Identidad de Marca (`Luixiang`)
 
-- **Icono oficial:** Retrato editorial cuadrado redondeado (`public/assets/luixiang-icon.png` y `public/assets/luixiang-logo-editorial.png`), empaquetado como icono de aplicación en Windows/Tauri (`rust-windows/icons/`) y Android (`app-android/app/src/main/res/mipmap-*/` y `drawable-nodpi/ic_launcher_luixiang_fg.png`, incluido el Splash Screen API 31+).
+- **Icono oficial:** Retrato editorial cuadrado redondeado (`public/assets/luixiang-icon.png` y `docs/assets/luixiang-logo-editorial.png`), empaquetado como icono de aplicación en Windows/Tauri (`rust-windows/icons/`) y Android (`app-android/app/src/main/res/mipmap-*/` y `drawable-nodpi/ic_launcher_luixiang_fg.png`, incluido el Splash Screen API 31+).
 - **Renderizado en UI (`src/components/settings/BrandLogo.tsx`):** `PrismaticFoxLogo` (nombre conservado por compatibilidad con `SettingsPanel.tsx` y `AboutTab.tsx`) renderiza `/assets/luixiang-icon.png` con `rounded-[22%] object-cover`.
 
 ---
