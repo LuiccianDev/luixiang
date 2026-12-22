@@ -518,7 +518,10 @@ pub fn encode_bgra_to_data_url(bgra: &[u8], bw: u32, bh: u32) -> Option<DecodedA
     use base64::Engine as _;
     use windows::Graphics::Imaging::{BitmapAlphaMode, BitmapEncoder};
 
-    if bgra.len() != (bw as usize).saturating_mul(bh as usize).saturating_mul(4) || bw == 0 || bh == 0 {
+    if bgra.len() != (bw as usize).saturating_mul(bh as usize).saturating_mul(4)
+        || bw == 0
+        || bh == 0
+    {
         return None;
     }
 
@@ -578,8 +581,12 @@ fn decode_smtc_thumbnail_to_jpeg(
     }
 
     let scale = (ARTWORK_TARGET_SIZE as f64) / (pw.min(ph) as f64);
-    let sw = ((pw as f64) * scale).round().max(ARTWORK_TARGET_SIZE as f64) as u32;
-    let sh = ((ph as f64) * scale).round().max(ARTWORK_TARGET_SIZE as f64) as u32;
+    let sw = ((pw as f64) * scale)
+        .round()
+        .max(ARTWORK_TARGET_SIZE as f64) as u32;
+    let sh = ((ph as f64) * scale)
+        .round()
+        .max(ARTWORK_TARGET_SIZE as f64) as u32;
     let (bx, by, bw, bh) = center_square_crop_bounds(sw, sh);
 
     let transform = BitmapTransform::new().ok()?;
@@ -770,8 +777,9 @@ impl PersistentSmtcClient {
                         )
                     })
                     .unwrap_or((0, 0));
-                let mut target = start
-                    .saturating_add((seek_seconds.unwrap_or(0) as i64).saturating_mul(TICKS_PER_SEC));
+                let mut target = start.saturating_add(
+                    (seek_seconds.unwrap_or(0) as i64).saturating_mul(TICKS_PER_SEC),
+                );
                 if end > start {
                     target = target.clamp(start, end);
                 }
@@ -818,8 +826,7 @@ fn run_media_worker_loop(
     let mut art_retry_count: u8 = 0;
     let mut next_art_retry = Instant::now();
     let art_decoding = Arc::new(AtomicBool::new(false));
-    let pending_art: Arc<Mutex<Option<(TrackArtKey, DecodedArtwork)>>> =
-        Arc::new(Mutex::new(None));
+    let pending_art: Arc<Mutex<Option<(TrackArtKey, DecodedArtwork)>>> = Arc::new(Mutex::new(None));
 
     let lyrics_cache: Arc<Mutex<HashMap<LyricsKey, LyricsLookupResult>>> =
         Arc::new(Mutex::new(HashMap::new()));
@@ -945,7 +952,8 @@ fn run_media_worker_loop(
                             }
                         }
                     } else if tick >= next_smtc_init_attempt {
-                        if let Ok(op) = GlobalSystemMediaTransportControlsSessionManager::RequestAsync()
+                        if let Ok(op) =
+                            GlobalSystemMediaTransportControlsSessionManager::RequestAsync()
                         {
                             pending_smtc_op = Some((op, tick));
                         } else {
@@ -1077,12 +1085,14 @@ fn run_media_worker_loop(
                                                         if let Ok(mut slot) = pending_slot.lock() {
                                                             *slot = Some((key_bg, art));
                                                         }
-                                                        let _ = tx_wake.send(WorkerCommand::WakePoll);
+                                                        let _ =
+                                                            tx_wake.send(WorkerCommand::WakePoll);
                                                     }
                                                 }
                                                 if com_ok {
                                                     unsafe {
-                                                        windows::Win32::System::Com::CoUninitialize();
+                                                        windows::Win32::System::Com::CoUninitialize(
+                                                        );
                                                     }
                                                 }
                                             });
@@ -1099,10 +1109,8 @@ fn run_media_worker_loop(
                                 Some(artist.clone())
                             };
                             let lkey: LyricsKey = (title.clone(), artist_opt.clone());
-                            let cached_l = lyrics_cache
-                                .lock()
-                                .ok()
-                                .and_then(|g| g.get(&lkey).cloned());
+                            let cached_l =
+                                lyrics_cache.lock().ok().and_then(|g| g.get(&lkey).cloned());
                             if let Some(found) = cached_l {
                                 if found.lines.is_empty() {
                                     (Vec::new(), "unavailable".to_string(), None)
@@ -1204,9 +1212,7 @@ fn run_media_worker_loop(
                             duration_sec,
                             artwork_data_url: cached_art.as_ref().map(|a| a.data_url.clone()),
                             artwork_hash: cached_art.as_ref().map(|a| a.hash.clone()),
-                            dominant_color_hex: cached_art
-                                .as_ref()
-                                .map(|a| a.dominant_hex.clone()),
+                            dominant_color_hex: cached_art.as_ref().map(|a| a.dominant_hex.clone()),
                             volume: master_volume,
                             is_muted: master_muted,
                             lyrics,

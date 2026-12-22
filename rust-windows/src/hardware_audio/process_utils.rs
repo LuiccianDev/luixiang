@@ -3,7 +3,11 @@ pub fn classify_audio_session_app(exe_or_name: &str) -> (&'static str, &'static 
     let lower = exe_or_name.trim().to_ascii_lowercase();
     if lower.contains("spotify") {
         ("Spotify", "#1DB954", "music")
-    } else if lower.contains("chrome") || lower.contains("msedge") || lower.contains("firefox") || lower.contains("brave") {
+    } else if lower.contains("chrome")
+        || lower.contains("msedge")
+        || lower.contains("firefox")
+        || lower.contains("brave")
+    {
         let label = if lower.contains("msedge") {
             "Edge"
         } else if lower.contains("firefox") {
@@ -14,7 +18,11 @@ pub fn classify_audio_session_app(exe_or_name: &str) -> (&'static str, &'static 
             "Chrome"
         };
         (label, "#38BDF8", "browser")
-    } else if lower.contains("discord") || lower.contains("teams") || lower.contains("zoom") || lower.contains("meet") {
+    } else if lower.contains("discord")
+        || lower.contains("teams")
+        || lower.contains("zoom")
+        || lower.contains("meet")
+    {
         let label = if lower.contains("discord") {
             "Discord"
         } else if lower.contains("teams") {
@@ -23,7 +31,11 @@ pub fn classify_audio_session_app(exe_or_name: &str) -> (&'static str, &'static 
             "Zoom"
         };
         (label, "#818CF8", "call")
-    } else if lower.contains("vlc") || lower.contains("foobar") || lower.contains("music") || lower.contains("tidal") {
+    } else if lower.contains("vlc")
+        || lower.contains("foobar")
+        || lower.contains("music")
+        || lower.contains("tidal")
+    {
         ("Media Player", "#F472B6", "music")
     } else {
         ("Audio App", "#A78BFA", "podcast")
@@ -92,4 +104,3 @@ pub(super) fn resolve_process_exe_name(pid: u32) -> Option<String> {
     let stem = fname.strip_suffix(".exe").unwrap_or(fname);
     Some(stem.to_string())
 }
-

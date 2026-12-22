@@ -111,7 +111,11 @@ pub(super) async fn process_inbound_message(
 
                 if let Err(err) = valid {
                     let (_, code) = err.http_status_and_code();
-                    deps.record_audit(&session.client_name, &format!("hello:{code}"), AuditOutcome::Blocked);
+                    deps.record_audit(
+                        &session.client_name,
+                        &format!("hello:{code}"),
+                        AuditOutcome::Blocked,
+                    );
                     let req_id = if request_id.is_empty() {
                         "hello".to_string()
                     } else {
@@ -176,8 +180,10 @@ pub(super) async fn process_inbound_message(
                 last_seen_iso: format!("{ts_ms}"),
                 fingerprint_prefix: fp_prefix,
             };
-            deps.events
-                .emit_json("bridge:device_paired", serde_json::json!({ "device": device }));
+            deps.events.emit_json(
+                "bridge:device_paired",
+                serde_json::json!({ "device": device }),
+            );
             deps.record_audit(
                 &session.client_name,
                 &format!("hello:v{}", hello_ack.protocol_version),
@@ -252,7 +258,10 @@ pub(super) async fn process_inbound_message(
         } => {
             if !cap_enabled("audio_mixer") {
                 deps.record_audit(&session.client_name, "audio", AuditOutcome::Blocked);
-                push_ack(&mut outbound_json, BridgeAck::failure(request_id, "audio", "audio_mixer disabled", ts_ms));
+                push_ack(
+                    &mut outbound_json,
+                    BridgeAck::failure(request_id, "audio", "audio_mixer disabled", ts_ms),
+                );
                 return InboundProcessResult {
                     outbound_json,
                     interval_changed,
@@ -269,7 +278,11 @@ pub(super) async fn process_inbound_message(
                             "bridge:audio_output_selected",
                             serde_json::json!({ "outputDevice": dev }),
                         );
-                        deps.record_audit(&session.client_name, "audio:output_device", AuditOutcome::Ok);
+                        deps.record_audit(
+                            &session.client_name,
+                            "audio:output_device",
+                            AuditOutcome::Ok,
+                        );
                         push_ack(
                             &mut outbound_json,
                             BridgeAck::success(
@@ -281,7 +294,11 @@ pub(super) async fn process_inbound_message(
                         );
                     }
                     None => {
-                        deps.record_audit(&session.client_name, "audio:output_device", AuditOutcome::Denied);
+                        deps.record_audit(
+                            &session.client_name,
+                            "audio:output_device",
+                            AuditOutcome::Denied,
+                        );
                         push_ack(
                             &mut outbound_json,
                             BridgeAck::failure(request_id, "audio", "Missing outputDevice", ts_ms),
@@ -321,7 +338,10 @@ pub(super) async fn process_inbound_message(
         } => {
             if !cap_enabled("media_lyrics") {
                 deps.record_audit(&session.client_name, "media", AuditOutcome::Blocked);
-                push_ack(&mut outbound_json, BridgeAck::failure(request_id, "media", "media_lyrics disabled", ts_ms));
+                push_ack(
+                    &mut outbound_json,
+                    BridgeAck::failure(request_id, "media", "media_lyrics disabled", ts_ms),
+                );
                 return InboundProcessResult {
                     outbound_json,
                     interval_changed,
@@ -366,11 +386,19 @@ pub(super) async fn process_inbound_message(
             };
             let ack = match media_res {
                 Ok(_) => {
-                    deps.record_audit(&session.client_name, &format!("media:{command}"), AuditOutcome::Ok);
+                    deps.record_audit(
+                        &session.client_name,
+                        &format!("media:{command}"),
+                        AuditOutcome::Ok,
+                    );
                     BridgeAck::success(request_id, "media", "Media command dispatched", ts_ms)
                 }
                 Err(e) => {
-                    deps.record_audit(&session.client_name, &format!("media:{command}"), AuditOutcome::Denied);
+                    deps.record_audit(
+                        &session.client_name,
+                        &format!("media:{command}"),
+                        AuditOutcome::Denied,
+                    );
                     BridgeAck::failure(request_id, "media", e, ts_ms)
                 }
             };
@@ -385,10 +413,19 @@ pub(super) async fn process_inbound_message(
             brightness_percent,
         } => {
             if !cap_enabled("notch_controls") {
-                deps.record_audit(&session.client_name, "system_brightness", AuditOutcome::Blocked);
+                deps.record_audit(
+                    &session.client_name,
+                    "system_brightness",
+                    AuditOutcome::Blocked,
+                );
                 push_ack(
                     &mut outbound_json,
-                    BridgeAck::failure(request_id, "system_brightness", "notch_controls disabled", ts_ms),
+                    BridgeAck::failure(
+                        request_id,
+                        "system_brightness",
+                        "notch_controls disabled",
+                        ts_ms,
+                    ),
                 );
                 return InboundProcessResult {
                     outbound_json,
@@ -396,16 +433,19 @@ pub(super) async fn process_inbound_message(
                 };
             }
             if deps.media_service.is_live() {
-                let res = tokio::task::spawn_blocking(move || {
-                    set_display_brightness(brightness_percent)
-                })
-                .await
-                .unwrap_or_else(|e| Err(format!("Brightness task failed: {e}")));
+                let res =
+                    tokio::task::spawn_blocking(move || set_display_brightness(brightness_percent))
+                        .await
+                        .unwrap_or_else(|e| Err(format!("Brightness task failed: {e}")));
                 match res {
                     Ok(dto) => {
                         deps.events
                             .emit_json("brightness:updated", serde_json::json!(&dto));
-                        deps.record_audit(&session.client_name, "system_brightness", AuditOutcome::Ok);
+                        deps.record_audit(
+                            &session.client_name,
+                            "system_brightness",
+                            AuditOutcome::Ok,
+                        );
                         push_ack(
                             &mut outbound_json,
                             BridgeAck::success(
@@ -463,7 +503,12 @@ pub(super) async fn process_inbound_message(
                 deps.record_audit(&session.client_name, "system_power", AuditOutcome::Blocked);
                 push_ack(
                     &mut outbound_json,
-                    BridgeAck::failure(request_id, "system_power", "Notch confirmation required", ts_ms),
+                    BridgeAck::failure(
+                        request_id,
+                        "system_power",
+                        "Notch confirmation required",
+                        ts_ms,
+                    ),
                 );
             }
         }
@@ -493,7 +538,12 @@ pub(super) async fn process_inbound_message(
                 deps.record_audit(&session.client_name, "process_kill", AuditOutcome::Blocked);
                 push_ack(
                     &mut outbound_json,
-                    BridgeAck::failure(request_id, "process_kill", "Notch confirmation required", ts_ms),
+                    BridgeAck::failure(
+                        request_id,
+                        "process_kill",
+                        "Notch confirmation required",
+                        ts_ms,
+                    ),
                 );
             }
         }
@@ -505,7 +555,10 @@ pub(super) async fn process_inbound_message(
         } => {
             if !cap_enabled("agents_mirror") {
                 deps.record_audit(&session.client_name, "agent_reply", AuditOutcome::Blocked);
-                push_ack(&mut outbound_json, BridgeAck::failure(request_id, "agent_reply", "agents_mirror disabled", ts_ms));
+                push_ack(
+                    &mut outbound_json,
+                    BridgeAck::failure(request_id, "agent_reply", "agents_mirror disabled", ts_ms),
+                );
                 return InboundProcessResult {
                     outbound_json,
                     interval_changed,
@@ -519,7 +572,10 @@ pub(super) async fn process_inbound_message(
                 _ => None,
             };
             let Some(next_state) = resolved_state else {
-                push_ack(&mut outbound_json, BridgeAck::failure(request_id, "agent_reply", "Invalid decision", ts_ms));
+                push_ack(
+                    &mut outbound_json,
+                    BridgeAck::failure(request_id, "agent_reply", "Invalid decision", ts_ms),
+                );
                 return InboundProcessResult {
                     outbound_json,
                     interval_changed,
@@ -546,11 +602,20 @@ pub(super) async fn process_inbound_message(
                         format_agent_prompt_resolved_ws_json(&outcome.request_id, outcome.state)
                     {
                         outbound_json.push(ws_msg.clone());
-                        session.locally_sent_resolved.insert(outcome.request_id.clone());
+                        session
+                            .locally_sent_resolved
+                            .insert(outcome.request_id.clone());
                         let _ = deps.outbound_tx.send(ws_msg);
                     }
-                    deps.record_audit(&session.client_name, &format!("agent_reply:{decision}"), AuditOutcome::Ok);
-                    push_ack(&mut outbound_json, BridgeAck::success(request_id, "agent_reply", "Decision applied", ts_ms));
+                    deps.record_audit(
+                        &session.client_name,
+                        &format!("agent_reply:{decision}"),
+                        AuditOutcome::Ok,
+                    );
+                    push_ack(
+                        &mut outbound_json,
+                        BridgeAck::success(request_id, "agent_reply", "Decision applied", ts_ms),
+                    );
                 }
                 Err(ResolveError::UnauthorizedSource) => {
                     deps.record_audit(
@@ -571,7 +636,12 @@ pub(super) async fn process_inbound_message(
                 Err(_) => {
                     push_ack(
                         &mut outbound_json,
-                        BridgeAck::failure(request_id, "agent_reply", "No matching pending approval", ts_ms),
+                        BridgeAck::failure(
+                            request_id,
+                            "agent_reply",
+                            "No matching pending approval",
+                            ts_ms,
+                        ),
                     );
                 }
             }
@@ -586,7 +656,10 @@ pub(super) async fn process_inbound_message(
         } => {
             if !cap_enabled("notes_sync") {
                 deps.record_audit(&session.client_name, "note_upsert", AuditOutcome::Blocked);
-                push_ack(&mut outbound_json, BridgeAck::failure(request_id, "note_upsert", "notes_sync disabled", ts_ms));
+                push_ack(
+                    &mut outbound_json,
+                    BridgeAck::failure(request_id, "note_upsert", "notes_sync disabled", ts_ms),
+                );
                 return InboundProcessResult {
                     outbound_json,
                     interval_changed,
@@ -612,9 +685,15 @@ pub(super) async fn process_inbound_message(
                         let _ = deps.outbound_tx.send(sync_json);
                     }
                     deps.record_audit(&session.client_name, "note_delete", AuditOutcome::Ok);
-                    push_ack(&mut outbound_json, BridgeAck::success(request_id, "note_upsert", "Note deleted", ts_ms));
+                    push_ack(
+                        &mut outbound_json,
+                        BridgeAck::success(request_id, "note_upsert", "Note deleted", ts_ms),
+                    );
                 } else {
-                    push_ack(&mut outbound_json, BridgeAck::failure(request_id, "note_upsert", "SQLite error", ts_ms));
+                    push_ack(
+                        &mut outbound_json,
+                        BridgeAck::failure(request_id, "note_upsert", "SQLite error", ts_ms),
+                    );
                 }
             } else {
                 let note = StoredNote {
@@ -647,9 +726,15 @@ pub(super) async fn process_inbound_message(
                         let _ = deps.outbound_tx.send(sync_json);
                     }
                     deps.record_audit(&session.client_name, "note_upsert", AuditOutcome::Ok);
-                    push_ack(&mut outbound_json, BridgeAck::success(request_id, "note_upsert", "Note saved", ts_ms));
+                    push_ack(
+                        &mut outbound_json,
+                        BridgeAck::success(request_id, "note_upsert", "Note saved", ts_ms),
+                    );
                 } else {
-                    push_ack(&mut outbound_json, BridgeAck::failure(request_id, "note_upsert", "SQLite error", ts_ms));
+                    push_ack(
+                        &mut outbound_json,
+                        BridgeAck::failure(request_id, "note_upsert", "SQLite error", ts_ms),
+                    );
                 }
             }
         }
@@ -659,8 +744,20 @@ pub(super) async fn process_inbound_message(
             duration_minutes,
         } => {
             if !cap_enabled("stay_awake_pomodoro") {
-                deps.record_audit(&session.client_name, "stay_awake_set", AuditOutcome::Blocked);
-                push_ack(&mut outbound_json, BridgeAck::failure(request_id, "stay_awake_set", "stay_awake_pomodoro disabled", ts_ms));
+                deps.record_audit(
+                    &session.client_name,
+                    "stay_awake_set",
+                    AuditOutcome::Blocked,
+                );
+                push_ack(
+                    &mut outbound_json,
+                    BridgeAck::failure(
+                        request_id,
+                        "stay_awake_set",
+                        "stay_awake_pomodoro disabled",
+                        ts_ms,
+                    ),
+                );
                 return InboundProcessResult {
                     outbound_json,
                     interval_changed,
@@ -668,7 +765,8 @@ pub(super) async fn process_inbound_message(
             }
             let ack = match deps.stay_awake_manager.set(enabled, Some(duration_minutes)) {
                 Ok(snap) => {
-                    deps.stay_awake_active.store(snap.enabled, Ordering::Release);
+                    deps.stay_awake_active
+                        .store(snap.enabled, Ordering::Release);
                     session.last_stay_awake = Some(snap);
                     deps.events.emit_json(
                         "bridge:stay_awake_set",
@@ -695,8 +793,20 @@ pub(super) async fn process_inbound_message(
             duration_minutes,
         } => {
             if !cap_enabled("stay_awake_pomodoro") {
-                deps.record_audit(&session.client_name, "pomodoro_control", AuditOutcome::Blocked);
-                push_ack(&mut outbound_json, BridgeAck::failure(request_id, "pomodoro_control", "stay_awake_pomodoro disabled", ts_ms));
+                deps.record_audit(
+                    &session.client_name,
+                    "pomodoro_control",
+                    AuditOutcome::Blocked,
+                );
+                push_ack(
+                    &mut outbound_json,
+                    BridgeAck::failure(
+                        request_id,
+                        "pomodoro_control",
+                        "stay_awake_pomodoro disabled",
+                        ts_ms,
+                    ),
+                );
                 return InboundProcessResult {
                     outbound_json,
                     interval_changed,
@@ -704,14 +814,14 @@ pub(super) async fn process_inbound_message(
             }
             let cmd_lower = command.to_ascii_lowercase();
             let updated_snap = if let Ok(mut pomo) = deps.pomodoro_state.lock() {
-                let target_mins = duration_minutes
-                    .filter(|&m| m > 0)
-                    .map(|m| m.clamp(1, 120));
+                let target_mins = duration_minutes.filter(|&m| m > 0).map(|m| m.clamp(1, 120));
                 match cmd_lower.as_str() {
                     "start" | "resume" => {
                         if let Some(m) = target_mins {
                             pomo.total_seconds = m * 60;
-                            if pomo.remaining_seconds == 0 || pomo.remaining_seconds > pomo.total_seconds {
+                            if pomo.remaining_seconds == 0
+                                || pomo.remaining_seconds > pomo.total_seconds
+                            {
                                 pomo.remaining_seconds = pomo.total_seconds;
                             }
                         }
@@ -757,8 +867,15 @@ pub(super) async fn process_inbound_message(
                     let _ = deps.outbound_tx.send(ws_json);
                 }
             }
-            deps.record_audit(&session.client_name, &format!("pomodoro:{command}"), AuditOutcome::Ok);
-            push_ack(&mut outbound_json, BridgeAck::success(request_id, "pomodoro_control", "Pomodoro updated", ts_ms));
+            deps.record_audit(
+                &session.client_name,
+                &format!("pomodoro:{command}"),
+                AuditOutcome::Ok,
+            );
+            push_ack(
+                &mut outbound_json,
+                BridgeAck::success(request_id, "pomodoro_control", "Pomodoro updated", ts_ms),
+            );
         }
         BridgeInboundMessage::NotchControl {
             request_id,
@@ -767,7 +884,15 @@ pub(super) async fn process_inbound_message(
         } => {
             if !cap_enabled("notch_controls") {
                 deps.record_audit(&session.client_name, "notch_control", AuditOutcome::Blocked);
-                push_ack(&mut outbound_json, BridgeAck::failure(request_id, "notch_control", "notch_controls disabled", ts_ms));
+                push_ack(
+                    &mut outbound_json,
+                    BridgeAck::failure(
+                        request_id,
+                        "notch_control",
+                        "notch_controls disabled",
+                        ts_ms,
+                    ),
+                );
                 return InboundProcessResult {
                     outbound_json,
                     interval_changed,
@@ -780,8 +905,20 @@ pub(super) async fn process_inbound_message(
                     "viewId": view_id,
                 }),
             );
-            deps.record_audit(&session.client_name, &format!("notch_control:{action}"), AuditOutcome::Ok);
-            push_ack(&mut outbound_json, BridgeAck::success(request_id, "notch_control", "Notch action dispatched", ts_ms));
+            deps.record_audit(
+                &session.client_name,
+                &format!("notch_control:{action}"),
+                AuditOutcome::Ok,
+            );
+            push_ack(
+                &mut outbound_json,
+                BridgeAck::success(
+                    request_id,
+                    "notch_control",
+                    "Notch action dispatched",
+                    ts_ms,
+                ),
+            );
         }
         BridgeInboundMessage::ShelfPush {
             request_id,
@@ -791,7 +928,10 @@ pub(super) async fn process_inbound_message(
         } => {
             if !cap_enabled("notch_controls") {
                 deps.record_audit(&session.client_name, "shelf_push", AuditOutcome::Blocked);
-                push_ack(&mut outbound_json, BridgeAck::failure(request_id, "shelf_push", "notch_controls disabled", ts_ms));
+                push_ack(
+                    &mut outbound_json,
+                    BridgeAck::failure(request_id, "shelf_push", "notch_controls disabled", ts_ms),
+                );
                 return InboundProcessResult {
                     outbound_json,
                     interval_changed,
@@ -852,7 +992,12 @@ pub(super) async fn process_inbound_message(
                 deps.record_audit(&session.client_name, "action:invalid", AuditOutcome::Denied);
                 push_ack(
                     &mut outbound_json,
-                    BridgeAck::failure(request_id, "action", "Missing macro id or actionType", ts_ms),
+                    BridgeAck::failure(
+                        request_id,
+                        "action",
+                        "Missing macro id or actionType",
+                        ts_ms,
+                    ),
                 );
                 return InboundProcessResult {
                     outbound_json,
@@ -909,7 +1054,12 @@ pub(super) async fn process_inbound_message(
                 );
                 push_ack(
                     &mut outbound_json,
-                    BridgeAck::success(request_id, "action", format!("Action dispatched: {label}"), ts_ms),
+                    BridgeAck::success(
+                        request_id,
+                        "action",
+                        format!("Action dispatched: {label}"),
+                        ts_ms,
+                    ),
                 );
             }
         }
@@ -994,7 +1144,12 @@ pub(super) async fn process_inbound_message(
                 deps.record_audit(&session.client_name, "power_profile", AuditOutcome::Blocked);
                 push_ack(
                     &mut outbound_json,
-                    BridgeAck::failure(request_id, "power_profile", "notch_controls disabled", ts_ms),
+                    BridgeAck::failure(
+                        request_id,
+                        "power_profile",
+                        "notch_controls disabled",
+                        ts_ms,
+                    ),
                 );
                 return InboundProcessResult {
                     outbound_json,
@@ -1002,7 +1157,11 @@ pub(super) async fn process_inbound_message(
                 };
             }
             let Some(normalized) = normalize_power_profile(&profile) else {
-                deps.record_audit(&session.client_name, "power_profile:invalid", AuditOutcome::Blocked);
+                deps.record_audit(
+                    &session.client_name,
+                    "power_profile:invalid",
+                    AuditOutcome::Blocked,
+                );
                 push_ack(
                     &mut outbound_json,
                     BridgeAck::failure(
@@ -1078,4 +1237,3 @@ pub(super) async fn process_inbound_message(
         interval_changed,
     }
 }
-

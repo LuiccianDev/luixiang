@@ -99,8 +99,9 @@ pub(super) async fn handle_fast_rpc(
             if is_notification {
                 None
             } else {
-                req.id
-                    .map(|id| jsonrpc_error(Some(id), -32601, &format!("Method not found: {other}")))
+                req.id.map(|id| {
+                    jsonrpc_error(Some(id), -32601, &format!("Method not found: {other}"))
+                })
             }
         }
     }
@@ -115,7 +116,9 @@ pub(super) async fn handle_async_rpc(
 ) -> Option<String> {
     let id = req.id?;
     match req.method.as_str() {
-        "tools/call" => Some(handle_tools_call(deps, client_info, id, req.params, shutdown_rx).await),
+        "tools/call" => {
+            Some(handle_tools_call(deps, client_info, id, req.params, shutdown_rx).await)
+        }
         "hook/approve" => {
             Some(handle_hook_approve(deps, client_info, id, req.params, shutdown_rx).await)
         }

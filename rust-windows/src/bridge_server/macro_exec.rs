@@ -107,11 +107,7 @@ fn env_path(var: &str, rel: &str) -> Option<PathBuf> {
 }
 
 fn first_existing(candidates: &[Option<PathBuf>]) -> Option<PathBuf> {
-    candidates
-        .iter()
-        .flatten()
-        .find(|p| p.is_file())
-        .cloned()
+    candidates.iter().flatten().find(|p| p.is_file()).cloned()
 }
 
 fn spawn_detached(exe: &Path, args: &[&str]) -> Result<(), String> {
@@ -136,7 +132,9 @@ fn launch_whitelisted_app(app_key: &str) -> Result<String, String> {
             Ok("Steam iniciado.".to_string())
         }
         "discord" => {
-            if let Some(updater) = env_path("LOCALAPPDATA", r"Discord\Update.exe").filter(|p| p.is_file()) {
+            if let Some(updater) =
+                env_path("LOCALAPPDATA", r"Discord\Update.exe").filter(|p| p.is_file())
+            {
                 spawn_detached(&updater, &["--processStart", "Discord.exe"])?;
                 return Ok("Discord iniciado.".to_string());
             }
@@ -163,7 +161,9 @@ fn launch_whitelisted_app(app_key: &str) -> Result<String, String> {
         "code" => {
             let candidates = [
                 env_path("LOCALAPPDATA", r"Programs\Microsoft VS Code\Code.exe"),
-                Some(PathBuf::from(r"C:\Program Files\Microsoft VS Code\Code.exe")),
+                Some(PathBuf::from(
+                    r"C:\Program Files\Microsoft VS Code\Code.exe",
+                )),
             ];
             let exe = first_existing(&candidates)
                 .ok_or_else(|| "VS Code no está instalado en esta PC.".to_string())?;
@@ -173,7 +173,9 @@ fn launch_whitelisted_app(app_key: &str) -> Result<String, String> {
         "terminal" => {
             let candidates = [
                 env_path("LOCALAPPDATA", r"Microsoft\WindowsApps\wt.exe"),
-                Some(PathBuf::from(r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe")),
+                Some(PathBuf::from(
+                    r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe",
+                )),
             ];
             let exe = first_existing(&candidates)
                 .ok_or_else(|| "Terminal no disponible en esta PC.".to_string())?;
@@ -187,9 +189,15 @@ fn launch_whitelisted_app(app_key: &str) -> Result<String, String> {
         }
         "browser" => {
             let candidates = [
-                Some(PathBuf::from(r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe")),
-                Some(PathBuf::from(r"C:\Program Files\Microsoft\Edge\Application\msedge.exe")),
-                Some(PathBuf::from(r"C:\Program Files\Google\Chrome\Application\chrome.exe")),
+                Some(PathBuf::from(
+                    r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
+                )),
+                Some(PathBuf::from(
+                    r"C:\Program Files\Microsoft\Edge\Application\msedge.exe",
+                )),
+                Some(PathBuf::from(
+                    r"C:\Program Files\Google\Chrome\Application\chrome.exe",
+                )),
             ];
             let exe = first_existing(&candidates)
                 .ok_or_else(|| "No se encontró navegador (Edge/Chrome) instalado.".to_string())?;
@@ -427,7 +435,11 @@ Power Scheme GUID: 8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c  (High performance)
     fn cooldown_blocks_rapid_duplicate_macro_triggers() {
         let now = Instant::now();
         assert!(check_and_record_cooldown("test:rapid_key", now).is_ok());
-        assert!(check_and_record_cooldown("test:rapid_key", now + Duration::from_millis(100)).is_err());
-        assert!(check_and_record_cooldown("test:rapid_key", now + Duration::from_millis(700)).is_ok());
+        assert!(
+            check_and_record_cooldown("test:rapid_key", now + Duration::from_millis(100)).is_err()
+        );
+        assert!(
+            check_and_record_cooldown("test:rapid_key", now + Duration::from_millis(700)).is_ok()
+        );
     }
 }

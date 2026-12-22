@@ -18,7 +18,9 @@ use rusqlite::{params, Connection};
 use serde::{Deserialize, Serialize};
 
 use crate::android_bridge::{AndroidTransportMode, DESKDECK_DEFAULT_PORT};
-use crate::command_bus::{is_clipboard_concealed, AuditOutcome, CommandChannel, APPROVAL_TIMEOUT_SECS};
+use crate::command_bus::{
+    is_clipboard_concealed, AuditOutcome, CommandChannel, APPROVAL_TIMEOUT_SECS,
+};
 use crate::hotkeys::QuickActionShortcutMap;
 use crate::mcp_server::McpPermissionSet;
 
@@ -357,7 +359,10 @@ impl AppPersistedSettings {
         if !matches!(self.face_id_hello_config.auto_lock_minutes, 0 | 2 | 5 | 15) {
             self.face_id_hello_config.auto_lock_minutes = 5;
         }
-        if !matches!(self.vault_policy.ask_ai_profile.as_str(), "fast" | "balanced") {
+        if !matches!(
+            self.vault_policy.ask_ai_profile.as_str(),
+            "fast" | "balanced"
+        ) {
             self.vault_policy.ask_ai_profile = "fast".to_string();
         }
     }
@@ -370,10 +375,10 @@ impl AppPersistedSettings {
             return Ok(defaults);
         }
 
-        let raw = fs::read_to_string(path)
-            .map_err(|e| format!("Failed to read config.json: {e}"))?;
-        let mut parsed: Self = serde_json::from_str(&raw)
-            .map_err(|e| format!("Failed to parse config.json: {e}"))?;
+        let raw =
+            fs::read_to_string(path).map_err(|e| format!("Failed to read config.json: {e}"))?;
+        let mut parsed: Self =
+            serde_json::from_str(&raw).map_err(|e| format!("Failed to parse config.json: {e}"))?;
         parsed.enforce_invariants();
         Ok(parsed)
     }
@@ -625,8 +630,8 @@ impl LocalDatabase {
                 .map_err(|e| format!("Failed to create SQLite directory: {e}"))?;
         }
 
-        let conn = Connection::open(path)
-            .map_err(|e| format!("Failed to open luixiang.db: {e}"))?;
+        let conn =
+            Connection::open(path).map_err(|e| format!("Failed to open luixiang.db: {e}"))?;
         let db = Self { conn };
         db.init_schema()?;
         Ok(db)
@@ -719,7 +724,9 @@ impl LocalDatabase {
         let channel_str = match channel {
             CommandChannel::Mcp => "mcp",
             CommandChannel::Android => "android",
-            CommandChannel::LocalNotch => return Err("LocalNotch events are not stored in connection_audit".to_string()),
+            CommandChannel::LocalNotch => {
+                return Err("LocalNotch events are not stored in connection_audit".to_string())
+            }
         };
         let outcome_str = match outcome {
             AuditOutcome::Ok => "ok",
@@ -791,17 +798,20 @@ impl LocalDatabase {
             .map_err(|e| format!("Failed to prepare audit query: {e}"))?;
 
         let rows = stmt
-            .query_map(params![channel_filter, outcome_filter, capped_limit], |row| {
-                Ok(StoredAuditEntry {
-                    id: row.get(0)?,
-                    timestamp_utc_ms: row.get(1)?,
-                    channel: row.get(2)?,
-                    client: row.get(3)?,
-                    action: row.get(4)?,
-                    outcome: row.get(5)?,
-                    payload_stored: false,
-                })
-            })
+            .query_map(
+                params![channel_filter, outcome_filter, capped_limit],
+                |row| {
+                    Ok(StoredAuditEntry {
+                        id: row.get(0)?,
+                        timestamp_utc_ms: row.get(1)?,
+                        channel: row.get(2)?,
+                        client: row.get(3)?,
+                        action: row.get(4)?,
+                        outcome: row.get(5)?,
+                        payload_stored: false,
+                    })
+                },
+            )
             .map_err(|e| format!("Failed to query connection_audit: {e}"))?;
 
         let mut entries = Vec::new();
@@ -1035,7 +1045,10 @@ impl LocalDatabase {
     pub fn delete_clipboard_entry(&self, entry_id: &str) -> Result<bool, String> {
         let changed = self
             .conn
-            .execute("DELETE FROM clipboard_history WHERE entry_id = ?1", params![entry_id])
+            .execute(
+                "DELETE FROM clipboard_history WHERE entry_id = ?1",
+                params![entry_id],
+            )
             .map_err(|e| format!("Failed to delete clipboard_history row: {e}"))?;
         Ok(changed > 0)
     }
@@ -1129,7 +1142,9 @@ impl LocalDatabase {
             })
             .map_err(|e| format!("Failed to query get_todo: {e}"))?;
         match rows.next() {
-            Some(row) => row.map(Some).map_err(|e| format!("Failed to decode todo row: {e}")),
+            Some(row) => row
+                .map(Some)
+                .map_err(|e| format!("Failed to decode todo row: {e}")),
             None => Ok(None),
         }
     }
@@ -1219,7 +1234,10 @@ impl LocalDatabase {
     pub fn delete_shelf_item(&self, item_id: &str) -> Result<bool, String> {
         let changed = self
             .conn
-            .execute("DELETE FROM shelf_items WHERE item_id = ?1", params![item_id])
+            .execute(
+                "DELETE FROM shelf_items WHERE item_id = ?1",
+                params![item_id],
+            )
             .map_err(|e| format!("Failed to delete shelf_item: {e}"))?;
         Ok(changed > 0)
     }
@@ -1361,9 +1379,7 @@ impl LocalDatabase {
         goal_ml: Option<u32>,
     ) -> Result<StoredHydrationDay, String> {
         let existing = self.get_hydration_day(date_key)?;
-        let resolved_goal = goal_ml
-            .unwrap_or(existing.goal_ml)
-            .clamp(250, 10_000);
+        let resolved_goal = goal_ml.unwrap_or(existing.goal_ml).clamp(250, 10_000);
         let day = StoredHydrationDay {
             date_key: date_key.to_string(),
             total_ml: 0,
@@ -1449,20 +1465,34 @@ mod tests {
                 "text",
                 "super-secret-password",
                 false,
-                &["CF_UNICODETEXT", "ExcludeClipboardContentFromMonitorProcessing"],
+                &[
+                    "CF_UNICODETEXT",
+                    "ExcludeClipboardContentFromMonitorProcessing",
+                ],
             )
             .expect("filter concealed");
         assert!(!stored_secret);
         assert!(db.list_clipboard(10).expect("list").is_empty());
 
         let stored_normal = db
-            .insert_clipboard_if_allowed("clip-2", "text", "hello notch", false, &["CF_UNICODETEXT"])
+            .insert_clipboard_if_allowed(
+                "clip-2",
+                "text",
+                "hello notch",
+                false,
+                &["CF_UNICODETEXT"],
+            )
             .expect("insert normal");
         assert!(stored_normal);
         assert_eq!(db.list_clipboard(10).expect("list").len(), 1);
 
         let audit = db
-            .append_audit(CommandChannel::Mcp, "claude_code", "shelf_list", AuditOutcome::Ok)
+            .append_audit(
+                CommandChannel::Mcp,
+                "claude_code",
+                "shelf_list",
+                AuditOutcome::Ok,
+            )
             .expect("append audit");
         assert!(!audit.payload_stored);
         let rows = db.list_audit("mcp", "ok", 50).expect("list audit");
@@ -1470,7 +1500,10 @@ mod tests {
         assert_eq!(rows[0].action, "shelf_list");
 
         db.clear_audit().expect("clear");
-        assert!(db.list_audit("all", "all", 50).expect("list empty").is_empty());
+        assert!(db
+            .list_audit("all", "all", 50)
+            .expect("list empty")
+            .is_empty());
 
         let _ = fs::remove_dir_all(&dir);
     }
@@ -1483,8 +1516,13 @@ mod tests {
 
         // Rapid-fire audits within same millisecond must never collide on PRIMARY KEY
         for i in 0..10 {
-            db.append_audit(CommandChannel::Mcp, "codex", &format!("act_{i}"), AuditOutcome::Ok)
-                .expect("append rapid audit");
+            db.append_audit(
+                CommandChannel::Mcp,
+                "codex",
+                &format!("act_{i}"),
+                AuditOutcome::Ok,
+            )
+            .expect("append rapid audit");
         }
         assert_eq!(db.list_audit("mcp", "ok", 50).expect("list").len(), 10);
 
@@ -1556,7 +1594,10 @@ mod tests {
             serde_json::from_str(r#"{"schemaVersion":1,"shell":{"style":"island"}}"#)
                 .expect("deserialize legacy config");
         assert!(legacy.shell.side_notch_enabled);
-        assert_eq!(legacy.shell.hidden_carousel_modules, vec!["camera".to_string()]);
+        assert_eq!(
+            legacy.shell.hidden_carousel_modules,
+            vec!["camera".to_string()]
+        );
         assert_eq!(legacy.shell.display_index, -1);
         assert_eq!(legacy.ring_config.ring_count, 2);
         assert!(legacy.ring_config.hold_to_run);
@@ -1624,10 +1665,8 @@ mod tests {
 
     #[test]
     fn notifications_crud_and_fifo_rotation_capped_at_50() {
-        let dir = std::env::temp_dir().join(format!(
-            "luixiang-notifs-test-{}",
-            unix_timestamp_ms()
-        ));
+        let dir =
+            std::env::temp_dir().join(format!("luixiang-notifs-test-{}", unix_timestamp_ms()));
         let paths = StoragePaths::in_directory(&dir);
         let db = LocalDatabase::open(&paths.sqlite_file).expect("open sqlite");
 
@@ -1637,8 +1676,16 @@ mod tests {
                 source: "MCP".to_string(),
                 title: format!("Alert {i}"),
                 message: format!("Body {i}"),
-                level: if i % 2 == 0 { "info".into() } else { "success".into() },
-                copy_text: if i % 3 == 0 { Some(format!("code-{i}")) } else { None },
+                level: if i % 2 == 0 {
+                    "info".into()
+                } else {
+                    "success".into()
+                },
+                copy_text: if i % 3 == 0 {
+                    Some(format!("code-{i}"))
+                } else {
+                    None
+                },
                 open_target: if i % 2 == 0 {
                     Some(format!("https://example.com/{i}"))
                 } else {
@@ -1682,9 +1729,18 @@ mod tests {
         let db = LocalDatabase::open(&paths.sqlite_file).expect("open sqlite");
 
         // Exact Gregorian calendar arithmetic (leap & non-leap boundaries)
-        assert_eq!(shift_date_key_days("2026-03-01", -1).as_deref(), Some("2026-02-28"));
-        assert_eq!(shift_date_key_days("2024-03-01", -1).as_deref(), Some("2024-02-29"));
-        assert_eq!(shift_date_key_days("2026-03-31", -90).as_deref(), Some("2025-12-31"));
+        assert_eq!(
+            shift_date_key_days("2026-03-01", -1).as_deref(),
+            Some("2026-02-28")
+        );
+        assert_eq!(
+            shift_date_key_days("2024-03-01", -1).as_deref(),
+            Some("2024-02-29")
+        );
+        assert_eq!(
+            shift_date_key_days("2026-03-31", -90).as_deref(),
+            Some("2025-12-31")
+        );
 
         // Seed an old row (> 90 days ago) and a retained row (<= 90 days ago)
         let old_day = db
@@ -1724,7 +1780,9 @@ mod tests {
         assert_eq!(next_day.total_ml, 0);
 
         // Explicit reset clears today to 0 ml
-        let reset = db.reset_hydration_day("2026-03-31", None).expect("reset today");
+        let reset = db
+            .reset_hydration_day("2026-03-31", None)
+            .expect("reset today");
         assert_eq!(reset.total_ml, 0);
         assert!(reset.hourly.iter().all(|b| b.ml == 0));
 
@@ -1746,13 +1804,17 @@ mod tests {
         let mut cfg = AppPersistedSettings::default();
         cfg.language = Some("ES-es".to_string());
         cfg.save_atomic(&paths.config_file).expect("save es config");
-        let loaded_es = AppPersistedSettings::load_or_default(&paths.config_file).expect("reload es");
+        let loaded_es =
+            AppPersistedSettings::load_or_default(&paths.config_file).expect("reload es");
         assert_eq!(loaded_es.language.as_deref(), Some("es"));
 
         let mut cfg_en = AppPersistedSettings::default();
         cfg_en.language = Some("en".to_string());
-        cfg_en.save_atomic(&paths.config_file).expect("save en config");
-        let loaded_en = AppPersistedSettings::load_or_default(&paths.config_file).expect("reload en");
+        cfg_en
+            .save_atomic(&paths.config_file)
+            .expect("save en config");
+        let loaded_en =
+            AppPersistedSettings::load_or_default(&paths.config_file).expect("reload en");
         assert_eq!(loaded_en.language.as_deref(), Some("en"));
 
         let mut cfg_invalid = AppPersistedSettings::default();

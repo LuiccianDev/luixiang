@@ -241,7 +241,9 @@ pub fn request_windows_hello_verification(reason: &str) -> Result<HelloVerifyDat
     let prompt = HSTRING::from(clean_reason);
     let result = UserConsentVerifier::RequestVerificationAsync(&prompt)
         .and_then(|op| op.get())
-        .map_err(|e| VaultError::hello_cancelled(format!("Verificación Windows Hello fallida: {e}")))?;
+        .map_err(|e| {
+            VaultError::hello_cancelled(format!("Verificación Windows Hello fallida: {e}"))
+        })?;
 
     if result == UserConsentVerificationResult::Verified {
         Ok(HelloVerifyData {
@@ -538,7 +540,9 @@ pub fn vault_prompt_store(
         };
 
         unpack_res.map_err(|e| {
-            VaultError::dpapi(format!("No se pudo desempaquetar la credencial de CredUI: {e}"))
+            VaultError::dpapi(format!(
+                "No se pudo desempaquetar la credencial de CredUI: {e}"
+            ))
         })?;
 
         let trimmed_len = pass_buf

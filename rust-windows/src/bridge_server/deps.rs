@@ -52,7 +52,10 @@ impl BridgeRuntimeDeps {
         Arc::new(vault::read_bridge_token_optional)
     }
 
-    pub(super) fn current_android_config(&self, cfg: &PersistedAndroidBridgeConfig) -> AndroidBridgeConfig {
+    pub(super) fn current_android_config(
+        &self,
+        cfg: &PersistedAndroidBridgeConfig,
+    ) -> AndroidBridgeConfig {
         AndroidBridgeConfig {
             enabled: cfg.enabled,
             auto_start_with_notch: cfg.auto_start_with_notch,
@@ -65,8 +68,10 @@ impl BridgeRuntimeDeps {
     pub(super) fn record_audit(&self, client: &str, action: &str, outcome: AuditOutcome) {
         if let Ok(db) = self.db.lock() {
             if let Ok(entry) = db.append_audit(CommandChannel::Android, client, action, outcome) {
-                self.events
-                    .emit_json("audit:entry_appended", serde_json::json!({ "entry": entry }));
+                self.events.emit_json(
+                    "audit:entry_appended",
+                    serde_json::json!({ "entry": entry }),
+                );
             }
         }
     }
@@ -82,7 +87,12 @@ impl BridgeRuntimeDeps {
         }
     }
 
-    pub(super) fn emit_status(&self, transport: AndroidTransportMode, port: u16, error: Option<&str>) {
+    pub(super) fn emit_status(
+        &self,
+        transport: AndroidTransportMode,
+        port: u16,
+        error: Option<&str>,
+    ) {
         self.events.emit_json(
             "bridge:status_changed",
             serde_json::json!({

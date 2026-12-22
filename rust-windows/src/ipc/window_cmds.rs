@@ -114,7 +114,10 @@ pub async fn audit_record(
         };
         match guard.append_audit(parsed_channel, &client, &action, parsed_outcome) {
             Ok(entry) => {
-                let _ = app.emit("audit:entry_appended", serde_json::json!({ "entry": entry }));
+                let _ = app.emit(
+                    "audit:entry_appended",
+                    serde_json::json!({ "entry": entry }),
+                );
                 IpcEnvelope::ok(entry)
             }
             Err(e) => IpcEnvelope::err("STORAGE_IO_ERROR", e, true),
@@ -154,8 +157,13 @@ where
             return IpcEnvelope::err("INVALID_PAYLOAD", "Failed to serialize settings", true);
         };
         merge_json_object(&mut current_val, patch.clone());
-        let Ok(mut preview_next) = serde_json::from_value::<AppPersistedSettings>(current_val) else {
-            return IpcEnvelope::err("INVALID_PAYLOAD", "Invalid AppPersistedSettings patch", true);
+        let Ok(mut preview_next) = serde_json::from_value::<AppPersistedSettings>(current_val)
+        else {
+            return IpcEnvelope::err(
+                "INVALID_PAYLOAD",
+                "Invalid AppPersistedSettings patch",
+                true,
+            );
         };
         preview_next.enforce_invariants();
         cfg.vault_policy.require_windows_hello && !preview_next.vault_policy.require_windows_hello
@@ -185,7 +193,11 @@ where
     };
     merge_json_object(&mut current_val, patch);
     let Ok(mut next) = serde_json::from_value::<AppPersistedSettings>(current_val) else {
-        return IpcEnvelope::err("INVALID_PAYLOAD", "Invalid AppPersistedSettings patch", true);
+        return IpcEnvelope::err(
+            "INVALID_PAYLOAD",
+            "Invalid AppPersistedSettings patch",
+            true,
+        );
     };
     next.enforce_invariants();
     if let Err(e) = save_settings_to(paths, &next) {
@@ -269,9 +281,11 @@ pub fn window_set_hit_regions(
     payload: HitRegionsPayload,
 ) -> IpcEnvelope<SavedData> {
     match payload.top_rects {
-        Some(top) => state
-            .click_through
-            .update_regions_with_top(payload.rects, top, payload.full_capture),
+        Some(top) => {
+            state
+                .click_through
+                .update_regions_with_top(payload.rects, top, payload.full_capture)
+        }
         None => state
             .click_through
             .update_regions(payload.rects, payload.full_capture),
@@ -292,9 +306,7 @@ pub fn window_set_focusable(
 }
 
 #[tauri::command]
-pub fn window_get_cursor_pos(
-    state: State<'_, AppRuntimeState>,
-) -> IpcEnvelope<WindowCursorPos> {
+pub fn window_get_cursor_pos(state: State<'_, AppRuntimeState>) -> IpcEnvelope<WindowCursorPos> {
     let hwnd = state.hwnd_raw.load(Ordering::Acquire);
     match get_cursor_pos_in_window(hwnd) {
         Some(pos) => IpcEnvelope::ok(pos),
@@ -631,10 +643,18 @@ pub async fn window_settings_relay(
 ) -> Result<IpcEnvelope<SavedData>, String> {
     use tauri::Manager;
     if !matches!(target.as_str(), "main" | "settings") {
-        return Ok(IpcEnvelope::err("INVALID_TARGET", "Unsupported relay target", true));
+        return Ok(IpcEnvelope::err(
+            "INVALID_TARGET",
+            "Unsupported relay target",
+            true,
+        ));
     }
     if !event_name.starts_with("settings:") {
-        return Ok(IpcEnvelope::err("INVALID_EVENT", "Unsupported relay event", true));
+        return Ok(IpcEnvelope::err(
+            "INVALID_EVENT",
+            "Unsupported relay event",
+            true,
+        ));
     }
     if target == "settings" && app.get_webview_window("settings").is_none() {
         return Ok(IpcEnvelope::ok(SavedData { saved: false }));
@@ -646,4 +666,3 @@ pub async fn window_settings_relay(
 // ============================================================================
 // Domain 6 — Live Windows Hardware (Telemetry, Stay Awake, WASAPI, GSMTC, Clipboard)
 // ============================================================================
-

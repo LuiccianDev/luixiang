@@ -168,17 +168,20 @@ impl StayAwakeManager {
                                                 "remainingSeconds": 0,
                                             }),
                                         );
-                                        if let Ok(ws_json) = serde_json::to_string(&serde_json::json!({
-                                            "type": "stay_awake",
-                                            "enabled": false,
-                                            "durationMinutes": current.duration_minutes,
-                                            "remainingSeconds": 0,
-                                        })) {
+                                        if let Ok(ws_json) =
+                                            serde_json::to_string(&serde_json::json!({
+                                                "type": "stay_awake",
+                                                "enabled": false,
+                                                "durationMinutes": current.duration_minutes,
+                                                "remainingSeconds": 0,
+                                            }))
+                                        {
                                             let _ = android_outbound_tx.send(ws_json);
                                         }
                                     } else {
                                         current.remaining_seconds =
-                                            deadline.saturating_duration_since(now).as_secs() as u32;
+                                            deadline.saturating_duration_since(now).as_secs()
+                                                as u32;
                                         if let Ok(mut g) = state_bg.lock() {
                                             *g = current;
                                         }
@@ -198,10 +201,7 @@ impl StayAwakeManager {
     }
 
     pub fn snapshot(&self) -> StayAwakeStateSnapshot {
-        self.state
-            .lock()
-            .map(|g| *g)
-            .unwrap_or_default()
+        self.state.lock().map(|g| *g).unwrap_or_default()
     }
 
     pub fn set(
@@ -214,7 +214,9 @@ impl StayAwakeManager {
                 .state
                 .lock()
                 .map_err(|_| "StayAwake lock poisoned".to_string())?;
-            let mins = duration_minutes.unwrap_or(g.duration_minutes).clamp(15, 240);
+            let mins = duration_minutes
+                .unwrap_or(g.duration_minutes)
+                .clamp(15, 240);
             g.enabled = enabled;
             g.duration_minutes = mins;
             g.remaining_seconds = mins * 60;

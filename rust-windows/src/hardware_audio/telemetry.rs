@@ -26,11 +26,15 @@ pub fn compute_cpu_usage_percent(prev: CpuTimesSample, curr: CpuTimesSample) -> 
         return 0;
     }
     let busy = total.saturating_sub(idle_delta);
-    ((busy as f64 / total as f64) * 100.0).round().clamp(0.0, 100.0) as u32
+    ((busy as f64 / total as f64) * 100.0)
+        .round()
+        .clamp(0.0, 100.0) as u32
 }
 
 /// Samples current Windows CPU times and physical memory status (`GlobalMemoryStatusEx`).
-pub fn sample_windows_telemetry(prev_cpu: &mut Option<CpuTimesSample>) -> Result<WindowsTelemetrySnapshot, String> {
+pub fn sample_windows_telemetry(
+    prev_cpu: &mut Option<CpuTimesSample>,
+) -> Result<WindowsTelemetrySnapshot, String> {
     #[cfg(windows)]
     {
         use windows::Win32::Foundation::FILETIME;

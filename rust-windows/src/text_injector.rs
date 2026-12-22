@@ -58,10 +58,7 @@ pub fn normalize_injection_text(raw: &str) -> String {
 }
 
 /// Entry point called from Tauri IPC (`run_blocking_ipc`).
-pub fn inject_dictation_text(
-    raw_text: &str,
-    keep_clipboard_backup: bool,
-) -> DictationInjectResult {
+pub fn inject_dictation_text(raw_text: &str, keep_clipboard_backup: bool) -> DictationInjectResult {
     let text = normalize_injection_text(raw_text);
     if text.is_empty() {
         return DictationInjectResult {
@@ -100,10 +97,7 @@ struct EditableFocusInfo {
 }
 
 #[cfg(target_os = "windows")]
-fn inject_dictation_text_windows(
-    text: &str,
-    keep_clipboard_backup: bool,
-) -> DictationInjectResult {
+fn inject_dictation_text_windows(text: &str, keep_clipboard_backup: bool) -> DictationInjectResult {
     let own_pid = std::process::id();
     let focus = detect_external_editable_focus(own_pid);
     let method = select_injection_method(text, focus.is_editable);

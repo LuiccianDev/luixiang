@@ -25,20 +25,22 @@ pub async fn hw_set_stay_awake(
 ) -> Result<IpcEnvelope<bool>, String> {
     let stay_awake_manager = state.stay_awake_manager.clone();
     let outbound_tx = state.android_outbound_tx.clone();
-    run_blocking_ipc(move || match stay_awake_manager.set(enabled, duration_minutes) {
-        Ok(snap) => {
-            if let Ok(ws_json) = serde_json::to_string(&serde_json::json!({
-                "type": "stay_awake",
-                "enabled": snap.enabled,
-                "durationMinutes": snap.duration_minutes,
-                "remainingSeconds": snap.remaining_seconds,
-            })) {
-                let _ = outbound_tx.send(ws_json);
+    run_blocking_ipc(
+        move || match stay_awake_manager.set(enabled, duration_minutes) {
+            Ok(snap) => {
+                if let Ok(ws_json) = serde_json::to_string(&serde_json::json!({
+                    "type": "stay_awake",
+                    "enabled": snap.enabled,
+                    "durationMinutes": snap.duration_minutes,
+                    "remainingSeconds": snap.remaining_seconds,
+                })) {
+                    let _ = outbound_tx.send(ws_json);
+                }
+                IpcEnvelope::ok(snap.enabled)
             }
-            IpcEnvelope::ok(snap.enabled)
-        }
-        Err(e) => IpcEnvelope::err("STORAGE_IO_ERROR", e, true),
-    })
+            Err(e) => IpcEnvelope::err("STORAGE_IO_ERROR", e, true),
+        },
+    )
     .await
 }
 
@@ -82,10 +84,12 @@ pub async fn hw_media_command(
     seek_seconds: Option<u32>,
 ) -> Result<IpcEnvelope<bool>, String> {
     let media_svc = state.media_service.clone();
-    run_blocking_ipc(move || match media_svc.send_media_command(&command, seek_seconds) {
-        Ok(ok) => IpcEnvelope::ok(ok),
-        Err(e) => IpcEnvelope::err("INVALID_PAYLOAD", e, true),
-    })
+    run_blocking_ipc(
+        move || match media_svc.send_media_command(&command, seek_seconds) {
+            Ok(ok) => IpcEnvelope::ok(ok),
+            Err(e) => IpcEnvelope::err("INVALID_PAYLOAD", e, true),
+        },
+    )
     .await
 }
 
@@ -205,10 +209,12 @@ pub async fn hw_set_windows_wallpaper(
     data_url: String,
     name: String,
 ) -> Result<IpcEnvelope<WindowsWallpaperDto>, String> {
-    run_blocking_ipc(move || match set_windows_wallpaper_from_data_url(&data_url, &name) {
-        Ok(dto) => IpcEnvelope::ok(dto),
-        Err(e) => IpcEnvelope::err("INVALID_PAYLOAD", e, true),
-    })
+    run_blocking_ipc(
+        move || match set_windows_wallpaper_from_data_url(&data_url, &name) {
+            Ok(dto) => IpcEnvelope::ok(dto),
+            Err(e) => IpcEnvelope::err("INVALID_PAYLOAD", e, true),
+        },
+    )
     .await
 }
 
@@ -222,9 +228,7 @@ pub async fn hw_get_autostart() -> Result<IpcEnvelope<AutostartStatusDto>, Strin
 }
 
 #[tauri::command]
-pub async fn hw_set_autostart(
-    enabled: bool,
-) -> Result<IpcEnvelope<AutostartStatusDto>, String> {
+pub async fn hw_set_autostart(enabled: bool) -> Result<IpcEnvelope<AutostartStatusDto>, String> {
     run_blocking_ipc(move || match set_windows_autostart(enabled) {
         Ok(dto) => IpcEnvelope::ok(dto),
         Err(e) => IpcEnvelope::err("STORAGE_IO_ERROR", e, true),
@@ -248,4 +252,3 @@ pub async fn dictation_inject_text(
 // ============================================================================
 // Domain 7 — Bidirectional Notes, Shelf & Pomodoro Sync (`notes_*`, `shelf_*`, `bridge_sync_pomodoro_state`)
 // ============================================================================
-

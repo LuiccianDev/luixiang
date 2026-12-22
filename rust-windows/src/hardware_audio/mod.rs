@@ -25,7 +25,7 @@ pub use telemetry::*;
 pub use wallpaper_autostart::*;
 pub use wasapi::*;
 
-#[cfg(windows)]
-use process_utils::{resolve_process_exe_name, ComApartmentGuard};
 #[cfg(test)]
 use brightness_wmi::extract_monitor_hardware_stem;
+#[cfg(windows)]
+use process_utils::{resolve_process_exe_name, ComApartmentGuard};

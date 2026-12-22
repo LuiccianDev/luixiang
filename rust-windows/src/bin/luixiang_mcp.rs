@@ -387,20 +387,14 @@ async fn run_hook_approve(args: &CliArgs) -> ExitCode {
     };
 
     let (pipe_read, pipe_write) = tokio::io::split(pipe);
-    let out_payload = match submit_hook_approve_streams(
-        pipe_read,
-        pipe_write,
-        params,
-        args.tool_timeout,
-    )
-    .await
-    {
-        Ok(val) => val,
-        Err(e) => {
-            eprintln!("luixiang-mcp: {e}");
-            return ExitCode::from(1);
-        }
-    };
+    let out_payload =
+        match submit_hook_approve_streams(pipe_read, pipe_write, params, args.tool_timeout).await {
+            Ok(val) => val,
+            Err(e) => {
+                eprintln!("luixiang-mcp: {e}");
+                return ExitCode::from(1);
+            }
+        };
 
     let mut stdout = tokio::io::stdout();
     let line = format!(
@@ -655,8 +649,11 @@ mod tests {
         feeder_task.abort();
 
         let mut forwarded = Vec::new();
-        let _ = tokio::time::timeout(Duration::from_millis(200), srv_r.read_to_end(&mut forwarded))
-            .await;
+        let _ = tokio::time::timeout(
+            Duration::from_millis(200),
+            srv_r.read_to_end(&mut forwarded),
+        )
+        .await;
         assert!(
             forwarded.is_empty(),
             "Oversized stdin line must never be forwarded to Named Pipe"

@@ -104,13 +104,21 @@ pub async fn bridge_update_config(
                 return IpcEnvelope::err("STORAGE_IO_ERROR", "Settings lock poisoned", false);
             };
             let Ok(mut current_val) = serde_json::to_value(&cfg.android_bridge) else {
-                return IpcEnvelope::err("INVALID_PAYLOAD", "Failed to serialize bridge config", true);
+                return IpcEnvelope::err(
+                    "INVALID_PAYLOAD",
+                    "Failed to serialize bridge config",
+                    true,
+                );
             };
             merge_json_object(&mut current_val, patch);
             let Ok(next_bridge) =
                 serde_json::from_value::<PersistedAndroidBridgeConfig>(current_val)
             else {
-                return IpcEnvelope::err("INVALID_PAYLOAD", "Invalid AndroidBridgeConfig patch", true);
+                return IpcEnvelope::err(
+                    "INVALID_PAYLOAD",
+                    "Invalid AndroidBridgeConfig patch",
+                    true,
+                );
             };
             cfg.android_bridge = next_bridge;
             if let Err(e) = save_settings_to(&paths, &cfg) {
@@ -273,7 +281,6 @@ pub async fn bridge_revoke_device(
     .await
 }
 
-
 #[tauri::command]
 pub async fn bridge_sync_pomodoro_state(
     state: State<'_, AppRuntimeState>,
@@ -282,11 +289,13 @@ pub async fn bridge_sync_pomodoro_state(
     total_seconds: u32,
     mode_label: String,
 ) -> Result<IpcEnvelope<SavedData>, String> {
-    state.bridge_manager.sync_pomodoro_state(PomodoroStateSnapshot {
-        is_running,
-        remaining_seconds,
-        total_seconds: total_seconds.max(60),
-        mode_label,
-    });
+    state
+        .bridge_manager
+        .sync_pomodoro_state(PomodoroStateSnapshot {
+            is_running,
+            remaining_seconds,
+            total_seconds: total_seconds.max(60),
+            mode_label,
+        });
     Ok(IpcEnvelope::ok(SavedData { saved: true }))
 }

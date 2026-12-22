@@ -124,9 +124,7 @@ impl QuickActionShortcutMap {
     pub fn to_win32_bindings(&self) -> Vec<Win32HotKeyBinding> {
         ALL_QUICK_ACTIONS
             .iter()
-            .filter_map(|&action| {
-                parse_win32_hotkey(action as i32, self.get(action))
-            })
+            .filter_map(|&action| parse_win32_hotkey(action as i32, self.get(action)))
             .collect()
     }
 }

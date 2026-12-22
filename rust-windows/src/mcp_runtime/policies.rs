@@ -20,10 +20,7 @@ pub(crate) fn is_blocked_windows_unc_or_device_path(raw: &str) -> bool {
         return true;
     }
     let bytes = trimmed.as_bytes();
-    if bytes.len() >= 2
-        && matches!(bytes[0], b'\\' | b'/')
-        && matches!(bytes[1], b'\\' | b'/')
-    {
+    if bytes.len() >= 2 && matches!(bytes[0], b'\\' | b'/') && matches!(bytes[1], b'\\' | b'/') {
         return true;
     }
     false

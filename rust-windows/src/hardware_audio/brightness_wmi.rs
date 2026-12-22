@@ -11,12 +11,12 @@ pub struct DisplayBrightnessDto {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct BrightnessMonitorDto {
-    pub id: String,          // e.g. "wmi:<instance_name>" | "ddc:<device_name>" | "unsupported:<device_name>"
-    pub name: String,        // e.g. "Pantalla integrada (LEN9059)" | "S19D300"
+    pub id: String, // e.g. "wmi:<instance_name>" | "ddc:<device_name>" | "unsupported:<device_name>"
+    pub name: String, // e.g. "Pantalla integrada (LEN9059)" | "S19D300"
     pub device_name: String, // e.g. "\\\\.\\DISPLAY1"
     pub is_primary: bool,
     pub supported: bool,
-    pub backend: String,     // "wmi" | "ddc_ci" | "unsupported"
+    pub backend: String, // "wmi" | "ddc_ci" | "unsupported"
     pub percent: Option<u8>,
 }
 
@@ -103,8 +103,7 @@ pub fn init_com_security_for_wmi() {
     #[cfg(windows)]
     {
         use windows::Win32::System::Com::{
-            CoInitializeSecurity, EOAC_NONE, RPC_C_AUTHN_LEVEL_DEFAULT,
-            RPC_C_IMP_LEVEL_IMPERSONATE,
+            CoInitializeSecurity, EOAC_NONE, RPC_C_AUTHN_LEVEL_DEFAULT, RPC_C_IMP_LEVEL_IMPERSONATE,
         };
 
         // Ignore RPC_E_TOO_LATE when COM security was already initialized in this process.
@@ -563,9 +562,7 @@ fn wmi_set_brightness(percent: u8) -> Result<bool, String> {
                     any_ok = true;
                 }
                 Err(e) => {
-                    let msg = format!(
-                        "ExecMethod(WmiSetBrightness) on '{inst_path}' failed: {e}"
-                    );
+                    let msg = format!("ExecMethod(WmiSetBrightness) on '{inst_path}' failed: {e}");
                     log_err(&msg);
                     last_err = Some(msg);
                 }
@@ -634,8 +631,8 @@ fn enumerate_active_gdi_monitors() -> Vec<ActiveGdiMonitor> {
     use windows::core::PCWSTR;
     use windows::Win32::Foundation::{BOOL, LPARAM, RECT};
     use windows::Win32::Graphics::Gdi::{
-        EnumDisplayDevicesW, EnumDisplayMonitors, GetMonitorInfoW, DISPLAY_DEVICEW, HDC,
-        HMONITOR, MONITORINFO, MONITORINFOEXW,
+        EnumDisplayDevicesW, EnumDisplayMonitors, GetMonitorInfoW, DISPLAY_DEVICEW, HDC, HMONITOR,
+        MONITORINFO, MONITORINFOEXW,
     };
     use windows::Win32::UI::WindowsAndMessaging::MONITORINFOF_PRIMARY;
 
@@ -682,7 +679,10 @@ fn enumerate_active_gdi_monitors() -> Vec<ActiveGdiMonitor> {
         let device_name = String::from_utf16_lossy(&mi.szDevice[..dev_len]);
         let is_primary = (mi.monitorInfo.dwFlags & MONITORINFOF_PRIMARY) != 0;
 
-        let dev_wide: Vec<u16> = device_name.encode_utf16().chain(std::iter::once(0)).collect();
+        let dev_wide: Vec<u16> = device_name
+            .encode_utf16()
+            .chain(std::iter::once(0))
+            .collect();
         let mut chosen_dd: Option<DISPLAY_DEVICEW> = None;
         for idx in 0..8u32 {
             let mut dd = DISPLAY_DEVICEW::default();
@@ -774,7 +774,10 @@ fn probe_hmonitor_ddc_brightness(hmon_raw: isize) -> Option<u8> {
 }
 
 #[cfg(windows)]
-fn get_or_refresh_ddc_cache(monitors: &[ActiveGdiMonitor], force_refresh: bool) -> DdcTopologyCache {
+fn get_or_refresh_ddc_cache(
+    monitors: &[ActiveGdiMonitor],
+    force_refresh: bool,
+) -> DdcTopologyCache {
     let mut current_sig: Vec<isize> = monitors.iter().map(|m| m.hmon_raw).collect();
     current_sig.sort_unstable();
 
@@ -859,9 +862,8 @@ fn ddc_set_brightness_for_devices(percent: u8, target_devices: Option<&[String]>
             let mut min: u32 = 0;
             let mut cur: u32 = 0;
             let mut max: u32 = 0;
-            let got = unsafe {
-                GetMonitorBrightness(pm.hPhysicalMonitor, &mut min, &mut cur, &mut max)
-            };
+            let got =
+                unsafe { GetMonitorBrightness(pm.hPhysicalMonitor, &mut min, &mut cur, &mut max) };
             if got == 0 || max <= min {
                 continue;
             }

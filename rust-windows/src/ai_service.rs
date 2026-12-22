@@ -219,7 +219,10 @@ pub fn sanitize_transcribed_text(raw: &str) -> String {
         let stripped = match inner.find('\n') {
             Some(idx) => {
                 let first_line = inner[..idx].trim();
-                if first_line.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
+                if first_line
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+                {
                     &inner[idx + 1..]
                 } else {
                     inner
@@ -235,7 +238,11 @@ pub fn sanitize_transcribed_text(raw: &str) -> String {
         let first = chars[0];
         let last = chars[chars.len() - 1];
         if (first == '"' && last == '"') || (first == '“' && last == '”') {
-            cleaned = chars[1..chars.len() - 1].iter().collect::<String>().trim().to_string();
+            cleaned = chars[1..chars.len() - 1]
+                .iter()
+                .collect::<String>()
+                .trim()
+                .to_string();
         }
     }
 
@@ -401,11 +408,11 @@ async fn post_gemini_generate_content(
     timeout: Duration,
 ) -> Result<Value, AiServiceError> {
     let client = shared_http_client()?;
-    let url = format!(
-        "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
-    );
-    let serialized = serde_json::to_string(body)
-        .map_err(|e| AiServiceError::new("INVALID_PAYLOAD", format!("JSON inválido: {e}"), true, None))?;
+    let url =
+        format!("https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent");
+    let serialized = serde_json::to_string(body).map_err(|e| {
+        AiServiceError::new("INVALID_PAYLOAD", format!("JSON inválido: {e}"), true, None)
+    })?;
 
     let resp = client
         .post(&url)
@@ -415,13 +422,14 @@ async fn post_gemini_generate_content(
         .body(serialized)
         .send()
         .await
-        .map_err(|e| AiServiceError::network(format!("Error de red contactando Gemini API: {e}")))?;
+        .map_err(|e| {
+            AiServiceError::network(format!("Error de red contactando Gemini API: {e}"))
+        })?;
 
     let status = resp.status().as_u16();
-    let text = resp
-        .text()
-        .await
-        .map_err(|e| AiServiceError::network(format!("Error leyendo respuesta de Gemini API: {e}")))?;
+    let text = resp.text().await.map_err(|e| {
+        AiServiceError::network(format!("Error leyendo respuesta de Gemini API: {e}"))
+    })?;
 
     if !(200..300).contains(&status) {
         return Err(map_gemini_http_error(status, &text, model));
@@ -517,35 +525,41 @@ pub async fn transcribe_audio_native(
         GEMINI_DICTATION_PRIMARY_MODEL
     };
 
-    let response_json = match post_gemini_generate_content(
-        &api_key,
-        used_model,
-        &payload,
-        Duration::from_secs(45),
-    )
-    .await
-    {
-        Ok(val) => val,
-        Err(err)
-            if err.http_status == Some(404) && used_model == GEMINI_DICTATION_PRIMARY_MODEL =>
+    let response_json =
+        match post_gemini_generate_content(&api_key, used_model, &payload, Duration::from_secs(45))
+            .await
         {
-            mark_dictation_primary_unavailable(true);
-            used_model = GEMINI_DICTATION_FALLBACK_MODEL;
-            post_gemini_generate_content(&api_key, used_model, &payload, Duration::from_secs(45))
+            Ok(val) => val,
+            Err(err)
+                if err.http_status == Some(404) && used_model == GEMINI_DICTATION_PRIMARY_MODEL =>
+            {
+                mark_dictation_primary_unavailable(true);
+                used_model = GEMINI_DICTATION_FALLBACK_MODEL;
+                post_gemini_generate_content(
+                    &api_key,
+                    used_model,
+                    &payload,
+                    Duration::from_secs(45),
+                )
                 .await?
-        }
-        Err(err)
-            if used_model == GEMINI_DICTATION_PRIMARY_MODEL
-                && (err.http_status == Some(429)
-                    || (err.http_status == Some(400)
-                        && !err.message.contains("no es válida"))) =>
-        {
-            used_model = GEMINI_DICTATION_FALLBACK_MODEL;
-            post_gemini_generate_content(&api_key, used_model, &payload, Duration::from_secs(45))
+            }
+            Err(err)
+                if used_model == GEMINI_DICTATION_PRIMARY_MODEL
+                    && (err.http_status == Some(429)
+                        || (err.http_status == Some(400)
+                            && !err.message.contains("no es válida"))) =>
+            {
+                used_model = GEMINI_DICTATION_FALLBACK_MODEL;
+                post_gemini_generate_content(
+                    &api_key,
+                    used_model,
+                    &payload,
+                    Duration::from_secs(45),
+                )
                 .await?
-        }
-        Err(err) => return Err(err),
-    };
+            }
+            Err(err) => return Err(err),
+        };
 
     let cleaned_text = sanitize_transcribed_text(&extract_gemini_text(&response_json));
     if cleaned_text.is_empty() {
@@ -691,11 +705,19 @@ mod tests {
             ("balanced", "gemini-2.5-pro")
         );
 
-        let err_404 = map_gemini_http_error(404, r#"{"error":{"message":"Model not found"}}"#, "gemini-transcribe-1");
+        let err_404 = map_gemini_http_error(
+            404,
+            r#"{"error":{"message":"Model not found"}}"#,
+            "gemini-transcribe-1",
+        );
         assert_eq!(err_404.code, "MODEL_NOT_FOUND");
         assert_eq!(err_404.http_status, Some(404));
 
-        let err_429 = map_gemini_http_error(429, r#"{"error":{"message":"Quota exceeded"}}"#, "gemini-2.5-flash");
+        let err_429 = map_gemini_http_error(
+            429,
+            r#"{"error":{"message":"Quota exceeded"}}"#,
+            "gemini-2.5-flash",
+        );
         assert_eq!(err_429.code, "RESOURCE_EXHAUSTED");
 
         let err_400 = map_gemini_http_error(
@@ -708,10 +730,7 @@ mod tests {
         let leaked_raw = "Error con clave AIzaSyAbc123_XYZ-789 en petición; respaldo AIzaOtro_Key_999 aquí (niño).";
         let err_leaked = map_gemini_http_error(500, leaked_raw, "gemini-2.5-flash");
         assert!(!err_leaked.message.contains("AIza"));
-        assert_eq!(
-            err_leaked.message.matches("[REDACTED_API_KEY]").count(),
-            2
-        );
+        assert_eq!(err_leaked.message.matches("[REDACTED_API_KEY]").count(), 2);
         assert!(err_leaked.message.contains("niño"));
     }
 }

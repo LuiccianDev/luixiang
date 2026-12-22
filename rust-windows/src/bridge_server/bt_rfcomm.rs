@@ -40,7 +40,10 @@ pub fn format_bt_mac(ull: u64) -> String {
 }
 
 /// Extracts complete `\n`-delimited NDJSON frames from `pending`, enforcing `MAX_RFCOMM_LINE_BYTES`.
-pub fn drain_ndjson_lines(pending: &mut Vec<u8>, chunk: &[u8]) -> Result<Vec<String>, &'static str> {
+pub fn drain_ndjson_lines(
+    pending: &mut Vec<u8>,
+    chunk: &[u8],
+) -> Result<Vec<String>, &'static str> {
     let mut lines = Vec::new();
     for &byte in chunk {
         if byte == b'\n' {
@@ -200,7 +203,8 @@ pub(super) async fn run_rfcomm_session(
     let token_valid = is_auth_type
         && !provided_token.is_empty()
         && expected_token.as_ref().is_some_and(|exp| {
-            !exp.as_bytes().is_empty() && constant_time_eq(provided_token.as_bytes(), exp.as_bytes())
+            !exp.as_bytes().is_empty()
+                && constant_time_eq(provided_token.as_bytes(), exp.as_bytes())
         });
 
     if !token_valid {
@@ -388,10 +392,7 @@ impl BtRfcommListenerHandle {
     }
 
     #[cfg(windows)]
-    pub fn start(
-        runtime: tokio::runtime::Handle,
-        deps: BridgeRuntimeDeps,
-    ) -> Result<Self, String> {
+    pub fn start(runtime: tokio::runtime::Handle, deps: BridgeRuntimeDeps) -> Result<Self, String> {
         use std::mem::size_of;
         use std::sync::OnceLock;
         use windows::core::{GUID, PWSTR};
@@ -623,9 +624,8 @@ impl BtRfcommListenerHandle {
                                 let bytes = line.as_bytes();
                                 let mut written = 0usize;
                                 while written < bytes.len() {
-                                    let n = unsafe {
-                                        send(s, &bytes[written..], SEND_RECV_FLAGS(0))
-                                    };
+                                    let n =
+                                        unsafe { send(s, &bytes[written..], SEND_RECV_FLAGS(0)) };
                                     if n <= 0 {
                                         client_closed_w.store(true, Ordering::Release);
                                         break;
@@ -737,7 +737,11 @@ mod tests {
         cfg.enabled = true;
         cfg.transport = AndroidTransportMode::BluetoothRfcomm;
         let seq = TEST_DB_SEQ.fetch_add(1, Ordering::Relaxed);
-        let db_path = std::env::temp_dir().join(format!("luixiang_bt_test_{}_{}.db", std::process::id(), seq));
+        let db_path = std::env::temp_dir().join(format!(
+            "luixiang_bt_test_{}_{}.db",
+            std::process::id(),
+            seq
+        ));
         let _ = std::fs::remove_file(&db_path);
         let db = LocalDatabase::open(&db_path).expect("sqlite test db");
         let (outbound_tx, _) = broadcast::channel(64);

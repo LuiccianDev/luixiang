@@ -283,8 +283,7 @@ fn update_codex_toml(
         servers.remove("luixiang");
     }
 
-    toml::to_string_pretty(&root)
-        .map_err(|e| format!("Failed to serialize Codex config.toml: {e}"))
+    toml::to_string_pretty(&root).map_err(|e| format!("Failed to serialize Codex config.toml: {e}"))
 }
 
 #[cfg(test)]
@@ -292,11 +291,8 @@ mod tests {
     use super::*;
 
     fn temp_dir(tag: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!(
-            "luixiang-mcp-cfg-{}-{}",
-            tag,
-            unix_timestamp_ms()
-        ));
+        let dir =
+            std::env::temp_dir().join(format!("luixiang-mcp-cfg-{}-{}", tag, unix_timestamp_ms()));
         let _ = fs::create_dir_all(&dir);
         dir
     }
@@ -386,8 +382,7 @@ args = ["-y", "@upstash/context7-mcp"]
 }"#;
             fs::write(&path, original).expect("write original json");
 
-            let res =
-                connect_client_at_path(client_id, &path, helper, true).expect("connect json");
+            let res = connect_client_at_path(client_id, &path, helper, true).expect("connect json");
             assert!(res.connected);
             let bak = PathBuf::from(res.backup_path.expect("bak"));
             assert_eq!(fs::read_to_string(&bak).expect("bak content"), original);
@@ -395,7 +390,10 @@ args = ["-y", "@upstash/context7-mcp"]
             let connected: serde_json::Value =
                 serde_json::from_str(&fs::read_to_string(&path).expect("read")).expect("json");
             assert_eq!(connected["customFlag"], true);
-            assert_eq!(connected["mcpServers"]["existing"]["command"], "existing-mcp");
+            assert_eq!(
+                connected["mcpServers"]["existing"]["command"],
+                "existing-mcp"
+            );
             assert_eq!(connected["mcpServers"]["luixiang"]["command"], helper);
             if let Some(k) = timeout_key {
                 assert!(connected["mcpServers"]["luixiang"][k].is_number());

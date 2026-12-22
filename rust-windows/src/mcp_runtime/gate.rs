@@ -44,11 +44,7 @@ async fn wait_for_gate_decision(
         active: true,
     };
 
-    emit_prompt_opened(
-        &*deps.events,
-        Some(&deps.android_outbound_tx),
-        &prompt,
-    );
+    emit_prompt_opened(&*deps.events, Some(&deps.android_outbound_tx), &prompt);
 
     let mut ticker = tokio::time::interval(Duration::from_secs(1));
     ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
@@ -220,11 +216,10 @@ pub(super) async fn handle_tools_call(
 
     let deps_exec = deps.clone();
     let tool_owned = def.name.to_string();
-    let exec_res = tokio::task::spawn_blocking(move || {
-        execute_mcp_tool(&deps_exec, &tool_owned, &arguments)
-    })
-    .await
-    .unwrap_or_else(|e| Err(format!("Tool execution panicked: {e}")));
+    let exec_res =
+        tokio::task::spawn_blocking(move || execute_mcp_tool(&deps_exec, &tool_owned, &arguments))
+            .await
+            .unwrap_or_else(|e| Err(format!("Tool execution panicked: {e}")));
 
     match exec_res {
         Ok(payload) => {

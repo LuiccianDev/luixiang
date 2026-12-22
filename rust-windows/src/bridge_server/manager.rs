@@ -103,7 +103,11 @@ impl BridgeServerManager {
     /// - UsbAdbLoopback -> binds `127.0.0.1:{cfg.port}` plain HTTP/WS (`is_tls = false`).
     /// - WifiLanWss -> generates/loads DPAPI-protected P-256 TLS 1.3 cert, binds `0.0.0.0:{cfg.port}`,
     ///   rotates 60 s `ActiveQrSession`, and announces `_luixiang._tcp.local.` via mDNS.
-    pub fn reconcile(&self, cfg: &PersistedAndroidBridgeConfig, shell_style: &str) -> Result<(), String> {
+    pub fn reconcile(
+        &self,
+        cfg: &PersistedAndroidBridgeConfig,
+        shell_style: &str,
+    ) -> Result<(), String> {
         self.run_on_bridge_runtime(async {
             *self.deps.config.write().await = cfg.clone();
             *self.deps.shell_style.write().await = shell_style.to_string();
@@ -124,7 +128,8 @@ impl BridgeServerManager {
             let same_port = existing.transport == AndroidTransportMode::BluetoothRfcomm
                 || existing.requested_port == cfg.port;
             if existing.transport == cfg.transport && same_port && !existing.is_finished() {
-                self.deps.emit_status(cfg.transport, existing.bound_port, None);
+                self.deps
+                    .emit_status(cfg.transport, existing.bound_port, None);
                 return Ok(());
             }
         }
@@ -133,14 +138,12 @@ impl BridgeServerManager {
         self.stop_locked(&mut guard, cfg.transport, cfg.port, None);
 
         if cfg.transport == AndroidTransportMode::BluetoothRfcomm {
-            let bt_handle = BtRfcommListenerHandle::start(
-                self.runtime.handle().clone(),
-                self.deps.clone(),
-            )
-            .map_err(|e| {
-                self.deps.emit_status(cfg.transport, 0, Some(&e));
-                e
-            })?;
+            let bt_handle =
+                BtRfcommListenerHandle::start(self.runtime.handle().clone(), self.deps.clone())
+                    .map_err(|e| {
+                        self.deps.emit_status(cfg.transport, 0, Some(&e));
+                        e
+                    })?;
             let channel_u16 = bt_handle.channel().min(u16::MAX as u32) as u16;
             self.deps.listening.store(true, Ordering::Release);
             self.deps.emit_status(cfg.transport, channel_u16, None);
@@ -162,17 +165,15 @@ impl BridgeServerManager {
                 .run_on_bridge_runtime(tokio::net::TcpListener::bind(&bind_addr))
                 .map_err(|e| {
                     let err_msg = format!("No se pudo abrir {bind_addr}: {e}");
-                    self.deps.emit_status(cfg.transport, cfg.port, Some(&err_msg));
+                    self.deps
+                        .emit_status(cfg.transport, cfg.port, Some(&err_msg));
                     err_msg
                 })?;
 
-            let actual_port = listener
-                .local_addr()
-                .map(|a| a.port())
-                .unwrap_or(cfg.port);
+            let actual_port = listener.local_addr().map(|a| a.port()).unwrap_or(cfg.port);
             let (shutdown_tx, shutdown_rx) = oneshot::channel::<()>();
-            let router = build_bridge_router(self.deps.clone())
-                .layer(Extension(TlsConnectionTag(false)));
+            let router =
+                build_bridge_router(self.deps.clone()).layer(Extension(TlsConnectionTag(false)));
             let deps_bg = self.deps.clone();
 
             deps_bg.listening.store(true, Ordering::Release);
@@ -206,7 +207,8 @@ impl BridgeServerManager {
             Ok(mat) => mat,
             Err(e) => {
                 let err_msg = format!("BRIDGE_TLS_CERT_ERROR: {e}");
-                self.deps.emit_status(cfg.transport, cfg.port, Some(&err_msg));
+                self.deps
+                    .emit_status(cfg.transport, cfg.port, Some(&err_msg));
                 return Err(err_msg);
             }
         };
@@ -216,14 +218,12 @@ impl BridgeServerManager {
             .run_on_bridge_runtime(tokio::net::TcpListener::bind(&bind_addr))
             .map_err(|e| {
                 let err_msg = format!("No se pudo abrir {bind_addr} (TLS 1.3): {e}");
-                self.deps.emit_status(cfg.transport, cfg.port, Some(&err_msg));
+                self.deps
+                    .emit_status(cfg.transport, cfg.port, Some(&err_msg));
                 err_msg
             })?;
 
-        let actual_port = listener
-            .local_addr()
-            .map(|a| a.port())
-            .unwrap_or(cfg.port);
+        let actual_port = listener.local_addr().map(|a| a.port()).unwrap_or(cfg.port);
         let fp = tls_material.fingerprint_sha256.clone();
         if let Ok(mut fp_guard) = self.tls_fingerprint.lock() {
             *fp_guard = Some(fp.clone());
@@ -245,8 +245,8 @@ impl BridgeServerManager {
         });
 
         let acceptor = tokio_rustls::TlsAcceptor::from(tls_material.server_config);
-        let router = build_bridge_router(self.deps.clone())
-            .layer(Extension(TlsConnectionTag(true)));
+        let router =
+            build_bridge_router(self.deps.clone()).layer(Extension(TlsConnectionTag(true)));
         let (shutdown_tx, mut shutdown_rx) = oneshot::channel::<()>();
         let deps_bg = self.deps.clone();
 
@@ -314,10 +314,15 @@ impl BridgeServerManager {
     pub fn rotate_qr(&self) -> Result<QrPairingSessionDto, String> {
         let cfg = self.run_on_bridge_runtime(async { self.deps.config.read().await.clone() });
         if cfg.transport != AndroidTransportMode::WifiLanWss {
-            return Err("INVALID_PAYLOAD: Wi-Fi LAN (wss://) debe estar seleccionado para rotar el QR.".to_string());
+            return Err(
+                "INVALID_PAYLOAD: Wi-Fi LAN (wss://) debe estar seleccionado para rotar el QR."
+                    .to_string(),
+            );
         }
         if cfg.port == 0 && self.bound_port().is_none() {
-            return Err("INVALID_PAYLOAD: Puerto inválido para generar el QR Wi-Fi LAN.".to_string());
+            return Err(
+                "INVALID_PAYLOAD: Puerto inválido para generar el QR Wi-Fi LAN.".to_string(),
+            );
         }
 
         let (_detected_lan, host_hint, san_ips, dns_names) = Self::resolve_lan_host_and_sans(&cfg);
@@ -354,10 +359,7 @@ impl BridgeServerManager {
     }
 
     pub fn tls_fingerprint(&self) -> Option<String> {
-        self.tls_fingerprint
-            .lock()
-            .ok()
-            .and_then(|g| g.clone())
+        self.tls_fingerprint.lock().ok().and_then(|g| g.clone())
     }
 
     pub fn bound_port(&self) -> Option<u16> {
@@ -368,14 +370,10 @@ impl BridgeServerManager {
     }
 
     pub fn bluetooth_status(&self) -> BluetoothAdapterStatusDto {
-        let active_channel = self
-            .running
-            .lock()
-            .ok()
-            .and_then(|g| {
-                g.as_ref()
-                    .and_then(|r| r.bt_rfcomm.as_ref().map(BtRfcommListenerHandle::channel))
-            });
+        let active_channel = self.running.lock().ok().and_then(|g| {
+            g.as_ref()
+                .and_then(|r| r.bt_rfcomm.as_ref().map(BtRfcommListenerHandle::channel))
+        });
         query_local_bluetooth_adapter(active_channel)
     }
 

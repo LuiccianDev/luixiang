@@ -249,7 +249,11 @@ pub(super) async fn handle_metrics(
             .into_response();
     }
 
-    (StatusCode::OK, Json(collect_system_snapshot_json(&deps).await)).into_response()
+    (
+        StatusCode::OK,
+        Json(collect_system_snapshot_json(&deps).await),
+    )
+        .into_response()
 }
 
 pub(super) async fn handle_pair(
@@ -284,7 +288,12 @@ pub(super) async fn handle_pair(
             let result = guard.as_ref().map(|session| {
                 session
                     .validate_pairing_attempt(&req.session_id, Instant::now())
-                    .map(|()| (session.session_id.clone(), session.fingerprint_sha256.clone()))
+                    .map(|()| {
+                        (
+                            session.session_id.clone(),
+                            session.fingerprint_sha256.clone(),
+                        )
+                    })
             });
             if matches!(result, Some(Ok(_))) {
                 *guard = None;
@@ -310,7 +319,11 @@ pub(super) async fn handle_pair(
         }
         Err(err) => {
             let (_, code) = err.http_status_and_code();
-            deps.record_audit("DeskDeck-Pair", &format!("pair_rejected:{code}"), AuditOutcome::Blocked);
+            deps.record_audit(
+                "DeskDeck-Pair",
+                &format!("pair_rejected:{code}"),
+                AuditOutcome::Blocked,
+            );
             guard_error_response(err)
         }
     }

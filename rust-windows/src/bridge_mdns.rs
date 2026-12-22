@@ -110,7 +110,13 @@ fn sanitize_dns_label(raw: &str, fallback: &str) -> String {
         .trim()
         .to_ascii_lowercase()
         .chars()
-        .map(|c| if c.is_ascii_alphanumeric() || c == '-' { c } else { '-' })
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '-' {
+                c
+            } else {
+                '-'
+            }
+        })
         .collect();
     while out.contains("--") {
         out = out.replace("--", "-");
@@ -152,14 +158,7 @@ fn encode_dns_name(name: &str, out: &mut Vec<u8>) {
     out.push(0);
 }
 
-fn push_dns_rr(
-    out: &mut Vec<u8>,
-    name: &str,
-    rr_type: u16,
-    rr_class: u16,
-    ttl: u32,
-    rdata: &[u8],
-) {
+fn push_dns_rr(out: &mut Vec<u8>, name: &str, rr_type: u16, rr_class: u16, ttl: u32, rdata: &[u8]) {
     encode_dns_name(name, out);
     out.extend_from_slice(&rr_type.to_be_bytes());
     out.extend_from_slice(&rr_class.to_be_bytes());
@@ -209,7 +208,10 @@ fn build_mdns_packet_with_ttl(
     let host_fqdn = if hostname_local.trim_end_matches('.').ends_with(".local") {
         format!("{}.", hostname_local.trim().trim_end_matches('.'))
     } else {
-        format!("{}.local.", sanitize_dns_label(hostname_local, "luixiang-pc"))
+        format!(
+            "{}.local.",
+            sanitize_dns_label(hostname_local, "luixiang-pc")
+        )
     };
     let service_instance = format!("{instance_label}._luixiang._tcp.local.");
 
@@ -225,7 +227,14 @@ fn build_mdns_packet_with_ttl(
     // 1. PTR (`_luixiang._tcp.local.` -> `<instance>._luixiang._tcp.local.`)
     let mut ptr_rdata = Vec::new();
     encode_dns_name(&service_instance, &mut ptr_rdata);
-    push_dns_rr(&mut pkt, LUIXIANG_MDNS_SERVICE_TYPE, 12, 0x0001, ttl, &ptr_rdata);
+    push_dns_rr(
+        &mut pkt,
+        LUIXIANG_MDNS_SERVICE_TYPE,
+        12,
+        0x0001,
+        ttl,
+        &ptr_rdata,
+    );
 
     // 2. SRV (priority=0, weight=0, port, target=<host>.local.)
     let mut srv_rdata = Vec::new();
@@ -409,7 +418,13 @@ mod tests {
     #[test]
     fn encodes_valid_mdns_announcement_and_goodbye_wire_packets() {
         let ip = Ipv4Addr::new(192, 168, 1, 42);
-        let pkt = build_mdns_announcement_packet("workstation-01", "workstation-01.local", ip, 8765, "AA:BB:CC:DD");
+        let pkt = build_mdns_announcement_packet(
+            "workstation-01",
+            "workstation-01.local",
+            ip,
+            8765,
+            "AA:BB:CC:DD",
+        );
 
         // Header checks: QR=1 AA=1 (0x8400), ANCOUNT=4
         assert_eq!(u16::from_be_bytes([pkt[2], pkt[3]]), 0x8400);
@@ -427,7 +442,13 @@ mod tests {
         assert!(pkt.windows(2).any(|w| w == 8765u16.to_be_bytes()));
         assert!(pkt.windows(4).any(|w| w == [192, 168, 1, 42]));
 
-        let bye = build_mdns_goodbye_packet("workstation-01", "workstation-01.local", ip, 8765, "AA:BB:CC:DD");
+        let bye = build_mdns_goodbye_packet(
+            "workstation-01",
+            "workstation-01.local",
+            ip,
+            8765,
+            "AA:BB:CC:DD",
+        );
         assert_eq!(bye.len(), pkt.len());
         // Check TTL=0 bytes appear (4 records x 4 zero bytes)
         assert!(bye.windows(4).any(|w| w == [0, 0, 0, 0]));

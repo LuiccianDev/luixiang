@@ -73,7 +73,11 @@ pub fn validate_https_allowlist_url(url: &str, allowed_hosts: &[&str]) -> Result
     if authority.is_empty() || authority.contains('@') {
         return Err("Invalid HTTPS authority".to_string());
     }
-    let host = authority.split(':').next().unwrap_or("").to_ascii_lowercase();
+    let host = authority
+        .split(':')
+        .next()
+        .unwrap_or("")
+        .to_ascii_lowercase();
     if allowed_hosts.iter().any(|allowed| host == *allowed) {
         Ok(trimmed.to_string())
     } else {
@@ -446,8 +450,8 @@ fn http_get_lrclib_capped(
     if buf.len() > MAX_LYRICS_BODY_BYTES {
         return Err("LRCLIB response exceeded size ceiling".to_string());
     }
-    let body = String::from_utf8(buf)
-        .map_err(|_| "LRCLIB response was not valid UTF-8".to_string())?;
+    let body =
+        String::from_utf8(buf).map_err(|_| "LRCLIB response was not valid UTF-8".to_string())?;
     Ok((status, body))
 }
 
@@ -653,10 +657,11 @@ mod tests {
         );
         assert!(validate_https_allowlist_url(&get_url, &ALLOWED_LRCLIB_HOSTS).is_ok());
 
-        assert!(
-            validate_https_allowlist_url("https://evil.example/api/get", &ALLOWED_LRCLIB_HOSTS)
-                .is_err()
-        );
+        assert!(validate_https_allowlist_url(
+            "https://evil.example/api/get",
+            &ALLOWED_LRCLIB_HOSTS
+        )
+        .is_err());
         assert!(
             validate_https_allowlist_url("http://lrclib.net/api/get", &ALLOWED_LRCLIB_HOSTS)
                 .is_err()

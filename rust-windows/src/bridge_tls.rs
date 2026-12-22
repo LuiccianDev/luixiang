@@ -187,9 +187,8 @@ pub fn unprotect_bytes_dpapi(ciphertext: &[u8]) -> Result<Zeroizing<Vec<u8>>, St
             return Err("CryptUnprotectData returned an empty buffer".to_string());
         }
         // SAFETY: `guard.ptr` is valid for `guard.len` bytes; native buffer is wiped in `Drop`.
-        let decrypted = Zeroizing::new(
-            unsafe { std::slice::from_raw_parts(guard.ptr, guard.len) }.to_vec(),
-        );
+        let decrypted =
+            Zeroizing::new(unsafe { std::slice::from_raw_parts(guard.ptr, guard.len) }.to_vec());
         Ok(decrypted)
     }
 
@@ -219,7 +218,10 @@ fn der_encode_length(len: usize, out: &mut Vec<u8>) {
         out.push(len as u8);
     } else {
         let bytes = len.to_be_bytes();
-        let first_nz = bytes.iter().position(|&b| b != 0).unwrap_or(bytes.len() - 1);
+        let first_nz = bytes
+            .iter()
+            .position(|&b| b != 0)
+            .unwrap_or(bytes.len() - 1);
         let slice = &bytes[first_nz..];
         out.push(0x80 | (slice.len() as u8));
         out.extend_from_slice(slice);
@@ -385,8 +387,11 @@ fn build_self_signed_p256_cert_der(
     // Extensions
     let basic_constraints = build_extension(OID_BASIC_CONSTRAINTS, true, &der_sequence(&[]));
     let key_usage = build_extension(OID_KEY_USAGE, true, &der_bit_string(&[0x80], 7));
-    let ext_key_usage =
-        build_extension(OID_EXT_KEY_USAGE, false, &der_sequence(&der_oid(OID_KP_SERVER_AUTH)));
+    let ext_key_usage = build_extension(
+        OID_EXT_KEY_USAGE,
+        false,
+        &der_sequence(&der_oid(OID_KP_SERVER_AUTH)),
+    );
 
     let mut san_items = Vec::new();
     for ip in san_ips {
@@ -451,7 +456,10 @@ pub fn decode_pem_certificate(pem: &str) -> Result<Vec<u8>, String> {
         .find(END)
         .ok_or_else(|| "Missing END CERTIFICATE PEM marker".to_string())?
         + start;
-    let body: String = pem[start..end].chars().filter(|c| !c.is_whitespace()).collect();
+    let body: String = pem[start..end]
+        .chars()
+        .filter(|c| !c.is_whitespace())
+        .collect();
     BASE64_STANDARD
         .decode(body.as_bytes())
         .map_err(|e| format!("Invalid certificate PEM base64: {e}"))
@@ -503,7 +511,12 @@ fn civil_to_unix_secs(
     minute: u64,
     second: u64,
 ) -> Result<u64, String> {
-    if !(1..=12).contains(&month) || !(1..=31).contains(&day) || hour > 23 || minute > 59 || second > 59 {
+    if !(1..=12).contains(&month)
+        || !(1..=31).contains(&day)
+        || hour > 23
+        || minute > 59
+        || second > 59
+    {
         return Err("Invalid X.509 timestamp components".to_string());
     }
     let y = if month <= 2 { year - 1 } else { year };
@@ -521,25 +534,51 @@ fn civil_to_unix_secs(
 
 fn parse_der_x509_time(tag: u8, bytes: &[u8]) -> Result<u64, String> {
     let s = std::str::from_utf8(bytes).map_err(|_| "Invalid UTF-8 in X.509 time".to_string())?;
-    let digits = s.strip_suffix('Z').ok_or_else(|| "X.509 time must end with Z".to_string())?;
+    let digits = s
+        .strip_suffix('Z')
+        .ok_or_else(|| "X.509 time must end with Z".to_string())?;
     match tag {
         0x17 if digits.len() == 12 => {
-            let yy: i64 = digits[0..2].parse().map_err(|_| "Bad UTCTime year".to_string())?;
+            let yy: i64 = digits[0..2]
+                .parse()
+                .map_err(|_| "Bad UTCTime year".to_string())?;
             let year = if yy >= 50 { 1900 + yy } else { 2000 + yy };
-            let month: u64 = digits[2..4].parse().map_err(|_| "Bad UTCTime month".to_string())?;
-            let day: u64 = digits[4..6].parse().map_err(|_| "Bad UTCTime day".to_string())?;
-            let hour: u64 = digits[6..8].parse().map_err(|_| "Bad UTCTime hour".to_string())?;
-            let minute: u64 = digits[8..10].parse().map_err(|_| "Bad UTCTime minute".to_string())?;
-            let second: u64 = digits[10..12].parse().map_err(|_| "Bad UTCTime second".to_string())?;
+            let month: u64 = digits[2..4]
+                .parse()
+                .map_err(|_| "Bad UTCTime month".to_string())?;
+            let day: u64 = digits[4..6]
+                .parse()
+                .map_err(|_| "Bad UTCTime day".to_string())?;
+            let hour: u64 = digits[6..8]
+                .parse()
+                .map_err(|_| "Bad UTCTime hour".to_string())?;
+            let minute: u64 = digits[8..10]
+                .parse()
+                .map_err(|_| "Bad UTCTime minute".to_string())?;
+            let second: u64 = digits[10..12]
+                .parse()
+                .map_err(|_| "Bad UTCTime second".to_string())?;
             civil_to_unix_secs(year, month, day, hour, minute, second)
         }
         0x18 if digits.len() == 14 => {
-            let year: i64 = digits[0..4].parse().map_err(|_| "Bad GeneralizedTime year".to_string())?;
-            let month: u64 = digits[4..6].parse().map_err(|_| "Bad GeneralizedTime month".to_string())?;
-            let day: u64 = digits[6..8].parse().map_err(|_| "Bad GeneralizedTime day".to_string())?;
-            let hour: u64 = digits[8..10].parse().map_err(|_| "Bad GeneralizedTime hour".to_string())?;
-            let minute: u64 = digits[10..12].parse().map_err(|_| "Bad GeneralizedTime minute".to_string())?;
-            let second: u64 = digits[12..14].parse().map_err(|_| "Bad GeneralizedTime second".to_string())?;
+            let year: i64 = digits[0..4]
+                .parse()
+                .map_err(|_| "Bad GeneralizedTime year".to_string())?;
+            let month: u64 = digits[4..6]
+                .parse()
+                .map_err(|_| "Bad GeneralizedTime month".to_string())?;
+            let day: u64 = digits[6..8]
+                .parse()
+                .map_err(|_| "Bad GeneralizedTime day".to_string())?;
+            let hour: u64 = digits[8..10]
+                .parse()
+                .map_err(|_| "Bad GeneralizedTime hour".to_string())?;
+            let minute: u64 = digits[10..12]
+                .parse()
+                .map_err(|_| "Bad GeneralizedTime minute".to_string())?;
+            let second: u64 = digits[12..14]
+                .parse()
+                .map_err(|_| "Bad GeneralizedTime second".to_string())?;
             civil_to_unix_secs(year, month, day, hour, minute, second)
         }
         _ => Err("Unsupported X.509 time tag/format".to_string()),
@@ -647,7 +686,10 @@ fn parse_cert_meta(cert_der: &[u8]) -> Result<ParsedCertMeta, String> {
     })
 }
 
-fn normalize_san_inputs(san_ips: &[Ipv4Addr], dns_names: &[String]) -> (Vec<Ipv4Addr>, Vec<String>) {
+fn normalize_san_inputs(
+    san_ips: &[Ipv4Addr],
+    dns_names: &[String],
+) -> (Vec<Ipv4Addr>, Vec<String>) {
     let mut ips = Vec::new();
     for &ip in san_ips {
         if !ips.contains(&ip) {
@@ -724,7 +766,9 @@ pub fn ensure_lan_tls_material(
     let now_secs = current_unix_secs();
 
     if pem_path.exists() && key_path.exists() {
-        if let (Ok(pem_text), Ok(dpapi_bytes)) = (fs::read_to_string(&pem_path), fs::read(&key_path)) {
+        if let (Ok(pem_text), Ok(dpapi_bytes)) =
+            (fs::read_to_string(&pem_path), fs::read(&key_path))
+        {
             if let (Ok(cert_der), Ok(pkcs8_der)) = (
                 decode_pem_certificate(&pem_text),
                 unprotect_bytes_dpapi(&dpapi_bytes),
@@ -757,9 +801,12 @@ pub fn ensure_lan_tls_material(
     let pkcs8_doc = EcdsaKeyPair::generate_pkcs8(&ECDSA_P256_SHA256_ASN1_SIGNING, &rng)
         .map_err(|_| "Failed to generate ECDSA P-256 private key".to_string())?;
     let pkcs8_zeroized = Zeroizing::new(pkcs8_doc.as_ref().to_vec());
-    let key_pair =
-        EcdsaKeyPair::from_pkcs8(&ECDSA_P256_SHA256_ASN1_SIGNING, pkcs8_zeroized.as_slice(), &rng)
-            .map_err(|e| format!("Failed to parse generated P-256 PKCS#8 key: {e}"))?;
+    let key_pair = EcdsaKeyPair::from_pkcs8(
+        &ECDSA_P256_SHA256_ASN1_SIGNING,
+        pkcs8_zeroized.as_slice(),
+        &rng,
+    )
+    .map_err(|e| format!("Failed to parse generated P-256 PKCS#8 key: {e}"))?;
 
     let cert_der =
         build_self_signed_p256_cert_der(&key_pair, &rng, &norm_ips, &norm_dns, now_secs)?;
@@ -816,7 +863,9 @@ mod tests {
         // Fingerprint format: 32 uppercase hex pairs separated by ':'
         let parts: Vec<&str> = mat1.fingerprint_sha256.split(':').collect();
         assert_eq!(parts.len(), 32);
-        assert!(parts.iter().all(|p| p.len() == 2 && p.chars().all(|c| c.is_ascii_hexdigit() && !c.is_ascii_lowercase())));
+        assert!(parts.iter().all(|p| p.len() == 2
+            && p.chars()
+                .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_lowercase())));
 
         // Disk key file MUST be DPAPI ciphertext, never plaintext PEM or ASN.1 PKCS#8
         let key_disk = fs::read(&mat1.key_dpapi_path).expect("read key file");
@@ -827,7 +876,10 @@ mod tests {
         // PEM file decodes to exact cert_der and carries requested SANs
         let pem_disk = fs::read_to_string(&mat1.cert_pem_path).expect("read pem");
         assert!(pem_disk.starts_with("-----BEGIN CERTIFICATE-----"));
-        assert_eq!(decode_pem_certificate(&pem_disk).expect("decode pem"), mat1.cert_der);
+        assert_eq!(
+            decode_pem_certificate(&pem_disk).expect("decode pem"),
+            mat1.cert_der
+        );
         let meta = parse_cert_meta(&mat1.cert_der).expect("parse cert meta");
         assert!(meta.san_ips.contains(&Ipv4Addr::new(192, 168, 1, 42)));
         assert!(meta.san_ips.contains(&Ipv4Addr::LOCALHOST));

@@ -336,7 +336,12 @@ pub fn build_hello_ack(
     } else {
         requested_capabilities
             .iter()
-            .filter(|cap| enabled_capabilities_map.get(cap.as_str()).copied().unwrap_or(false))
+            .filter(|cap| {
+                enabled_capabilities_map
+                    .get(cap.as_str())
+                    .copied()
+                    .unwrap_or(false)
+            })
             .cloned()
             .collect()
     };
@@ -444,7 +449,8 @@ impl ActiveQrSession {
             return Err(BridgeGuardError::QrSessionExpired);
         }
         let candidate = session_id.trim();
-        if candidate.is_empty() || !constant_time_eq(candidate.as_bytes(), self.session_id.as_bytes())
+        if candidate.is_empty()
+            || !constant_time_eq(candidate.as_bytes(), self.session_id.as_bytes())
         {
             return Err(BridgeGuardError::QrSessionExpired);
         }
@@ -525,10 +531,7 @@ fn is_valid_mdns_local_host(host: &str) -> bool {
     };
     !prefix.is_empty()
         && prefix.split('.').all(|label| {
-            !label.is_empty()
-                && label
-                    .chars()
-                    .all(|c| c.is_ascii_alphanumeric() || c == '-')
+            !label.is_empty() && label.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
         })
 }
 
@@ -563,7 +566,10 @@ pub fn validate_bridge_request(
     let is_private_lan = is_valid_mdns_local_host(&host_only)
         || parsed_ipv4.is_some_and(|ip| {
             let [a, b, ..] = ip.octets();
-            a == 10 || (a == 172 && (16..=31).contains(&b)) || (a == 192 && b == 168) || (a == 169 && b == 254)
+            a == 10
+                || (a == 172 && (16..=31).contains(&b))
+                || (a == 192 && b == 168)
+                || (a == 169 && b == 254)
         });
 
     match config.transport {
@@ -618,25 +624,57 @@ mod tests {
     fn enforces_ab01_through_ab06_security_invariants() {
         let disabled = AndroidBridgeConfig::default();
         assert_eq!(
-            validate_bridge_request(&disabled, "127.0.0.1:8765", None, false, false, Some("Bearer tok"), b"tok"),
+            validate_bridge_request(
+                &disabled,
+                "127.0.0.1:8765",
+                None,
+                false,
+                false,
+                Some("Bearer tok"),
+                b"tok"
+            ),
             Err(BridgeGuardError::BridgeDisabled)
         );
 
         let cfg = usb_enabled_cfg();
         // AB-02 Origin header blocked
         assert_eq!(
-            validate_bridge_request(&cfg, "127.0.0.1:8765", Some("https://evil.test"), false, false, Some("Bearer tok"), b"tok"),
+            validate_bridge_request(
+                &cfg,
+                "127.0.0.1:8765",
+                Some("https://evil.test"),
+                false,
+                false,
+                Some("Bearer tok"),
+                b"tok"
+            ),
             Err(BridgeGuardError::BrowserOriginBlocked)
         );
         // AB-03 query token forbidden
         assert!(query_contains_token_param(Some("foo=1&token=secret")));
         assert_eq!(
-            validate_bridge_request(&cfg, "127.0.0.1:8765", None, true, false, Some("Bearer tok"), b"tok"),
+            validate_bridge_request(
+                &cfg,
+                "127.0.0.1:8765",
+                None,
+                true,
+                false,
+                Some("Bearer tok"),
+                b"tok"
+            ),
             Err(BridgeGuardError::QueryTokenForbidden)
         );
         // AB-04 public host rejected
         assert_eq!(
-            validate_bridge_request(&cfg, "8.8.8.8:8765", None, false, false, Some("Bearer tok"), b"tok"),
+            validate_bridge_request(
+                &cfg,
+                "8.8.8.8:8765",
+                None,
+                false,
+                false,
+                Some("Bearer tok"),
+                b"tok"
+            ),
             Err(BridgeGuardError::HostNotAllowed)
         );
         // AB-05 LAN plaintext rejected + RFC 1918 172.16.0.0/12 + .local alignment
@@ -645,37 +683,101 @@ mod tests {
             ..cfg.clone()
         };
         assert_eq!(
-            validate_bridge_request(&lan_cfg, "192.168.1.42:8765", None, false, false, Some("Bearer tok"), b"tok"),
+            validate_bridge_request(
+                &lan_cfg,
+                "192.168.1.42:8765",
+                None,
+                false,
+                false,
+                Some("Bearer tok"),
+                b"tok"
+            ),
             Err(BridgeGuardError::LanRequiresTls)
         );
         assert_eq!(
-            validate_bridge_request(&lan_cfg, "172.16.10.5:8765", None, false, true, Some("Bearer tok"), b"tok"),
+            validate_bridge_request(
+                &lan_cfg,
+                "172.16.10.5:8765",
+                None,
+                false,
+                true,
+                Some("Bearer tok"),
+                b"tok"
+            ),
             Ok(())
         );
         assert_eq!(
-            validate_bridge_request(&lan_cfg, "172.31.255.10:8765", None, false, true, Some("Bearer tok"), b"tok"),
+            validate_bridge_request(
+                &lan_cfg,
+                "172.31.255.10:8765",
+                None,
+                false,
+                true,
+                Some("Bearer tok"),
+                b"tok"
+            ),
             Ok(())
         );
         assert_eq!(
-            validate_bridge_request(&lan_cfg, "172.15.0.1:8765", None, false, true, Some("Bearer tok"), b"tok"),
+            validate_bridge_request(
+                &lan_cfg,
+                "172.15.0.1:8765",
+                None,
+                false,
+                true,
+                Some("Bearer tok"),
+                b"tok"
+            ),
             Err(BridgeGuardError::HostNotAllowed)
         );
         assert_eq!(
-            validate_bridge_request(&lan_cfg, "172.32.0.1:8765", None, false, true, Some("Bearer tok"), b"tok"),
+            validate_bridge_request(
+                &lan_cfg,
+                "172.32.0.1:8765",
+                None,
+                false,
+                true,
+                Some("Bearer tok"),
+                b"tok"
+            ),
             Err(BridgeGuardError::HostNotAllowed)
         );
         assert_eq!(
-            validate_bridge_request(&lan_cfg, "luixiang-pc.local:8765", None, false, true, Some("Bearer tok"), b"tok"),
+            validate_bridge_request(
+                &lan_cfg,
+                "luixiang-pc.local:8765",
+                None,
+                false,
+                true,
+                Some("Bearer tok"),
+                b"tok"
+            ),
             Ok(())
         );
         // AB-06 invalid Bearer token rejected
         assert_eq!(
-            validate_bridge_request(&cfg, "127.0.0.1:8765", None, false, false, Some("Bearer wrong"), b"tok"),
+            validate_bridge_request(
+                &cfg,
+                "127.0.0.1:8765",
+                None,
+                false,
+                false,
+                Some("Bearer wrong"),
+                b"tok"
+            ),
             Err(BridgeGuardError::Unauthorized)
         );
         // AB-08 valid USB request passes
         assert_eq!(
-            validate_bridge_request(&cfg, "127.0.0.1:8765", None, false, false, Some("Bearer tok"), b"tok"),
+            validate_bridge_request(
+                &cfg,
+                "127.0.0.1:8765",
+                None,
+                false,
+                false,
+                Some("Bearer tok"),
+                b"tok"
+            ),
             Ok(())
         );
     }
@@ -708,7 +810,10 @@ mod tests {
         assert!(!serialized.contains("Bearer"));
 
         // Valid at t=0 and t=59s
-        assert_eq!(session.validate_pairing_attempt(&dto0.session_id, t0), Ok(()));
+        assert_eq!(
+            session.validate_pairing_attempt(&dto0.session_id, t0),
+            Ok(())
+        );
         assert_eq!(
             session.validate_pairing_attempt(&dto0.session_id, t0 + Duration::from_secs(59)),
             Ok(())
@@ -753,7 +858,10 @@ mod tests {
         let req = vec!["system_stats".to_string(), "agents_mirror".to_string()];
         let ack_12 = build_hello_ack("1.2", &req, &caps, "usb", "notch");
         assert_eq!(ack_12.protocol_version, "1.2");
-        assert_eq!(ack_12.enabled_capabilities, vec!["system_stats".to_string()]);
+        assert_eq!(
+            ack_12.enabled_capabilities,
+            vec!["system_stats".to_string()]
+        );
 
         let ack_11 = build_hello_ack("1.1", &req, &caps, "usb", "notch");
         assert_eq!(ack_11.protocol_version, "1.1");
@@ -762,10 +870,9 @@ mod tests {
 
     #[test]
     fn deserializes_v1_2_inbound_messages_and_validates_power_profile() {
-        let sub: BridgeInboundMessage = serde_json::from_str(
-            r#"{"type":"subscribe_metrics","intervalMs":1000}"#,
-        )
-        .expect("subscribe_metrics");
+        let sub: BridgeInboundMessage =
+            serde_json::from_str(r#"{"type":"subscribe_metrics","intervalMs":1000}"#)
+                .expect("subscribe_metrics");
         assert!(matches!(
             sub,
             BridgeInboundMessage::SubscribeMetrics {
@@ -779,10 +886,7 @@ mod tests {
         .expect("note_upsert deleted");
         assert!(matches!(
             note_del,
-            BridgeInboundMessage::NoteUpsert {
-                deleted: true,
-                ..
-            }
+            BridgeInboundMessage::NoteUpsert { deleted: true, .. }
         ));
 
         let audio_out: BridgeInboundMessage = serde_json::from_str(
@@ -805,17 +909,22 @@ mod tests {
         .expect("action");
         assert!(matches!(action, BridgeInboundMessage::Action { .. }));
 
-        let obs: BridgeInboundMessage = serde_json::from_str(
-            r#"{"type":"obs","requestId":"r-obs","onAir":true}"#,
-        )
-        .expect("obs");
-        assert!(matches!(obs, BridgeInboundMessage::Obs { on_air: true, .. }));
+        let obs: BridgeInboundMessage =
+            serde_json::from_str(r#"{"type":"obs","requestId":"r-obs","onAir":true}"#)
+                .expect("obs");
+        assert!(matches!(
+            obs,
+            BridgeInboundMessage::Obs { on_air: true, .. }
+        ));
 
         let rule: BridgeInboundMessage = serde_json::from_str(
             r#"{"type":"rule","requestId":"r-rule","ruleId":"focus-dnd","active":false}"#,
         )
         .expect("rule");
-        assert!(matches!(rule, BridgeInboundMessage::Rule { active: false, .. }));
+        assert!(matches!(
+            rule,
+            BridgeInboundMessage::Rule { active: false, .. }
+        ));
 
         let power: BridgeInboundMessage = serde_json::from_str(
             r#"{"type":"power_profile","requestId":"r-pwr","profile":"Performance"}"#,

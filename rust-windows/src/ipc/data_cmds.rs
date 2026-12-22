@@ -193,7 +193,11 @@ pub async fn todos_upsert(
     run_blocking_ipc(move || {
         let clean_text = text.trim().to_string();
         if clean_text.is_empty() {
-            return IpcEnvelope::err("INVALID_PAYLOAD", "El texto de la tarea no puede estar vacío", true);
+            return IpcEnvelope::err(
+                "INVALID_PAYLOAD",
+                "El texto de la tarea no puede estar vacío",
+                true,
+            );
         }
         let id = todo_id
             .as_deref()
@@ -326,8 +330,8 @@ pub async fn ai_transcribe_audio(
     agent_mode: String,
     duration_sec: u32,
 ) -> Result<IpcEnvelope<AiTranscribeData>, String> {
-    let res = transcribe_audio_native(base64_audio, mime_type, file_name, agent_mode, duration_sec)
-        .await;
+    let res =
+        transcribe_audio_native(base64_audio, mime_type, file_name, agent_mode, duration_sec).await;
     Ok(IpcEnvelope::from_ai(res))
 }
 

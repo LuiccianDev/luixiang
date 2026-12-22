@@ -776,7 +776,12 @@ mod tests {
         }
 
         // Non-sensitive tools do not require gate
-        for tool in ["clipboard_recent", "todo_list", "telemetry_snapshot", "todo_create"] {
+        for tool in [
+            "clipboard_recent",
+            "todo_list",
+            "telemetry_snapshot",
+            "todo_create",
+        ] {
             let def = find_tool_definition(tool).expect(tool);
             assert!(!def.requires_gate(true));
         }
@@ -784,9 +789,13 @@ mod tests {
 
     #[test]
     fn script_runner_detection_flags_node_and_python_executables() {
-        assert!(is_script_runner_executable(r"C:\Program Files\nodejs\node.exe"));
+        assert!(is_script_runner_executable(
+            r"C:\Program Files\nodejs\node.exe"
+        ));
         assert!(is_script_runner_executable(r"C:\Python312\python.exe"));
         assert!(is_script_runner_executable("pwsh.exe"));
-        assert!(!is_script_runner_executable(r"C:\Users\dev\AppData\Local\Programs\cursor\Cursor.exe"));
+        assert!(!is_script_runner_executable(
+            r"C:\Users\dev\AppData\Local\Programs\cursor\Cursor.exe"
+        ));
     }
 }

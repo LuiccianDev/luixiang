@@ -196,10 +196,7 @@ pub fn set_windows_wallpaper_from_data_url(
         .map_err(|e| format!("Failed to create wallpapers directory: {e}"))?;
 
     let target_path = wallpapers_dir.join(format!("wallpaper_{stem}.{ext}"));
-    let tmp_path = wallpapers_dir.join(format!(
-        ".wallpaper_{stem}_{}.tmp",
-        std::process::id()
-    ));
+    let tmp_path = wallpapers_dir.join(format!(".wallpaper_{stem}_{}.tmp", std::process::id()));
 
     if let Err(e) = std::fs::write(&tmp_path, &bytes) {
         let _ = std::fs::remove_file(&tmp_path);
@@ -320,7 +317,10 @@ pub fn get_windows_autostart() -> Result<AutostartStatusDto, String> {
         } else if query_err == ERROR_FILE_NOT_FOUND {
             false
         } else {
-            return Err(format!("RegQueryValueExW(LuixiangNotch) failed: {:?}", query_err));
+            return Err(format!(
+                "RegQueryValueExW(LuixiangNotch) failed: {:?}",
+                query_err
+            ));
         };
 
         Ok(AutostartStatusDto {
@@ -399,12 +399,18 @@ pub fn set_windows_autostart(enabled: bool) -> Result<AutostartStatusDto, String
                 )
             };
             if set_err != ERROR_SUCCESS {
-                return Err(format!("RegSetValueExW(LuixiangNotch) failed: {:?}", set_err));
+                return Err(format!(
+                    "RegSetValueExW(LuixiangNotch) failed: {:?}",
+                    set_err
+                ));
             }
         } else {
             let del_err = unsafe { RegDeleteValueW(guard.0, PCWSTR(value_wide.as_ptr())) };
             if del_err != ERROR_SUCCESS && del_err != ERROR_FILE_NOT_FOUND {
-                return Err(format!("RegDeleteValueW(LuixiangNotch) failed: {:?}", del_err));
+                return Err(format!(
+                    "RegDeleteValueW(LuixiangNotch) failed: {:?}",
+                    del_err
+                ));
             }
         }
 

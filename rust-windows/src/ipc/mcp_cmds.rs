@@ -380,7 +380,12 @@ pub async fn agent_resolve_prompt(
             _ => return IpcEnvelope::err("INVALID_PAYLOAD", "Decisión de agente inválida", true),
         };
 
-        match approval.resolve(&request_id, next_state, choice_label, ResolutionSource::Notch) {
+        match approval.resolve(
+            &request_id,
+            next_state,
+            choice_label,
+            ResolutionSource::Notch,
+        ) {
             Ok(outcome) => {
                 emit_prompt_resolved(&sink, Some(&android_outbound_tx), &outcome);
                 IpcEnvelope::ok(AgentResolvedData {
@@ -397,11 +402,12 @@ pub async fn agent_resolve_prompt(
             Err(ResolveError::InvalidDecision) => {
                 IpcEnvelope::err("INVALID_PAYLOAD", "Decisión de agente inválida", true)
             }
-            Err(ResolveError::UnauthorizedSource) => {
-                IpcEnvelope::err("APPROVAL_FORBIDDEN", "Origen no autorizado para resolver esta aprobación", false)
-            }
+            Err(ResolveError::UnauthorizedSource) => IpcEnvelope::err(
+                "APPROVAL_FORBIDDEN",
+                "Origen no autorizado para resolver esta aprobación",
+                false,
+            ),
         }
     })
     .await
 }
-

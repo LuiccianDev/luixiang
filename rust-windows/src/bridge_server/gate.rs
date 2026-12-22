@@ -26,7 +26,11 @@ pub(super) fn queue_critical_notch_gate(
         let rx = deps
             .approval
             .open_gate(approval.clone(), &client_owned, &action_owned, false);
-        deps.record_audit(client_name, &format!("gate_open:{action_type}"), AuditOutcome::Ok);
+        deps.record_audit(
+            client_name,
+            &format!("gate_open:{action_type}"),
+            AuditOutcome::Ok,
+        );
         deps.events.emit_json(
             "agent:prompt_opened",
             serde_json::json!({ "prompt": approval }),
@@ -38,12 +42,10 @@ pub(super) fn queue_critical_notch_gate(
     } else {
         tokio::spawn(async move {
             let _permit = deps_c.approval.acquire_gate().await;
-            let rx = deps_c.approval.open_gate(
-                approval.clone(),
-                &client_owned,
-                &action_owned,
-                false,
-            );
+            let rx =
+                deps_c
+                    .approval
+                    .open_gate(approval.clone(), &client_owned, &action_owned, false);
             deps_c.record_audit(
                 &client_owned,
                 &format!("gate_open:{action_owned}"),

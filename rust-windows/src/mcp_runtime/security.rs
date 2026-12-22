@@ -99,7 +99,12 @@ pub fn build_pending_approval_from_peer(
         peer.is_script_runner,
         mirrored_to_android,
     )
-    .with_execution_metadata(&peer.client_executable, title, command_preview, timeout_secs)
+    .with_execution_metadata(
+        &peer.client_executable,
+        title,
+        command_preview,
+        timeout_secs,
+    )
 }
 
 #[cfg(windows)]
@@ -130,7 +135,10 @@ pub fn inspect_pipe_peer(raw_pipe_handle: isize) -> PeerProcessInfo {
         .or_else(|| resolve_process_image_path(target_pid))
         .unwrap_or_default();
 
-    let is_script_runner = if chain.first().is_some_and(|(_, e)| is_luixiang_helper_exe(e)) {
+    let is_script_runner = if chain
+        .first()
+        .is_some_and(|(_, e)| is_luixiang_helper_exe(e))
+    {
         // Check immediate launcher chain before stopping at a non-runner desktop app.
         let mut flagged = is_script_runner_executable(&target_exe);
         if !flagged && is_shell_wrapper(&target_exe) {
@@ -214,11 +222,8 @@ fn collect_process_chain(start_pid: u32) -> Vec<(u32, String)> {
         if cur == 0 || cur == 4 || !visited.insert(cur) {
             break;
         }
-        let full_path = resolve_process_image_path(cur).or_else(|| {
-            parent_map
-                .get(&cur)
-                .map(|(_, name)| name.clone())
-        });
+        let full_path = resolve_process_image_path(cur)
+            .or_else(|| parent_map.get(&cur).map(|(_, name)| name.clone()));
         let Some(exe_path) = full_path else {
             break;
         };
@@ -229,7 +234,12 @@ fn collect_process_chain(start_pid: u32) -> Vec<(u32, String)> {
             .to_ascii_lowercase();
         if matches!(
             base.as_str(),
-            "explorer.exe" | "services.exe" | "svchost.exe" | "wininit.exe" | "csrss.exe" | "smss.exe"
+            "explorer.exe"
+                | "services.exe"
+                | "svchost.exe"
+                | "wininit.exe"
+                | "csrss.exe"
+                | "smss.exe"
         ) {
             break;
         }

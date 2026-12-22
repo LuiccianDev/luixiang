@@ -31,7 +31,10 @@ pub fn aggregate_wasapi_app_sessions(raw: Vec<RawWasapiAppSession>) -> Vec<Wasap
 
     let mut grouped: HashMap<String, Vec<RawWasapiAppSession>> = HashMap::new();
     for entry in raw {
-        grouped.entry(entry.exe_lower.clone()).or_default().push(entry);
+        grouped
+            .entry(entry.exe_lower.clone())
+            .or_default()
+            .push(entry);
     }
 
     let mut aggregated: Vec<(bool, WasapiSessionDto)> = grouped
@@ -73,13 +76,16 @@ pub fn aggregate_wasapi_app_sessions(raw: Vec<RawWasapiAppSession>) -> Vec<Wasap
     aggregated.sort_by(|(a_active, a), (b_active, b)| {
         b_active
             .cmp(a_active)
-            .then_with(|| a.name.to_ascii_lowercase().cmp(&b.name.to_ascii_lowercase()))
+            .then_with(|| {
+                a.name
+                    .to_ascii_lowercase()
+                    .cmp(&b.name.to_ascii_lowercase())
+            })
             .then_with(|| a.id.cmp(&b.id))
     });
 
     aggregated.into_iter().map(|(_, dto)| dto).collect()
 }
-
 
 #[cfg(windows)]
 fn with_wasapi_endpoint<T, F>(

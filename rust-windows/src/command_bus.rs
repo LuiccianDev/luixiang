@@ -213,7 +213,10 @@ impl PendingApproval {
         });
         if let Some(map) = obj.as_object_mut() {
             if let Some(preview) = &self.command_preview {
-                map.insert("commandPreview".to_string(), serde_json::Value::String(preview.clone()));
+                map.insert(
+                    "commandPreview".to_string(),
+                    serde_json::Value::String(preview.clone()),
+                );
             }
             if !self.choices.is_empty() {
                 map.insert("choices".to_string(), serde_json::json!(self.choices));
@@ -435,10 +438,7 @@ impl ApprovalCoordinator {
             return Err(ResolveError::InvalidDecision);
         }
 
-        let mut guard = self
-            .inner
-            .lock()
-            .map_err(|_| ResolveError::NotFound)?;
+        let mut guard = self.inner.lock().map_err(|_| ResolveError::NotFound)?;
 
         let Some(active) = guard.active.as_ref() else {
             return if guard.recent_resolved.iter().any(|id| id == request_id) {
@@ -560,7 +560,10 @@ pub fn emit_prompt_opened(
     android_tx: Option<&broadcast::Sender<String>>,
     prompt: &PendingApproval,
 ) {
-    events.emit_json("agent:prompt_opened", serde_json::json!({ "prompt": prompt }));
+    events.emit_json(
+        "agent:prompt_opened",
+        serde_json::json!({ "prompt": prompt }),
+    );
     if prompt.mirrored_to_android {
         if let Some(tx) = android_tx {
             if let Some(json) = format_agent_prompt_ws_json(prompt) {
@@ -595,7 +598,8 @@ pub fn emit_prompt_resolved(
         }),
     );
     if let Some(tx) = android_tx {
-        if let Some(json) = format_agent_prompt_resolved_ws_json(&outcome.request_id, outcome.state) {
+        if let Some(json) = format_agent_prompt_resolved_ws_json(&outcome.request_id, outcome.state)
+        {
             let _ = tx.send(json);
         }
     }
@@ -642,10 +646,20 @@ mod tests {
         let c1 = Arc::clone(&coord);
         let c2 = Arc::clone(&coord);
         let h1 = tokio::spawn(async move {
-            c1.resolve("req-race-1", ApprovalState::AlwaysAllowed, None, ResolutionSource::Notch)
+            c1.resolve(
+                "req-race-1",
+                ApprovalState::AlwaysAllowed,
+                None,
+                ResolutionSource::Notch,
+            )
         });
         let h2 = tokio::spawn(async move {
-            c2.resolve("req-race-1", ApprovalState::Denied, None, ResolutionSource::Android)
+            c2.resolve(
+                "req-race-1",
+                ApprovalState::Denied,
+                None,
+                ResolutionSource::Android,
+            )
         });
 
         let (r1, r2) = tokio::join!(h1, h2);
@@ -678,7 +692,10 @@ mod tests {
         let rx1 = coord.open_gate(p1, "codex", "screen_capture_ocr", true);
         assert!(matches!(
             coord.tick_active(1),
-            Some(TickResult::Tick { remaining_secs: 1, .. })
+            Some(TickResult::Tick {
+                remaining_secs: 1,
+                ..
+            })
         ));
         assert!(matches!(
             coord.tick_active(1),
@@ -717,7 +734,12 @@ mod tests {
         let rx_power = coord.open_gate(power_prompt, "Pixel-9", "system_power", false);
 
         assert_eq!(
-            coord.resolve("ab-power-1", ApprovalState::Allowed, None, ResolutionSource::Android),
+            coord.resolve(
+                "ab-power-1",
+                ApprovalState::Allowed,
+                None,
+                ResolutionSource::Android
+            ),
             Err(ResolveError::UnauthorizedSource),
             "Android must never self-approve SystemPower/ProcessKill gates"
         );
@@ -726,10 +748,18 @@ mod tests {
             "Rejected Android resolution must leave the Notch gate pending"
         );
         let notch_out = coord
-            .resolve("ab-power-1", ApprovalState::Denied, None, ResolutionSource::Notch)
+            .resolve(
+                "ab-power-1",
+                ApprovalState::Denied,
+                None,
+                ResolutionSource::Notch,
+            )
             .expect("Local Notch must still resolve Android critical gate");
         assert_eq!(notch_out.state, ApprovalState::Denied);
-        assert_eq!(rx_power.await.expect("rx_power").state, ApprovalState::Denied);
+        assert_eq!(
+            rx_power.await.expect("rx_power").state,
+            ApprovalState::Denied
+        );
 
         // 2. Defense-in-depth: even if mirrored_to_android were true, channel == Android is blocked
         let mut kill_prompt = PendingApproval::new_permission(
@@ -743,7 +773,12 @@ mod tests {
         kill_prompt.channel = CommandChannel::Android;
         let _rx_kill = coord.open_gate(kill_prompt, "Pixel-9", "process_kill", false);
         assert_eq!(
-            coord.resolve("ab-kill-1", ApprovalState::Allowed, None, ResolutionSource::Android),
+            coord.resolve(
+                "ab-kill-1",
+                ApprovalState::Allowed,
+                None,
+                ResolutionSource::Android
+            ),
             Err(ResolveError::UnauthorizedSource),
             "Android channel gates must always require local Notch resolution"
         );
@@ -799,7 +834,10 @@ mod tests {
             )
             .expect("Mirrored MCP prompt should be resolvable from Android");
         assert_eq!(android_ok.state, ApprovalState::Allowed);
-        assert_eq!(rx_mirrored.await.expect("rx_mirrored").state, ApprovalState::Allowed);
+        assert_eq!(
+            rx_mirrored.await.expect("rx_mirrored").state,
+            ApprovalState::Allowed
+        );
     }
 
     #[tokio::test]
@@ -813,7 +851,12 @@ mod tests {
             true,
             false,
         );
-        let rx = coord.open_gate(prompt, "c:\\program files\\nodejs\\node.exe", "screen_capture_ocr", false);
+        let rx = coord.open_gate(
+            prompt,
+            "c:\\program files\\nodejs\\node.exe",
+            "screen_capture_ocr",
+            false,
+        );
 
         let out = coord
             .resolve(

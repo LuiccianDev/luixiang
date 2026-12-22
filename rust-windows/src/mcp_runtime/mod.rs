@@ -25,9 +25,9 @@ use crate::command_bus::{
     AuditOutcome, CommandChannel, PendingApproval, RuntimeEventSink,
 };
 use crate::hardware_audio::{
-    apply_stay_awake, list_wasapi_sessions, query_gsmtc_now_playing,
-    resolve_process_image_path, sample_windows_telemetry, send_gsmtc_command,
-    set_wasapi_session_audio, CpuTimesSample, GsmtcNowPlayingDto,
+    apply_stay_awake, list_wasapi_sessions, query_gsmtc_now_playing, resolve_process_image_path,
+    sample_windows_telemetry, send_gsmtc_command, set_wasapi_session_audio, CpuTimesSample,
+    GsmtcNowPlayingDto,
 };
 use crate::mcp_server::{
     build_user_named_pipe_path, find_tool_definition, is_script_runner_executable,

@@ -87,7 +87,11 @@ pub fn format_tray_monitor_label(
     is_primary: bool,
     strings: TrayLocalizationStrings,
 ) -> String {
-    let suffix = if is_primary { strings.primary_suffix } else { "" };
+    let suffix = if is_primary {
+        strings.primary_suffix
+    } else {
+        ""
+    };
     format!("{name} ({resolution}{suffix})")
 }
 
@@ -95,7 +99,9 @@ pub fn apply_tray_menu_language(handles: &TrayMenuHandles, language: Option<&str
     let strings = tray_localization_strings(language);
     let _ = handles.toggle_item.set_text(strings.toggle_notch);
     let _ = handles.display_submenu.set_text(strings.display_menu);
-    let _ = handles.display_primary_item.set_text(strings.display_primary);
+    let _ = handles
+        .display_primary_item
+        .set_text(strings.display_primary);
     for mon in &handles.monitor_items {
         let label = format_tray_monitor_label(&mon.name, &mon.resolution, mon.is_primary, strings);
         let _ = mon.item.set_text(label);

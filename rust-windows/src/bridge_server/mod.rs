@@ -45,9 +45,7 @@ use crate::hardware_audio::{
     sample_windows_telemetry, set_display_brightness, CpuTimesSample, GsmtcNowPlayingDto,
     StayAwakeManager, StayAwakeStateSnapshot,
 };
-use crate::media_service::{
-    build_audio_mixer_ws_json, build_media_ws_json, MediaServiceHandle,
-};
+use crate::media_service::{build_audio_mixer_ws_json, build_media_ws_json, MediaServiceHandle};
 use crate::storage::{
     unix_timestamp_ms, LocalDatabase, PairedAndroidDeviceRecord, PersistedAndroidBridgeConfig,
     StoredNote, StoredShelfItem,

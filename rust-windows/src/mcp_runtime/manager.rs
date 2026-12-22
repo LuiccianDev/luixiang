@@ -22,10 +22,7 @@ pub struct McpRuntimeDeps {
 
 impl McpRuntimeDeps {
     pub fn read_config(&self) -> PersistedMcpServerConfig {
-        self.config
-            .read()
-            .map(|g| g.clone())
-            .unwrap_or_default()
+        self.config.read().map(|g| g.clone()).unwrap_or_default()
     }
 
     pub fn resolved_pipe_path(&self) -> String {

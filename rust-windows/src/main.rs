@@ -5,7 +5,9 @@
 use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 
-use tauri::menu::{CheckMenuItem, CheckMenuItemBuilder, MenuBuilder, MenuItemBuilder, SubmenuBuilder};
+use tauri::menu::{
+    CheckMenuItem, CheckMenuItemBuilder, MenuBuilder, MenuItemBuilder, SubmenuBuilder,
+};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{Emitter, Manager};
 use tokio::sync::{broadcast, RwLock};
@@ -50,7 +52,11 @@ fn log_startup_error(paths: Option<&StoragePaths>, context: &str, err: &str) {
     eprint!("{line}");
 
     let log_path = paths
-        .and_then(|p| p.sqlite_file.parent().map(|dir| dir.join("startup-error.log")))
+        .and_then(|p| {
+            p.sqlite_file
+                .parent()
+                .map(|dir| dir.join("startup-error.log"))
+        })
         .unwrap_or_else(|| std::env::temp_dir().join("luixiang-startup-error.log"));
 
     if let Some(parent) = log_path.parent() {
@@ -143,8 +149,9 @@ fn main() {
     let initial_shortcuts = settings.shortcuts.clone();
     let click_through = Arc::new(ClickThroughState::default());
     let approval = Arc::new(ApprovalCoordinator::new());
-    let auto_deny_on_session_lock =
-        Arc::new(AtomicBool::new(settings.mcp_server.auto_deny_on_session_lock));
+    let auto_deny_on_session_lock = Arc::new(AtomicBool::new(
+        settings.mcp_server.auto_deny_on_session_lock,
+    ));
     let (android_outbound_tx, _) = broadcast::channel::<String>(64);
 
     let run_res = tauri::Builder::default()
@@ -291,10 +298,12 @@ fn main() {
 
             let mut display_menu_items: Vec<(i32, CheckMenuItem<tauri::Wry>)> = Vec::new();
             let mut tray_monitor_items: Vec<TrayMonitorMenuItem> = Vec::new();
-            let display_primary_item =
-                CheckMenuItemBuilder::with_id("display_primary", startup_tray_strings.display_primary)
-                    .checked(startup_display_index < 0)
-                    .build(app)?;
+            let display_primary_item = CheckMenuItemBuilder::with_id(
+                "display_primary",
+                startup_tray_strings.display_primary,
+            )
+            .checked(startup_display_index < 0)
+            .build(app)?;
             display_menu_items.push((-1, display_primary_item.clone()));
 
             let mut display_submenu_builder =
@@ -309,9 +318,10 @@ fn main() {
                     mon.is_primary,
                     startup_tray_strings,
                 );
-                let item = CheckMenuItemBuilder::with_id(format!("display_idx_{}", mon.index), label)
-                    .checked(startup_display_index == idx)
-                    .build(app)?;
+                let item =
+                    CheckMenuItemBuilder::with_id(format!("display_idx_{}", mon.index), label)
+                        .checked(startup_display_index == idx)
+                        .build(app)?;
                 display_submenu_builder = display_submenu_builder.item(&item);
                 display_menu_items.push((idx, item.clone()));
                 tray_monitor_items.push(TrayMonitorMenuItem {

@@ -69,4 +69,3 @@ pub async fn vault_hello_verify(reason: String) -> Result<IpcEnvelope<HelloVerif
     })
     .await
 }
-

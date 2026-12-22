@@ -104,7 +104,9 @@ pub fn query_gsmtc_now_playing() -> Result<GsmtcNowPlayingDto, String> {
 
         let is_playing = playback
             .and_then(|pb| pb.PlaybackStatus().ok())
-            .is_some_and(|st| st == GlobalSystemMediaTransportControlsSessionPlaybackStatus::Playing);
+            .is_some_and(|st| {
+                st == GlobalSystemMediaTransportControlsSessionPlaybackStatus::Playing
+            });
 
         let position_sec = timeline
             .as_ref()

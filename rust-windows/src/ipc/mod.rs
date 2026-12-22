@@ -34,11 +34,11 @@ use crate::desktop_window::{
     WindowCursorPos,
 };
 use crate::hardware_audio::{
-    get_display_brightness, get_windows_autostart, get_windows_wallpaper,
-    list_brightness_monitors, sample_windows_telemetry, set_display_brightness_targets,
-    set_windows_autostart, set_windows_wallpaper_from_data_url, AutostartStatusDto,
-    BrightnessMonitorDto, CpuTimesSample, DisplayBrightnessDto, GsmtcNowPlayingDto,
-    StayAwakeManager, WasapiSessionDto, WindowsTelemetrySnapshot, WindowsWallpaperDto,
+    get_display_brightness, get_windows_autostart, get_windows_wallpaper, list_brightness_monitors,
+    sample_windows_telemetry, set_display_brightness_targets, set_windows_autostart,
+    set_windows_wallpaper_from_data_url, AutostartStatusDto, BrightnessMonitorDto, CpuTimesSample,
+    DisplayBrightnessDto, GsmtcNowPlayingDto, StayAwakeManager, WasapiSessionDto,
+    WindowsTelemetrySnapshot, WindowsWallpaperDto,
 };
 use crate::hotkeys::QuickActionShortcutMap;
 use crate::mcp_client_config::{connect_client_default, McpConnectClientData};

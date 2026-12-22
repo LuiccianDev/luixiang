@@ -40,7 +40,9 @@ impl AuthRejectAuditLimiter {
             entry.logged_in_window = 1;
             entry.suppressed = 0;
             return if carried_suppressed > 0 {
-                Some(format!("auth_rejected:{code} (+{carried_suppressed} suppressed)"))
+                Some(format!(
+                    "auth_rejected:{code} (+{carried_suppressed} suppressed)"
+                ))
             } else {
                 Some(format!("auth_rejected:{code}"))
             };

@@ -1,6 +1,9 @@
 use super::*;
 
-pub(super) fn build_sanitized_command_preview(def: &McpToolDefinition, args: &serde_json::Value) -> String {
+pub(super) fn build_sanitized_command_preview(
+    def: &McpToolDefinition,
+    args: &serde_json::Value,
+) -> String {
     let keys: Vec<&str> = args
         .as_object()
         .map(|m| m.keys().map(String::as_str).collect())
@@ -28,19 +31,28 @@ pub(super) fn execute_mcp_tool(
                 return Err("`query` is required".to_string());
             }
             let limit = args.get("limit").and_then(|v| v.as_u64()).unwrap_or(20) as usize;
-            let db = deps.db.lock().map_err(|_| "SQLite lock poisoned".to_string())?;
+            let db = deps
+                .db
+                .lock()
+                .map_err(|_| "SQLite lock poisoned".to_string())?;
             let entries = db.search_clipboard(query, limit)?;
             Ok(json!({ "entries": entries }))
         }
         "clipboard_recent" => {
             let limit = args.get("limit").and_then(|v| v.as_u64()).unwrap_or(20) as usize;
-            let db = deps.db.lock().map_err(|_| "SQLite lock poisoned".to_string())?;
+            let db = deps
+                .db
+                .lock()
+                .map_err(|_| "SQLite lock poisoned".to_string())?;
             let entries = db.list_clipboard(limit)?;
             Ok(json!({ "entries": entries }))
         }
         "shelf_list" => {
             let limit = args.get("limit").and_then(|v| v.as_u64()).unwrap_or(50) as usize;
-            let db = deps.db.lock().map_err(|_| "SQLite lock poisoned".to_string())?;
+            let db = deps
+                .db
+                .lock()
+                .map_err(|_| "SQLite lock poisoned".to_string())?;
             let mut items = db.list_shelf_items()?;
             items.truncate(limit.clamp(1, 200));
             Ok(json!({ "items": items }))
@@ -52,7 +64,10 @@ pub(super) fn execute_mcp_tool(
                 .map(str::trim)
                 .filter(|s| !s.is_empty())
                 .ok_or_else(|| "`item_id` is required".to_string())?;
-            let db = deps.db.lock().map_err(|_| "SQLite lock poisoned".to_string())?;
+            let db = deps
+                .db
+                .lock()
+                .map_err(|_| "SQLite lock poisoned".to_string())?;
             let items = db.list_shelf_items()?;
             let item = items
                 .into_iter()
@@ -61,7 +76,7 @@ pub(super) fn execute_mcp_tool(
             let file_meta = if item.kind == "file" {
                 if is_blocked_windows_unc_or_device_path(&item.ref_value) {
                     return Err(
-                        "Blocked UNC or Windows device path during shelf_inspect".to_string(),
+                        "Blocked UNC or Windows device path during shelf_inspect".to_string()
                     );
                 }
                 std::fs::metadata(&item.ref_value).ok().map(|m| {
@@ -79,7 +94,10 @@ pub(super) fn execute_mcp_tool(
         }
         "agenda_list" => {
             let limit = args.get("limit").and_then(|v| v.as_u64()).unwrap_or(25) as usize;
-            let db = deps.db.lock().map_err(|_| "SQLite lock poisoned".to_string())?;
+            let db = deps
+                .db
+                .lock()
+                .map_err(|_| "SQLite lock poisoned".to_string())?;
             let open_todos: Vec<StoredTodo> = db
                 .list_todos()?
                 .into_iter()
@@ -102,7 +120,10 @@ pub(super) fn execute_mcp_tool(
                 .get("include_done")
                 .and_then(|v| v.as_bool())
                 .unwrap_or(true);
-            let db = deps.db.lock().map_err(|_| "SQLite lock poisoned".to_string())?;
+            let db = deps
+                .db
+                .lock()
+                .map_err(|_| "SQLite lock poisoned".to_string())?;
             let mut todos = db.list_todos()?;
             if !include_done {
                 todos.retain(|t| !t.done);
@@ -115,7 +136,10 @@ pub(super) fn execute_mcp_tool(
                 .get("query")
                 .and_then(|v| v.as_str())
                 .map(|s| s.trim().to_ascii_lowercase());
-            let db = deps.db.lock().map_err(|_| "SQLite lock poisoned".to_string())?;
+            let db = deps
+                .db
+                .lock()
+                .map_err(|_| "SQLite lock poisoned".to_string())?;
             let mut notes = db.list_notes()?;
             if let Some(id) = note_id.filter(|s| !s.is_empty()) {
                 notes.retain(|n| n.note_id == id);
@@ -173,7 +197,10 @@ pub(super) fn execute_mcp_tool(
         }
         "water_log" => {
             let reset = args.get("reset").and_then(|v| v.as_bool()).unwrap_or(false);
-            let amount_ml = args.get("amount_ml").and_then(|v| v.as_u64()).unwrap_or(250) as u32;
+            let amount_ml = args
+                .get("amount_ml")
+                .and_then(|v| v.as_u64())
+                .unwrap_or(250) as u32;
             let today = crate::storage::local_date_key_today();
             let hour = crate::storage::local_hour_slot_now();
             let persisted = deps.db.lock().ok().and_then(|db| {
@@ -273,7 +300,10 @@ pub(super) fn execute_mcp_tool(
                 created_at_ms: now_ms,
             };
             {
-                let db = deps.db.lock().map_err(|_| "SQLite lock poisoned".to_string())?;
+                let db = deps
+                    .db
+                    .lock()
+                    .map_err(|_| "SQLite lock poisoned".to_string())?;
                 db.insert_notification(&stored)?;
             }
             deps.events.emit_json(
@@ -374,7 +404,12 @@ pub(super) fn execute_mcp_tool(
                 .ok_or_else(|| "`patch` must be a JSON object".to_string())?;
 
             // Reject privileged domains so change_notch_settings cannot alter MCP, Bridge, or Windows Hello policy.
-            for forbidden in ["mcpServer", "androidBridge", "vaultPolicy", "faceIdHelloConfig"] {
+            for forbidden in [
+                "mcpServer",
+                "androidBridge",
+                "vaultPolicy",
+                "faceIdHelloConfig",
+            ] {
                 if patch.contains_key(forbidden) {
                     return Err(format!(
                         "settings_patch cannot modify restricted security domain `{forbidden}`"
@@ -464,10 +499,15 @@ pub(super) fn execute_mcp_tool(
             let (hello_protected, ask_ai_profile) = deps
                 .settings
                 .lock()
-                .map(|s| (s.vault_policy.require_windows_hello, s.vault_policy.ask_ai_profile.clone()))
+                .map(|s| {
+                    (
+                        s.vault_policy.require_windows_hello,
+                        s.vault_policy.ask_ai_profile.clone(),
+                    )
+                })
                 .unwrap_or((true, "fast".to_string()));
-            let gemini = vault::vault_status(VAULT_TARGET_GEMINI, hello_protected)
-                .map_err(|e| e.message)?;
+            let gemini =
+                vault::vault_status(VAULT_TARGET_GEMINI, hello_protected).map_err(|e| e.message)?;
             let deskdeck = vault::vault_status(VAULT_TARGET_DESKDECK, hello_protected)
                 .map_err(|e| e.message)?;
             Ok(json!({
@@ -535,7 +575,10 @@ pub(super) fn execute_mcp_tool(
                 done,
                 created_at_ms: unix_timestamp_ms(),
             };
-            let db = deps.db.lock().map_err(|_| "SQLite lock poisoned".to_string())?;
+            let db = deps
+                .db
+                .lock()
+                .map_err(|_| "SQLite lock poisoned".to_string())?;
             db.upsert_todo(&todo)?;
             deps.events
                 .emit_json("mcp:todo_created", json!({ "todo": todo }));
@@ -576,7 +619,10 @@ pub(super) fn execute_mcp_tool(
                 pinned,
                 updated_at_ms: unix_timestamp_ms(),
             };
-            let db = deps.db.lock().map_err(|_| "SQLite lock poisoned".to_string())?;
+            let db = deps
+                .db
+                .lock()
+                .map_err(|_| "SQLite lock poisoned".to_string())?;
             db.upsert_note(&note)?;
             deps.events.emit_json(
                 "bridge:note_upsert",
@@ -628,7 +674,10 @@ pub(super) fn execute_mcp_tool(
                 ref_value: ref_value.to_string(),
                 added_at_ms: unix_timestamp_ms(),
             };
-            let db = deps.db.lock().map_err(|_| "SQLite lock poisoned".to_string())?;
+            let db = deps
+                .db
+                .lock()
+                .map_err(|_| "SQLite lock poisoned".to_string())?;
             db.upsert_shelf_item(&item)?;
             deps.events.emit_json(
                 "mcp:shelf_updated",
@@ -647,7 +696,10 @@ pub(super) fn execute_mcp_tool(
                 .map(str::trim)
                 .filter(|s| !s.is_empty())
                 .ok_or_else(|| "`id` is required".to_string())?;
-            let db = deps.db.lock().map_err(|_| "SQLite lock poisoned".to_string())?;
+            let db = deps
+                .db
+                .lock()
+                .map_err(|_| "SQLite lock poisoned".to_string())?;
             let deleted = match kind {
                 "todo" => db.delete_todo(item_id)?,
                 "note" => db.delete_note(item_id)?,
@@ -667,11 +719,17 @@ pub(super) fn execute_mcp_tool(
             Ok(json!({ "deleted": deleted, "kind": kind, "id": item_id }))
         }
         "shelf_clear" => {
-            let confirm = args.get("confirm").and_then(|v| v.as_bool()).unwrap_or(true);
+            let confirm = args
+                .get("confirm")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(true);
             if !confirm {
                 return Err("`confirm` must be true to clear the shelf".to_string());
             }
-            let db = deps.db.lock().map_err(|_| "SQLite lock poisoned".to_string())?;
+            let db = deps
+                .db
+                .lock()
+                .map_err(|_| "SQLite lock poisoned".to_string())?;
             let deleted_count = db.clear_shelf_items()?;
             deps.events.emit_json(
                 "mcp:shelf_updated",
@@ -816,9 +874,13 @@ fn capture_primary_screen_and_ocr(max_chars: usize) -> Result<String, String> {
                 .DetachBuffer()
                 .map_err(|e| format!("DataWriter::DetachBuffer failed: {e}"))?;
 
-            let soft_bmp =
-                SoftwareBitmap::CreateCopyFromBuffer(&ibuf, BitmapPixelFormat::Bgra8, width, height)
-                    .map_err(|e| format!("SoftwareBitmap::CreateCopyFromBuffer failed: {e}"))?;
+            let soft_bmp = SoftwareBitmap::CreateCopyFromBuffer(
+                &ibuf,
+                BitmapPixelFormat::Bgra8,
+                width,
+                height,
+            )
+            .map_err(|e| format!("SoftwareBitmap::CreateCopyFromBuffer failed: {e}"))?;
 
             let engine = OcrEngine::TryCreateFromUserProfileLanguages()
                 .map_err(|e| format!("OcrEngine unavailable: {e}"))?;

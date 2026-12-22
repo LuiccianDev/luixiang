@@ -18,8 +18,8 @@ use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager, WebviewWindow};
 
 use crate::command_bus::{
-    emit_prompt_resolved, is_clipboard_concealed, ApprovalCoordinator, AuditOutcome, CommandChannel,
-    RuntimeEventSink,
+    emit_prompt_resolved, is_clipboard_concealed, ApprovalCoordinator, AuditOutcome,
+    CommandChannel, RuntimeEventSink,
 };
 use crate::hotkeys::{NotchQuickActionId, QuickActionShortcutMap};
 use crate::storage::{unix_timestamp_ms, LocalDatabase};
@@ -116,7 +116,8 @@ impl ClickThroughState {
     }
 
     pub fn set_currently_fullscreen(&self, fullscreen: bool) {
-        self.currently_fullscreen.store(fullscreen, Ordering::Release);
+        self.currently_fullscreen
+            .store(fullscreen, Ordering::Release);
     }
 
     pub fn is_currently_fullscreen(&self) -> bool {
@@ -138,11 +139,7 @@ impl ClickThroughState {
     }
 
     pub fn update_regions(&self, rects: Vec<HitRect>, full_capture: bool) {
-        let inferred_top: Vec<HitRect> = rects
-            .iter()
-            .filter(|r| r.y <= 140.0)
-            .copied()
-            .collect();
+        let inferred_top: Vec<HitRect> = rects.iter().filter(|r| r.y <= 140.0).copied().collect();
         self.update_regions_with_top(rects, inferred_top, full_capture);
     }
 
@@ -288,18 +285,12 @@ pub fn enumerate_windows_monitors() -> Vec<NativeMonitorInfo> {
             let rc = info.rcMonitor;
             let mut dpi_x: u32 = 96;
             let mut dpi_y: u32 = 96;
-            let scale_factor = if GetDpiForMonitor(
-                hmonitor,
-                MDT_EFFECTIVE_DPI,
-                &mut dpi_x,
-                &mut dpi_y,
-            )
-            .is_ok()
-            {
-                (dpi_x.max(96) as f64) / 96.0
-            } else {
-                1.0
-            };
+            let scale_factor =
+                if GetDpiForMonitor(hmonitor, MDT_EFFECTIVE_DPI, &mut dpi_x, &mut dpi_y).is_ok() {
+                    (dpi_x.max(96) as f64) / 96.0
+                } else {
+                    1.0
+                };
             list.push(NativeMonitorInfo {
                 index: 0,
                 id: String::new(),
@@ -410,10 +401,7 @@ pub fn rect_covers_monitor_bounds(
     fg_bottom: i32,
     mon: &NativeMonitorInfo,
 ) -> bool {
-    fg_left <= mon.left
-        && fg_top <= mon.top
-        && fg_right >= mon.right()
-        && fg_bottom >= mon.bottom()
+    fg_left <= mon.left && fg_top <= mon.top && fg_right >= mon.right() && fg_bottom >= mon.bottom()
 }
 
 fn is_ignored_fullscreen_class(class_name: &str) -> bool {
@@ -433,10 +421,7 @@ fn is_titled_window_style(style: u32) -> bool {
 }
 
 #[cfg(windows)]
-pub fn is_fullscreen_on_monitor(
-    mon: &NativeMonitorInfo,
-    ignore_hwnd_raw: isize,
-) -> bool {
+pub fn is_fullscreen_on_monitor(mon: &NativeMonitorInfo, ignore_hwnd_raw: isize) -> bool {
     use windows::Win32::Foundation::RECT;
     use windows::Win32::UI::WindowsAndMessaging::{
         GetClassNameW, GetForegroundWindow, GetWindowLongW, GetWindowRect, IsIconic,
@@ -620,11 +605,7 @@ pub const COMPACT_IDLE_STRIP_HEIGHT_DIP: f64 = 112.0;
 /// Shrinks or restores the `main` overlay HWND between a compact top strip (when `SideNotch`
 /// and overlays are idle) and full-monitor bounds, trimming DWM/WebView2 swapchain memory.
 #[cfg(windows)]
-pub fn apply_notch_compact_top_strip(
-    hwnd_raw: isize,
-    monitor: &NativeMonitorInfo,
-    compact: bool,
-) {
+pub fn apply_notch_compact_top_strip(hwnd_raw: isize, monitor: &NativeMonitorInfo, compact: bool) {
     if !compact {
         apply_notch_monitor_placement(hwnd_raw, monitor);
         return;
@@ -873,7 +854,11 @@ unsafe fn sync_child_container_hwnds(parent_hwnd_raw: isize, client_w: i32, clie
         client_h,
     };
     let parent_hwnd = HWND(parent_hwnd_raw as *mut std::ffi::c_void);
-    let _ = EnumChildWindows(parent_hwnd, Some(sync_child_proc), LPARAM(&ctx as *const _ as isize));
+    let _ = EnumChildWindows(
+        parent_hwnd,
+        Some(sync_child_proc),
+        LPARAM(&ctx as *const _ as isize),
+    );
 }
 
 /// Shows the `main` overlay window and activates WebView2 (`ShowWindow`, `SetIsVisible(true)`,
@@ -1031,7 +1016,9 @@ pub fn extract_trusted_local_media_origin(uri: &str) -> Option<String> {
     let host = host_raw.to_ascii_lowercase();
     let allowed = match scheme.as_str() {
         "http" => matches!(host.as_str(), "localhost" | "127.0.0.1" | "tauri.localhost"),
-        "https" | "tauri" => host == "tauri.localhost" || (scheme == "tauri" && host == "localhost"),
+        "https" | "tauri" => {
+            host == "tauri.localhost" || (scheme == "tauri" && host == "localhost")
+        }
         _ => false,
     };
     if !allowed {
@@ -1141,8 +1128,9 @@ pub fn configure_webview2_media_permissions(window: &WebviewWindow) {
                                 COREWEBVIEW2_PERMISSION_KIND_CAMERA,
                                 COREWEBVIEW2_PERMISSION_KIND_MICROPHONE,
                             ] {
-                                let completed =
-                                    SetPermissionStateCompletedHandler::create(Box::new(|_| Ok(())));
+                                let completed = SetPermissionStateCompletedHandler::create(
+                                    Box::new(|_| Ok(())),
+                                );
                                 let _ = profile4.SetPermissionState(
                                     kind,
                                     origin_pcwstr,
@@ -1221,8 +1209,7 @@ impl CursorGazeEmitter {
             }
         }
         if let Some(prev) = self.last_emit_at {
-            if now.saturating_duration_since(prev)
-                < Duration::from_millis(CURSOR_GAZE_THROTTLE_MS)
+            if now.saturating_duration_since(prev) < Duration::from_millis(CURSOR_GAZE_THROTTLE_MS)
             {
                 return false;
             }
@@ -1451,10 +1438,8 @@ pub fn spawn_click_through_tracker(
                                     Instant::now(),
                                 )
                             {
-                                let _ = app.emit(
-                                    "notch:native_cursor",
-                                    WindowCursorPos { x: lx, y: ly },
-                                );
+                                let _ = app
+                                    .emit("notch:native_cursor", WindowCursorPos { x: lx, y: ly });
                             }
                         }
                     }
@@ -1470,9 +1455,8 @@ pub fn spawn_click_through_tracker(
                             });
                         }
                     } else if !currently_ignoring {
-                        let deadline = leave_deadline.get_or_insert_with(|| {
-                            Instant::now() + Duration::from_millis(100)
-                        });
+                        let deadline = leave_deadline
+                            .get_or_insert_with(|| Instant::now() + Duration::from_millis(100));
                         if Instant::now() >= *deadline {
                             currently_ignoring = true;
                             leave_deadline = None;
@@ -1560,7 +1544,10 @@ impl HotkeyThreadHandle {
 
             let raw = self.msg_hwnd.load(Ordering::Acquire);
             if raw == 0 {
-                return (Vec::new(), vec!["Hotkey message loop not ready".to_string()]);
+                return (
+                    Vec::new(),
+                    vec!["Hotkey message loop not ready".to_string()],
+                );
             }
 
             let (tx, rx) = mpsc::sync_channel(1);
@@ -1632,7 +1619,10 @@ pub fn handle_workstation_session_lock(
 ) {
     if !auto_deny_on_lock {
         approval.clear_always_allowed();
-        events.emit_json("notch:session_locked", serde_json::json!({ "locked": true }));
+        events.emit_json(
+            "notch:session_locked",
+            serde_json::json!({ "locked": true }),
+        );
         return;
     }
 
@@ -1645,11 +1635,17 @@ pub fn handle_workstation_session_lock(
                 "wts_session_lock",
                 AuditOutcome::Blocked,
             ) {
-                events.emit_json("audit:entry_appended", serde_json::json!({ "entry": entry }));
+                events.emit_json(
+                    "audit:entry_appended",
+                    serde_json::json!({ "entry": entry }),
+                );
             }
         }
     }
-    events.emit_json("notch:session_locked", serde_json::json!({ "locked": true }));
+    events.emit_json(
+        "notch:session_locked",
+        serde_json::json!({ "locked": true }),
+    );
 }
 
 #[cfg(windows)]
@@ -1894,11 +1890,7 @@ unsafe extern "system" fn hotkey_wnd_proc(
         }
         x if x == WM_APP + 1 => {
             if let Some(ctx) = HOTKEY_CTX.get() {
-                let req = ctx
-                    .pending_sync
-                    .lock()
-                    .ok()
-                    .and_then(|mut g| g.take());
+                let req = ctx.pending_sync.lock().ok().and_then(|mut g| g.take());
                 if let Some(req) = req {
                     let result = register_all_hotkeys(hwnd, &req.shortcuts);
                     let _ = req.reply.send(result);
@@ -1970,8 +1962,7 @@ pub fn spawn_hotkey_and_session_thread(
                         Err(_) => return,
                     };
 
-                    let class_name: Vec<u16> =
-                        "LuixiangHotkeyMsgWin\0".encode_utf16().collect();
+                    let class_name: Vec<u16> = "LuixiangHotkeyMsgWin\0".encode_utf16().collect();
                     let wc = WNDCLASSW {
                         lpfnWndProc: Some(hotkey_wnd_proc),
                         hInstance: hmodule,
@@ -2137,14 +2128,8 @@ mod tests {
         let db = Mutex::new(LocalDatabase::open(&paths.sqlite_file).expect("sqlite"));
 
         let approval = ApprovalCoordinator::new();
-        let prompt = PendingApproval::new_permission(
-            "req-wts-1",
-            "Claude Code",
-            "OCR",
-            true,
-            false,
-            true,
-        );
+        let prompt =
+            PendingApproval::new_permission("req-wts-1", "Claude Code", "OCR", true, false, true);
         let rx = approval.open_gate(prompt, "claude_code", "screen_capture_ocr", true);
 
         let (android_tx, mut android_rx) = tokio::sync::broadcast::channel(16);
@@ -2162,7 +2147,9 @@ mod tests {
         assert!(android_msg.contains("locked_out"));
 
         let emitted = events.0.lock().unwrap().clone();
-        assert!(emitted.iter().any(|(e, p)| e == "agent:prompt_resolved" && p["resolution"] == "locked_out"));
+        assert!(emitted
+            .iter()
+            .any(|(e, p)| e == "agent:prompt_resolved" && p["resolution"] == "locked_out"));
         assert!(emitted.iter().any(|(e, _)| e == "notch:session_locked"));
         assert!(emitted.iter().any(|(e, _)| e == "audit:entry_appended"));
 
@@ -2387,11 +2374,19 @@ mod tests {
             Some("tauri://localhost")
         );
 
-        assert!(!is_trusted_local_media_origin("http://localhost.evil.com/index.html"));
-        assert!(!is_trusted_local_media_origin("http://127.0.0.1.attacker.test"));
-        assert!(!is_trusted_local_media_origin("http://user@localhost:3000/"));
+        assert!(!is_trusted_local_media_origin(
+            "http://localhost.evil.com/index.html"
+        ));
+        assert!(!is_trusted_local_media_origin(
+            "http://127.0.0.1.attacker.test"
+        ));
+        assert!(!is_trusted_local_media_origin(
+            "http://user@localhost:3000/"
+        ));
         assert!(!is_trusted_local_media_origin("https://example.com"));
-        assert!(!is_trusted_local_media_origin("file:///C:/Windows/System32"));
+        assert!(!is_trusted_local_media_origin(
+            "file:///C:/Windows/System32"
+        ));
         assert!(!is_trusted_local_media_origin("http://localhost:abc/"));
         assert!(!is_trusted_local_media_origin(""));
     }
@@ -2402,16 +2397,34 @@ mod tests {
         assert_eq!(resolve_tracker_sleep_ms(true, true, true, true, 0), 200);
 
         // Active capture, top hover, or proximity to top edge keeps 16ms (~60Hz)
-        assert_eq!(resolve_tracker_sleep_ms(false, true, false, false, 5000), 16);
-        assert_eq!(resolve_tracker_sleep_ms(false, false, true, false, 5000), 16);
-        assert_eq!(resolve_tracker_sleep_ms(false, false, false, true, 5000), 16);
+        assert_eq!(
+            resolve_tracker_sleep_ms(false, true, false, false, 5000),
+            16
+        );
+        assert_eq!(
+            resolve_tracker_sleep_ms(false, false, true, false, 5000),
+            16
+        );
+        assert_eq!(
+            resolve_tracker_sleep_ms(false, false, false, true, 5000),
+            16
+        );
 
         // Normal movement away from top edge uses 32ms
         assert_eq!(resolve_tracker_sleep_ms(false, false, false, false, 0), 32);
-        assert_eq!(resolve_tracker_sleep_ms(false, false, false, false, 1999), 32);
+        assert_eq!(
+            resolve_tracker_sleep_ms(false, false, false, false, 1999),
+            32
+        );
 
         // Extended cursor idle away from top edge backs off to 100ms
-        assert_eq!(resolve_tracker_sleep_ms(false, false, false, false, 2000), 100);
-        assert_eq!(resolve_tracker_sleep_ms(false, false, false, false, 10000), 100);
+        assert_eq!(
+            resolve_tracker_sleep_ms(false, false, false, false, 2000),
+            100
+        );
+        assert_eq!(
+            resolve_tracker_sleep_ms(false, false, false, false, 10000),
+            100
+        );
     }
 }
