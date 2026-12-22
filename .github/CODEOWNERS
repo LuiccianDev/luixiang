@@ -1,0 +1,14 @@
+# Default owner for everything in the repository
+* @LuiccianDev
+
+# CI/CD workflows and repository governance
+/.github/ @LuiccianDev
+
+# Frontend TypeScript & engines
+/src/ @LuiccianDev
+
+# Windows native host (Tauri v2 + Rust)
+/rust-windows/ @LuiccianDev
+
+# DeskDeck Android companion client
+/app-android/ @LuiccianDev

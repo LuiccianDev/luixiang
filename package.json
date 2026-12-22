@@ -36,6 +36,7 @@
     "android:stop": "node scripts/run-android.mjs --stop",
     "check:versions": "node scripts/check-versions.mjs",
     "preview": "vite preview",
+    "check:release": "node scripts/release.mjs --check",
     "clean": "node -e \"const fs=require('node:fs');fs.rmSync('dist',{recursive:true,force:true});\"",
     "lint": "tsc --noEmit"
   },

@@ -156,10 +156,35 @@ New-NetFirewallRule `
 
 ## 6. Checklist Pre-Release en Windows
 
-- [ ] `npm run check:versions`, `npm run lint`, `npm run test` (61/61), `npm run rust:test` (109 declarados) y `npm run android:test` (118 pruebas unitarias) aprobados en verde.
+- [ ] `npm run check:release`, `npm run check:versions`, `npm run lint`, `npx tsc --noEmit --noUnusedLocals --noUnusedParameters`, `npm run test` (61/61), `npm run rust:test` (109 declarados) y `npm run android:test` (118 pruebas unitarias) aprobados en verde.
 - [ ] `npm run build:installer` genera `.msi` (`es-ES` y `en-US`) y `-setup.exe` (NSIS) sin errores.
 - [ ] Instalador NSIS probado en cuenta estándar sin elevación UAC, verificando presencia conjunta de `luixiang.exe` y `luixiang-mcp.exe` y desinstalación limpia desde Configuración de Windows.
 - [ ] Binarios e instaladores firmados y verificados con `signtool verify /pa` (para distribución externa).
 - [ ] Regla de Firewall verificada en perfil `Private` únicamente (bloqueada en `Public`).
-- [ ] Actualización de versión `v0.1.0 → v0.1.x` conserva `config.json`, `luixiang.db`, certificados DPAPI y credenciales sin pedir reconfiguración.
+- [ ] Actualización de versión `v0.1.0 -> v0.1.x` conserva `config.json`, `luixiang.db`, certificados DPAPI y credenciales sin pedir reconfiguración.
 - [ ] Controles de seguridad y conectividad de [`SECURITY_AND_VAULT.md`](./SECURITY_AND_VAULT.md) y [`ANDROID_CONNECTION_GUIDE.md`](./ANDROID_CONNECTION_GUIDE.md) validados.
+
+---
+
+## 7. Automatización CI/CD y Releases en GitHub Actions
+
+El repositorio centraliza la verificación multi-stack y la publicación de tags en `.github/workflows/` junto con `scripts/release.mjs`:
+
+| Workflow / Script | Disparador | Propósito |
+| :--- | :--- | :--- |
+| [`.github/workflows/pr-governance.yml`](../.github/workflows/pr-governance.yml) | `pull_request` | Valida títulos semánticos (*Conventional Commits*) mediante `Semantic PR Title`. |
+| [`.github/workflows/ci.yml`](../.github/workflows/ci.yml) | `push` (`master`), `pull_request`, `workflow_call`, `schedule` | Filtra rutas afectadas y ejecuta paridad de manifiestos (`npm run check:release`), TypeScript (`lint`, `tsc` estricto, `test`, `build`), Rust (`windows-latest`) y Android (`testDebugUnitTest`), consolidando en `CI Gate`. |
+| [`.github/workflows/codeql.yml`](../.github/workflows/codeql.yml) | `push`/`pull_request` (`master`), `schedule` | Análisis estático CodeQL sobre `javascript-typescript` y `actions` en repositorio público. |
+| [`.github/workflows/bump-release.yml`](../.github/workflows/bump-release.yml) | `workflow_dispatch` | Sincroniza versión y `CHANGELOG.md` vía `scripts/release.mjs --set-version`, abre PR `release/vX.Y.Z` y ejecuta `ci.yml`. |
+| [`.github/workflows/release.yml`](../.github/workflows/release.yml) | `push` tag `vX.Y.Z`, `workflow_dispatch` | Verifica paridad tag/manifiestos/changelog (`--expect-tag`), ejecuta `ci.yml`, compila MSI/NSIS y APK (`release` o `localRelease`), genera `SHA256SUMS.txt`, atesta procedencia SLSA y publica la GitHub Release. |
+
+### Validación Local de Manifiestos y Notas de Release
+
+```powershell
+# Verifica paridad de versión entre package.json, Cargo.toml, tauri.conf.json y build.gradle.kts,
+# además del invariante WiX (luixiang-mcp fuera de bundle.externalBin)
+npm run check:release
+
+# Valida un tag candidato contra los manifiestos y CHANGELOG.md
+node scripts/release.mjs --check --expect-tag v0.1.0
+```
