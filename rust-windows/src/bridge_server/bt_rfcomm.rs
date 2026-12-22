@@ -162,12 +162,34 @@ pub(super) async fn run_rfcomm_session(
     mut inbound_rx: mpsc::Receiver<String>,
     outbound_tx: mpsc::Sender<String>,
     deps: BridgeRuntimeDeps,
+    peer_key: String,
 ) {
+    // 0. Check per-peer auth rate limit before accepting an auth handshake
+    let now = Instant::now();
+    if let Err(retry_after) = deps.check_auth_rate_limit(&peer_key, now) {
+        let retry_secs = super::retry_after_secs(retry_after);
+        let _ = outbound_tx
+            .send(
+                serde_json::json!({
+                    "type": "auth_ack",
+                    "ok": false,
+                    "error": "RATE_LIMITED",
+                    "retryAfterSecs": retry_secs,
+                })
+                .to_string(),
+            )
+            .await;
+        deps.record_auth_rejected_audit("DeskDeck-BT", "BT_RATE_LIMITED", now);
+        return;
+    }
+
     // 1. Mandatory first-frame Bearer token handshake within RFCOMM_AUTH_TIMEOUT
     let first_line = match tokio::time::timeout(RFCOMM_AUTH_TIMEOUT, inbound_rx.recv()).await {
         Ok(Some(line)) => line,
         _ => {
-            deps.record_auth_rejected_audit("DeskDeck-BT", "BT_AUTH_TIMEOUT", Instant::now());
+            let now = Instant::now();
+            deps.record_auth_failure(&peer_key, now);
+            deps.record_auth_rejected_audit("DeskDeck-BT", "BT_AUTH_TIMEOUT", now);
             return;
         }
     };
@@ -175,6 +197,8 @@ pub(super) async fn run_rfcomm_session(
     let auth_val = match serde_json::from_str::<serde_json::Value>(&first_line) {
         Ok(v) => v,
         Err(_) => {
+            let now = Instant::now();
+            deps.record_auth_failure(&peer_key, now);
             let _ = outbound_tx
                 .send(
                     serde_json::json!({
@@ -185,7 +209,7 @@ pub(super) async fn run_rfcomm_session(
                     .to_string(),
                 )
                 .await;
-            deps.record_auth_rejected_audit("DeskDeck-BT", "BT_INVALID_AUTH_JSON", Instant::now());
+            deps.record_auth_rejected_audit("DeskDeck-BT", "BT_INVALID_AUTH_JSON", now);
             return;
         }
     };
@@ -204,6 +228,8 @@ pub(super) async fn run_rfcomm_session(
         });
 
     if !token_valid {
+        let now = Instant::now();
+        deps.record_auth_failure(&peer_key, now);
         let _ = outbound_tx
             .send(
                 serde_json::json!({
@@ -214,9 +240,11 @@ pub(super) async fn run_rfcomm_session(
                 .to_string(),
             )
             .await;
-        deps.record_auth_rejected_audit("DeskDeck-BT", "BT_UNAUTHORIZED", Instant::now());
+        deps.record_auth_rejected_audit("DeskDeck-BT", "BT_UNAUTHORIZED", now);
         return;
     }
+
+    deps.record_auth_success(&peer_key);
 
     if outbound_tx
         .send(
@@ -551,7 +579,20 @@ impl BtRfcommListenerHandle {
                     if stop_bg.load(Ordering::Acquire) {
                         break;
                     }
-                    let client_sock = match unsafe { accept(listen_sock, None, None) } {
+                    let mut remote_addr = SockAddrBth {
+                        address_family: AF_BTH as u16,
+                        bt_addr: 0,
+                        service_class_id: GUID::zeroed(),
+                        port: 0,
+                    };
+                    let mut remote_len = size_of::<SockAddrBth>() as i32;
+                    let client_sock = match unsafe {
+                        accept(
+                            listen_sock,
+                            Some((&mut remote_addr as *mut SockAddrBth).cast::<SOCKADDR>()),
+                            Some(&mut remote_len),
+                        )
+                    } {
                         Ok(s) if s != INVALID_SOCKET => s,
                         _ => {
                             if stop_bg.load(Ordering::Acquire) {
@@ -560,6 +601,12 @@ impl BtRfcommListenerHandle {
                             std::thread::sleep(Duration::from_millis(80));
                             continue;
                         }
+                    };
+                    let bt_addr_raw = { remote_addr.bt_addr };
+                    let peer_key = if bt_addr_raw != 0 {
+                        format!("bt:{}", format_bt_mac(bt_addr_raw))
+                    } else {
+                        "bt:unknown".to_string()
                     };
 
                     let Ok(permit) = conn_semaphore.clone().try_acquire_owned() else {
@@ -647,7 +694,7 @@ impl BtRfcommListenerHandle {
                     let client_closed_done = Arc::clone(&client_closed);
                     runtime.spawn(async move {
                         let _permit = permit;
-                        run_rfcomm_session(in_rx, out_tx, session_deps).await;
+                        run_rfcomm_session(in_rx, out_tx, session_deps, peer_key).await;
                         client_closed_done.store(true, Ordering::Release);
                         unsafe {
                             let s = SOCKET(sock_raw);
@@ -762,6 +809,7 @@ mod tests {
             certs_dir: PathBuf::from("."),
             qr_session: Arc::new(Mutex::new(None)),
             auth_reject_limiter: Arc::new(Mutex::new(super::super::AuthRejectAuditLimiter::new())),
+            auth_rate_limiter: Arc::new(Mutex::new(super::super::AuthRateLimiter::new())),
         }
     }
 
@@ -792,7 +840,12 @@ mod tests {
         let (in_tx, in_rx) = mpsc::channel(16);
         let (out_tx, mut out_rx) = mpsc::channel(16);
 
-        let task = tokio::spawn(run_rfcomm_session(in_rx, out_tx, deps));
+        let task = tokio::spawn(run_rfcomm_session(
+            in_rx,
+            out_tx,
+            deps,
+            "bt:AA:BB:CC:DD:EE:01".to_string(),
+        ));
 
         in_tx
             .send(r#"{"type":"auth","token":"bt-secret-token-123"}"#.to_string())
@@ -830,7 +883,12 @@ mod tests {
         let (in_tx, in_rx) = mpsc::channel(16);
         let (out_tx, mut out_rx) = mpsc::channel(16);
 
-        let task = tokio::spawn(run_rfcomm_session(in_rx, out_tx, deps));
+        let task = tokio::spawn(run_rfcomm_session(
+            in_rx,
+            out_tx,
+            deps,
+            "bt:AA:BB:CC:DD:EE:02".to_string(),
+        ));
         in_tx
             .send(r#"{"type":"auth","token":"wrong-token"}"#.to_string())
             .await
@@ -850,7 +908,12 @@ mod tests {
         let (in_tx, in_rx) = mpsc::channel(16);
         let (out_tx, mut out_rx) = mpsc::channel(16);
 
-        let task = tokio::spawn(run_rfcomm_session(in_rx, out_tx, deps));
+        let task = tokio::spawn(run_rfcomm_session(
+            in_rx,
+            out_tx,
+            deps,
+            "bt:AA:BB:CC:DD:EE:03".to_string(),
+        ));
         in_tx
             .send(r#"{"type":"hello","client":"Intruder","protocolVersion":"1.2"}"#.to_string())
             .await
@@ -862,5 +925,106 @@ mod tests {
         assert_eq!(resp["error"], "UNAUTHORIZED");
 
         task.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn rfcomm_rate_limits_repeated_failures_per_peer_without_blocking_other_peers() {
+        let deps = make_bt_test_deps("correct-bt-token");
+        let attacker = "bt:11:22:33:44:55:66".to_string();
+        let legit = "bt:AA:BB:CC:DD:EE:FF".to_string();
+
+        // Exhaust failure threshold for attacker
+        for _ in 0..super::super::AUTH_RATE_LIMIT_FAILURE_THRESHOLD {
+            let (in_tx, in_rx) = mpsc::channel(16);
+            let (out_tx, mut out_rx) = mpsc::channel(16);
+            let task = tokio::spawn(run_rfcomm_session(in_rx, out_tx, deps.clone(), attacker.clone()));
+            in_tx
+                .send(r#"{"type":"auth","token":"bad-guess"}"#.to_string())
+                .await
+                .unwrap();
+            let resp: serde_json::Value = serde_json::from_str(&out_rx.recv().await.unwrap()).unwrap();
+            assert_eq!(resp["type"], "auth_ack");
+            assert_eq!(resp["ok"], false);
+            assert_eq!(resp["error"], "UNAUTHORIZED");
+            task.await.unwrap();
+        }
+
+        // Next attempt from attacker is immediately rate-limited
+        {
+            let (_in_tx, in_rx) = mpsc::channel(16);
+            let (out_tx, mut out_rx) = mpsc::channel(16);
+            let task = tokio::spawn(run_rfcomm_session(in_rx, out_tx, deps.clone(), attacker.clone()));
+            let resp: serde_json::Value = serde_json::from_str(&out_rx.recv().await.unwrap()).unwrap();
+            assert_eq!(resp["type"], "auth_ack");
+            assert_eq!(resp["ok"], false);
+            assert_eq!(resp["error"], "RATE_LIMITED");
+            assert!(resp["retryAfterSecs"].as_u64().unwrap_or(0) >= 1);
+            task.await.unwrap();
+        }
+
+        // Legitimate peer with valid token still authenticates normally
+        {
+            let (in_tx, in_rx) = mpsc::channel(16);
+            let (out_tx, mut out_rx) = mpsc::channel(16);
+            let task = tokio::spawn(run_rfcomm_session(in_rx, out_tx, deps.clone(), legit.clone()));
+            in_tx
+                .send(r#"{"type":"auth","token":"correct-bt-token"}"#.to_string())
+                .await
+                .unwrap();
+            let resp: serde_json::Value = serde_json::from_str(&out_rx.recv().await.unwrap()).unwrap();
+            assert_eq!(resp["type"], "auth_ack");
+            assert_eq!(resp["ok"], true);
+            drop(in_tx);
+            task.await.unwrap();
+        }
+    }
+
+    #[tokio::test]
+    async fn rfcomm_successful_auth_resets_failure_counter() {
+        let deps = make_bt_test_deps("good-bt-token");
+        let peer = "bt:AA:00:00:00:00:01".to_string();
+
+        // Fail (threshold - 1) times
+        for _ in 0..(super::super::AUTH_RATE_LIMIT_FAILURE_THRESHOLD - 1) {
+            let (in_tx, in_rx) = mpsc::channel(16);
+            let (out_tx, mut out_rx) = mpsc::channel(16);
+            let task = tokio::spawn(run_rfcomm_session(in_rx, out_tx, deps.clone(), peer.clone()));
+            in_tx
+                .send(r#"{"type":"auth","token":"typo-token"}"#.to_string())
+                .await
+                .unwrap();
+            let resp: serde_json::Value = serde_json::from_str(&out_rx.recv().await.unwrap()).unwrap();
+            assert_eq!(resp["error"], "UNAUTHORIZED");
+            task.await.unwrap();
+        }
+
+        // Succeed once -> resets failure counter
+        {
+            let (in_tx, in_rx) = mpsc::channel(16);
+            let (out_tx, mut out_rx) = mpsc::channel(16);
+            let task = tokio::spawn(run_rfcomm_session(in_rx, out_tx, deps.clone(), peer.clone()));
+            in_tx
+                .send(r#"{"type":"auth","token":"good-bt-token"}"#.to_string())
+                .await
+                .unwrap();
+            let resp: serde_json::Value = serde_json::from_str(&out_rx.recv().await.unwrap()).unwrap();
+            assert_eq!(resp["ok"], true);
+            drop(in_tx);
+            task.await.unwrap();
+        }
+
+        // Another single failure should NOT trigger RATE_LIMITED because counter was reset
+        {
+            let (in_tx, in_rx) = mpsc::channel(16);
+            let (out_tx, mut out_rx) = mpsc::channel(16);
+            let task = tokio::spawn(run_rfcomm_session(in_rx, out_tx, deps.clone(), peer.clone()));
+            in_tx
+                .send(r#"{"type":"auth","token":"typo-again"}"#.to_string())
+                .await
+                .unwrap();
+            let resp: serde_json::Value = serde_json::from_str(&out_rx.recv().await.unwrap()).unwrap();
+            assert_eq!(resp["error"], "UNAUTHORIZED");
+            task.await.unwrap();
+        }
     }
 }

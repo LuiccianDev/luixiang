@@ -3,11 +3,13 @@ use super::*;
 pub(super) async fn handle_health(
     State(deps): State<BridgeRuntimeDeps>,
     tls_tag: Option<Extension<TlsConnectionTag>>,
+    peer_ip_tag: Option<Extension<PeerIpTag>>,
     headers: HeaderMap,
     uri: Uri,
 ) -> Response {
     let is_tls = tls_tag.map(|Extension(t)| t.0).unwrap_or(false);
-    let persisted = match authorize_http_request(&deps, &headers, &uri, is_tls).await {
+    let peer_ip = peer_ip_tag.map(|Extension(p)| p.0);
+    let persisted = match authorize_http_request(&deps, &headers, &uri, is_tls, peer_ip).await {
         Ok(cfg) => cfg,
         Err(resp) => return resp,
     };
@@ -160,12 +162,14 @@ pub(super) fn persist_and_emit_shelf_push(
 pub(super) async fn handle_rest_shelf_push(
     State(deps): State<BridgeRuntimeDeps>,
     tls_tag: Option<Extension<TlsConnectionTag>>,
+    peer_ip_tag: Option<Extension<PeerIpTag>>,
     headers: HeaderMap,
     uri: Uri,
     Json(body): Json<RestShelfPushRequest>,
 ) -> Response {
     let is_tls = tls_tag.map(|Extension(t)| t.0).unwrap_or(false);
-    let persisted = match authorize_http_request(&deps, &headers, &uri, is_tls).await {
+    let peer_ip = peer_ip_tag.map(|Extension(p)| p.0);
+    let persisted = match authorize_http_request(&deps, &headers, &uri, is_tls, peer_ip).await {
         Ok(cfg) => cfg,
         Err(resp) => return resp,
     };
@@ -223,11 +227,13 @@ pub(super) async fn handle_rest_shelf_push(
 pub(super) async fn handle_metrics(
     State(deps): State<BridgeRuntimeDeps>,
     tls_tag: Option<Extension<TlsConnectionTag>>,
+    peer_ip_tag: Option<Extension<PeerIpTag>>,
     headers: HeaderMap,
     uri: Uri,
 ) -> Response {
     let is_tls = tls_tag.map(|Extension(t)| t.0).unwrap_or(false);
-    let persisted = match authorize_http_request(&deps, &headers, &uri, is_tls).await {
+    let peer_ip = peer_ip_tag.map(|Extension(p)| p.0);
+    let persisted = match authorize_http_request(&deps, &headers, &uri, is_tls, peer_ip).await {
         Ok(cfg) => cfg,
         Err(resp) => return resp,
     };
@@ -255,12 +261,14 @@ pub(super) async fn handle_metrics(
 pub(super) async fn handle_pair(
     State(deps): State<BridgeRuntimeDeps>,
     tls_tag: Option<Extension<TlsConnectionTag>>,
+    peer_ip_tag: Option<Extension<PeerIpTag>>,
     headers: HeaderMap,
     uri: Uri,
     body: axum::body::Bytes,
 ) -> Response {
     let is_tls = tls_tag.map(|Extension(t)| t.0).unwrap_or(false);
-    if let Err(resp) = authorize_http_request(&deps, &headers, &uri, is_tls).await {
+    let peer_ip = peer_ip_tag.map(|Extension(p)| p.0);
+    if let Err(resp) = authorize_http_request(&deps, &headers, &uri, is_tls, peer_ip).await {
         return resp;
     }
 

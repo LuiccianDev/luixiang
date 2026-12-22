@@ -1,7 +1,120 @@
 use super::*;
+use std::pin::Pin;
+use std::task::{Context, Poll};
+use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 
 const TLS_HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(5);
+pub(super) const HTTP_HEADER_READ_TIMEOUT: Duration = Duration::from_secs(5);
+pub(super) const HTTP_PRE_UPGRADE_IDLE_TIMEOUT: Duration = Duration::from_secs(15);
 const MAX_CONCURRENT_LAN_CONNECTIONS: usize = 32;
+pub(super) const MAX_CONCURRENT_LAN_CONNECTIONS_PER_IP: usize = 4;
+
+/// Tracks active LAN connections per remote IP and enforces a strict per-IP cap using RAII guards.
+#[derive(Clone, Debug)]
+pub(super) struct PerIpConnectionTracker {
+    counts: Arc<Mutex<HashMap<IpAddr, usize>>>,
+    max_per_ip: usize,
+}
+
+#[derive(Debug)]
+pub(super) struct PerIpConnectionGuard {
+    counts: Arc<Mutex<HashMap<IpAddr, usize>>>,
+    ip: IpAddr,
+}
+
+impl Drop for PerIpConnectionGuard {
+    fn drop(&mut self) {
+        if let Ok(mut guard) = self.counts.lock() {
+            if let Some(count) = guard.get_mut(&self.ip) {
+                if *count <= 1 {
+                    guard.remove(&self.ip);
+                } else {
+                    *count -= 1;
+                }
+            }
+        }
+    }
+}
+
+impl PerIpConnectionTracker {
+    pub(super) fn new(max_per_ip: usize) -> Self {
+        Self {
+            counts: Arc::new(Mutex::new(HashMap::new())),
+            max_per_ip: max_per_ip.max(1),
+        }
+    }
+
+    pub(super) fn try_acquire(&self, ip: IpAddr) -> Option<PerIpConnectionGuard> {
+        let mut guard = self.counts.lock().ok()?;
+        let current = guard.get(&ip).copied().unwrap_or(0);
+        if current >= self.max_per_ip {
+            return None;
+        }
+        guard.insert(ip, current + 1);
+        Some(PerIpConnectionGuard {
+            counts: Arc::clone(&self.counts),
+            ip,
+        })
+    }
+
+    #[cfg(test)]
+    pub(super) fn active_for(&self, ip: IpAddr) -> usize {
+        self.counts
+            .lock()
+            .ok()
+            .and_then(|g| g.get(&ip).copied())
+            .unwrap_or(0)
+    }
+}
+
+struct LanConnectionGuard {
+    _global_permit: tokio::sync::OwnedSemaphorePermit,
+    _per_ip_guard: PerIpConnectionGuard,
+}
+
+/// Wraps a stream together with its RAII connection guard so both the global semaphore permit and
+/// per-IP slot remain held across HTTP/1.1 serving and upgraded WebSocket sessions until drop.
+struct GuardedIo<S, G> {
+    inner: S,
+    _guard: G,
+}
+
+impl<S, G> GuardedIo<S, G> {
+    fn new(inner: S, guard: G) -> Self {
+        Self {
+            inner,
+            _guard: guard,
+        }
+    }
+}
+
+impl<S: AsyncRead + Unpin, G: Unpin> AsyncRead for GuardedIo<S, G> {
+    fn poll_read(
+        self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &mut ReadBuf<'_>,
+    ) -> Poll<std::io::Result<()>> {
+        Pin::new(&mut self.get_mut().inner).poll_read(cx, buf)
+    }
+}
+
+impl<S: AsyncWrite + Unpin, G: Unpin> AsyncWrite for GuardedIo<S, G> {
+    fn poll_write(
+        self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &[u8],
+    ) -> Poll<std::io::Result<usize>> {
+        Pin::new(&mut self.get_mut().inner).poll_write(cx, buf)
+    }
+
+    fn poll_flush(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
+        Pin::new(&mut self.get_mut().inner).poll_flush(cx)
+    }
+
+    fn poll_shutdown(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
+        Pin::new(&mut self.get_mut().inner).poll_shutdown(cx)
+    }
+}
 
 struct RunningListener {
     transport: AndroidTransportMode,
@@ -172,7 +285,8 @@ impl BridgeServerManager {
                 .unwrap_or(cfg.port);
             let (shutdown_tx, shutdown_rx) = oneshot::channel::<()>();
             let router = build_bridge_router(self.deps.clone())
-                .layer(Extension(TlsConnectionTag(false)));
+                .layer(Extension(TlsConnectionTag(false)))
+                .layer(Extension(PeerIpTag(IpAddr::V4(Ipv4Addr::LOCALHOST))));
             let deps_bg = self.deps.clone();
 
             deps_bg.listening.store(true, Ordering::Release);
@@ -254,6 +368,7 @@ impl BridgeServerManager {
         deps_bg.emit_status(cfg.transport, actual_port, None);
 
         let conn_semaphore = Arc::new(Semaphore::new(MAX_CONCURRENT_LAN_CONNECTIONS));
+        let ip_tracker = PerIpConnectionTracker::new(MAX_CONCURRENT_LAN_CONNECTIONS_PER_IP);
         let handle = self.runtime.spawn(async move {
             loop {
                 tokio::select! {
@@ -261,35 +376,48 @@ impl BridgeServerManager {
                         break;
                     }
                     accept_res = listener.accept() => {
-                        let Ok((tcp_stream, _remote)) = accept_res else {
+                        let Ok((tcp_stream, remote_addr)) = accept_res else {
                             break;
                         };
-                        let Ok(permit) = conn_semaphore.clone().try_acquire_owned() else {
+                        let peer_ip = remote_addr.ip();
+                        let Some(per_ip_guard) = ip_tracker.try_acquire(peer_ip) else {
                             drop(tcp_stream);
                             continue;
+                        };
+                        let Ok(global_permit) = conn_semaphore.clone().try_acquire_owned() else {
+                            drop(per_ip_guard);
+                            drop(tcp_stream);
+                            continue;
+                        };
+                        let conn_guard = LanConnectionGuard {
+                            _global_permit: global_permit,
+                            _per_ip_guard: per_ip_guard,
                         };
                         let _ = tcp_stream.set_nodelay(true);
                         let acceptor = acceptor.clone();
                         let router = router.clone();
                         tokio::spawn(async move {
-                            let _permit = permit;
                             let Ok(Ok(tls_stream)) = tokio::time::timeout(
                                 TLS_HANDSHAKE_TIMEOUT,
                                 acceptor.accept(tcp_stream),
                             )
                             .await
                             else {
+                                drop(conn_guard);
                                 return;
                             };
-                            let io = hyper_util::rt::TokioIo::new(tls_stream);
-                            let svc = router.map_request(|req: axum::http::Request<hyper::body::Incoming>| {
+                            let io = hyper_util::rt::TokioIo::new(GuardedIo::new(tls_stream, conn_guard));
+                            let svc = router.map_request(move |mut req: axum::http::Request<hyper::body::Incoming>| {
+                                req.extensions_mut().insert(PeerIpTag(peer_ip));
                                 req.map(axum::body::Body::new)
                             });
                             let hyper_service = hyper_util::service::TowerToHyperService::new(svc);
-                            let _ = hyper::server::conn::http1::Builder::new()
+                            let conn_fut = hyper::server::conn::http1::Builder::new()
+                                .timer(hyper_util::rt::TokioTimer::new())
+                                .header_read_timeout(HTTP_HEADER_READ_TIMEOUT)
                                 .serve_connection(io, hyper_service)
-                                .with_upgrades()
-                                .await;
+                                .with_upgrades();
+                            let _ = tokio::time::timeout(HTTP_PRE_UPGRADE_IDLE_TIMEOUT, conn_fut).await;
                         });
                     }
                 }

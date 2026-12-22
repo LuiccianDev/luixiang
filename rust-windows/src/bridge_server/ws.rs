@@ -3,12 +3,14 @@ use super::*;
 pub(super) async fn handle_ws_upgrade(
     State(deps): State<BridgeRuntimeDeps>,
     tls_tag: Option<Extension<TlsConnectionTag>>,
+    peer_ip_tag: Option<Extension<PeerIpTag>>,
     headers: HeaderMap,
     uri: Uri,
     ws: WebSocketUpgrade,
 ) -> Response {
     let is_tls = tls_tag.map(|Extension(t)| t.0).unwrap_or(false);
-    if let Err(resp) = authorize_http_request(&deps, &headers, &uri, is_tls).await {
+    let peer_ip = peer_ip_tag.map(|Extension(p)| p.0);
+    if let Err(resp) = authorize_http_request(&deps, &headers, &uri, is_tls, peer_ip).await {
         return resp;
     }
 

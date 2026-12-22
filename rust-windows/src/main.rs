@@ -11,8 +11,8 @@ use tauri::{Emitter, Manager};
 use tokio::sync::{broadcast, RwLock};
 
 use luixiang_desktop_notch::bridge_server::{
-    AuthRejectAuditLimiter, BridgeEventSink, BridgeRuntimeDeps, BridgeServerManager,
-    PomodoroStateSnapshot,
+    AuthRateLimiter, AuthRejectAuditLimiter, BridgeEventSink, BridgeRuntimeDeps,
+    BridgeServerManager, PomodoroStateSnapshot,
 };
 use luixiang_desktop_notch::command_bus::ApprovalCoordinator;
 use luixiang_desktop_notch::desktop_window::{
@@ -193,6 +193,7 @@ fn main() {
                 certs_dir: paths.certs_dir.clone(),
                 qr_session: Arc::new(Mutex::new(None)),
                 auth_reject_limiter: Arc::new(Mutex::new(AuthRejectAuditLimiter::new())),
+                auth_rate_limiter: Arc::new(Mutex::new(AuthRateLimiter::new())),
             };
             let bridge_manager = match BridgeServerManager::new(bridge_deps) {
                 Ok(mgr) => Arc::new(mgr),

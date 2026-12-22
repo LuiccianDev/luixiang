@@ -5,6 +5,11 @@ use super::*;
 #[derive(Clone, Copy, Debug)]
 pub struct TlsConnectionTag(pub bool);
 
+/// Extension injected per-connection by live TCP/TLS listeners with the remote peer's IP.
+/// Direct router calls in unit tests without this extension fall back to a default peer key.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PeerIpTag(pub IpAddr);
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PomodoroStateSnapshot {
@@ -45,6 +50,7 @@ pub struct BridgeRuntimeDeps {
     pub certs_dir: PathBuf,
     pub qr_session: Arc<Mutex<Option<ActiveQrSession>>>,
     pub auth_reject_limiter: Arc<Mutex<AuthRejectAuditLimiter>>,
+    pub auth_rate_limiter: Arc<Mutex<AuthRateLimiter>>,
 }
 
 impl BridgeRuntimeDeps {
@@ -79,6 +85,26 @@ impl BridgeRuntimeDeps {
             .and_then(|mut limiter| limiter.check_and_record(code, now));
         if let Some(action) = action_opt {
             self.record_audit(client, &action, AuditOutcome::Blocked);
+        }
+    }
+
+    pub(super) fn check_auth_rate_limit(&self, peer_key: &str, now: Instant) -> Result<(), Duration> {
+        match self.auth_rate_limiter.lock() {
+            Ok(mut limiter) => limiter.check_allowed(peer_key, now),
+            Err(_) => Ok(()),
+        }
+    }
+
+    pub(super) fn record_auth_failure(&self, peer_key: &str, now: Instant) -> Option<Duration> {
+        self.auth_rate_limiter
+            .lock()
+            .ok()
+            .and_then(|mut limiter| limiter.record_failure(peer_key, now))
+    }
+
+    pub(super) fn record_auth_success(&self, peer_key: &str) {
+        if let Ok(mut limiter) = self.auth_rate_limiter.lock() {
+            limiter.record_success(peer_key);
         }
     }
 
