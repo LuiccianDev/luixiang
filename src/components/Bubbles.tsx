@@ -1,6 +1,6 @@
 import { memo } from 'react';
 import { Coffee, Timer } from 'lucide-react';
-import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
+import { AnimatePresence, m, useReducedMotion } from 'motion/react';
 import { formatMmSs } from '../config/data';
 import { useI18n } from '../i18n/I18nContext';
 
@@ -76,7 +76,7 @@ function LiquidMeniscusBridge({
   const isLeft = side === 'left';
 
   return (
-    <motion.svg
+    <m.svg
       aria-hidden="true"
       data-testid={`liquid-meniscus-${side}`}
       viewBox="0 0 24 26"
@@ -105,7 +105,7 @@ function LiquidMeniscusBridge({
       className="transform-gpu pointer-events-none absolute inset-y-0 z-[9] my-auto"
     >
       <path d={MENISCUS_PATH} fill={fill} />
-    </motion.svg>
+    </m.svg>
   );
 }
 
@@ -146,7 +146,7 @@ export const ConcurrentBubbles = memo(function ConcurrentBubbles({
           />
         )}
         {showLeft && (
-          <motion.button
+          <m.button
             key="concurrent-bubble-left"
             type="button"
             data-testid="concurrent-bubble-left"
@@ -214,7 +214,7 @@ export const ConcurrentBubbles = memo(function ConcurrentBubbles({
             }
             className="transform-gpu absolute inset-y-0 z-10 my-auto flex h-[32px] w-[32px] items-center justify-center rounded-full border border-white/[0.14] bg-[#050507] text-white shadow-[0_6px_18px_rgba(0,0,0,0.52)] transition-colors duration-150 hover:border-white/[0.28] hover:bg-[#0D0F14] focus-visible:outline-2 focus-visible:outline-white/70"
           >
-            <motion.span
+            <m.span
               className="flex items-center justify-center"
               initial={prefersReducedMotion ? false : { opacity: 0, scale: 0.78 }}
               animate={{ opacity: 1, scale: 1 }}
@@ -225,8 +225,8 @@ export const ConcurrentBubbles = memo(function ConcurrentBubbles({
                 strokeWidth={2}
                 aria-hidden="true"
               />
-            </motion.span>
-          </motion.button>
+            </m.span>
+          </m.button>
         )}
       </AnimatePresence>
 
@@ -241,7 +241,7 @@ export const ConcurrentBubbles = memo(function ConcurrentBubbles({
           />
         )}
         {showRight && (
-          <motion.button
+          <m.button
             key="concurrent-bubble-right"
             type="button"
             data-testid="concurrent-bubble-right"
@@ -309,7 +309,7 @@ export const ConcurrentBubbles = memo(function ConcurrentBubbles({
             }
             className="transform-gpu absolute inset-y-0 z-10 my-auto flex h-[32px] w-[32px] items-center justify-center rounded-full border border-white/[0.14] bg-[#050507] text-white shadow-[0_6px_18px_rgba(0,0,0,0.52)] transition-colors duration-150 hover:border-white/[0.28] hover:bg-[#0D0F14] focus-visible:outline-2 focus-visible:outline-white/70"
           >
-            <motion.span
+            <m.span
               className="flex items-center justify-center"
               initial={prefersReducedMotion ? false : { opacity: 0, scale: 0.78 }}
               animate={{ opacity: 1, scale: 1 }}
@@ -320,8 +320,8 @@ export const ConcurrentBubbles = memo(function ConcurrentBubbles({
                 strokeWidth={2}
                 aria-hidden="true"
               />
-            </motion.span>
-          </motion.button>
+            </m.span>
+          </m.button>
         )}
       </AnimatePresence>
     </>

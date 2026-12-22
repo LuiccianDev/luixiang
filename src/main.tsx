@@ -1,6 +1,4 @@
 import { createRoot } from 'react-dom/client';
-import '@fontsource-variable/plus-jakarta-sans';
-import '@fontsource-variable/jetbrains-mono';
 import { isNativeDesktop } from './engine/nativeIpc.ts';
 import { parseSettingsWindowParams } from './engine/settingsBridge.ts';
 import './index.css';

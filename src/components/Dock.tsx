@@ -14,7 +14,7 @@ import {
   SlidersHorizontal,
   Sparkles,
 } from 'lucide-react';
-import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
+import { AnimatePresence, m, useReducedMotion } from 'motion/react';
 import type { ViewId } from '../config/types';
 import type { TranslationKey } from '../i18n';
 import { useI18n } from '../i18n/I18nContext';
@@ -111,7 +111,7 @@ export const FloatingDockIsland = memo(function FloatingDockIsland({
   return (
     <AnimatePresence>
       {visible && (
-        <motion.div
+        <m.div
           ref={navRef}
           data-notch-hit="true"
           data-notch-hit-role="dock"
@@ -273,7 +273,7 @@ export const FloatingDockIsland = memo(function FloatingDockIsland({
           {/* Compact Pure-OLED Quick Modules Popover (zero-gap pt-[8px] bridge prevents hover drop) */}
           <AnimatePresence>
             {moreOpen && (
-              <motion.div
+              <m.div
                 data-notch-hit="true"
                 data-notch-hit-role="dock"
                 onAnimationComplete={() => {
@@ -347,11 +347,11 @@ export const FloatingDockIsland = memo(function FloatingDockIsland({
                     <span className="text-[10px] text-zinc-500">{t('dock.preferences')}</span>
                   </button>
                 </div>
-              </motion.div>
+              </m.div>
             )}
           </AnimatePresence>
           </nav>
-        </motion.div>
+        </m.div>
       )}
     </AnimatePresence>
   );

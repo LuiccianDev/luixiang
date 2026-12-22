@@ -10,7 +10,7 @@ import {
   type MouseEvent as ReactMouseEvent,
   type SetStateAction,
 } from 'react';
-import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
+import { AnimatePresence, domAnimation, LazyMotion, m, useReducedMotion } from 'motion/react';
 import type {
   AppAudioSession,
   AskAiModelProfile,
@@ -3749,6 +3749,7 @@ export default function App() {
   }, [backdrop, wallpaperResolved.backgroundImage]);
 
   return (
+    <LazyMotion features={domAnimation} strict>
     <I18nProvider language={language}>
     <div
       data-theme={theme}
@@ -3811,7 +3812,7 @@ export default function App() {
           }}
         />
 
-        <motion.div
+        <m.div
           data-notch-hit="true"
           data-notch-hit-role="top"
           animate={{ marginTop: isIsland ? 10 : 0 }}
@@ -3841,7 +3842,7 @@ export default function App() {
           {/* Detached Pure-OLED Dictation 3-2-1 Countdown Bubble (detaches right, swallowed back into Notch) */}
           <AnimatePresence>
             {view === 'dict_pasted' && !dictationError && (
-              <motion.div
+              <m.div
                 key={`dict-bubble-${dictationResult?.durationSec ?? 0}-${dictationResult?.wordCount ?? 0}`}
                 data-testid="dictation-countdown-bubble"
                 initial={prefersReducedMotion ? { opacity: 0 } : { x: -24, scale: 0.42, opacity: 0 }}
@@ -3894,11 +3895,11 @@ export default function App() {
                 <span className="font-mono-tech absolute text-[11px] font-semibold leading-none text-white/90 tabular-nums">
                   {dictCountdownSec}
                 </span>
-              </motion.div>
+              </m.div>
             )}
           </AnimatePresence>
 
-          <motion.div
+          <m.div
             data-testid="notch-shell"
             data-view={view}
             data-shell-style={shellStyle}
@@ -4675,7 +4676,7 @@ export default function App() {
                 </div>
               </div>
             )}
-          </motion.div>
+          </m.div>
 
           {/* Narrow bridge strictly between expanded notch and visible Dock so cursor glides onto Dock without collapsing */}
           {showFloatingDock && (
@@ -4689,7 +4690,7 @@ export default function App() {
               className="absolute -bottom-[10px] left-1/2 z-20 h-[12px] w-[340px] -translate-x-1/2"
             />
           )}
-        </motion.div>
+        </m.div>
 
         {/* Decoupled Floating Island Dock centered 8px below the expanded shell (hover-only after expansion settles) */}
         <FloatingDockIsland
@@ -4739,7 +4740,7 @@ export default function App() {
       {/* Floating Toast */}
       <AnimatePresence>
         {toastMsg && (
-          <motion.div
+          <m.div
             initial={{ opacity: 0, y: 10 }}
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: 8 }}
@@ -4748,7 +4749,7 @@ export default function App() {
             className="pointer-events-none fixed bottom-[236px] left-1/2 z-50 flex -translate-x-1/2 items-center rounded-full border border-white/[0.12] bg-[#0f1116]/96 px-3.5 py-1.5 text-[11.5px] font-medium text-white shadow-[0_10px_24px_rgba(0,0,0,0.45)]"
           >
             <span>{toastMsg}</span>
-          </motion.div>
+          </m.div>
         )}
       </AnimatePresence>
 
@@ -4974,5 +4975,6 @@ export default function App() {
       )}
     </div>
     </I18nProvider>
+    </LazyMotion>
   );
 }

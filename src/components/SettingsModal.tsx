@@ -6,7 +6,7 @@ import {
   type MouseEvent as ReactMouseEvent,
   type PointerEvent as ReactPointerEvent,
 } from 'react';
-import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
+import { AnimatePresence, m, useReducedMotion } from 'motion/react';
 import {
   clampFloatingWindowPosition,
   computeCenteredWindowPosition,
@@ -198,7 +198,7 @@ export function SettingsModal(props: SettingsModalProps) {
   return (
     <AnimatePresence>
       {open && (
-        <motion.div
+        <m.div
           role="dialog"
           aria-modal="false"
           aria-labelledby="settings-window-title"
@@ -208,7 +208,7 @@ export function SettingsModal(props: SettingsModalProps) {
           transition={{ duration: 0.16 }}
           className="pointer-events-none fixed inset-0 z-50"
         >
-          <motion.div
+          <m.div
             ref={windowRef}
             data-notch-hit={open ? 'true' : undefined}
             data-notch-hit-role="overlay"
@@ -229,8 +229,8 @@ export function SettingsModal(props: SettingsModalProps) {
               floatingHeaderPointerEnd={handleHeaderPointerEnd}
               floatingHeaderDoubleClick={handleHeaderDoubleClick}
             />
-          </motion.div>
-        </motion.div>
+          </m.div>
+        </m.div>
       )}
     </AnimatePresence>
   );
