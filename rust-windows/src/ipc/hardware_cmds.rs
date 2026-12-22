@@ -176,12 +176,18 @@ pub async fn hw_get_brightness() -> Result<IpcEnvelope<DisplayBrightnessDto>, St
 #[tauri::command]
 pub async fn hw_set_brightness(
     app: AppHandle,
+    state: State<'_, AppRuntimeState>,
     percent: u8,
     target_ids: Option<Vec<String>>,
 ) -> Result<IpcEnvelope<DisplayBrightnessDto>, String> {
+    let outbound_tx = state.android_outbound_tx.clone();
     run_blocking_ipc(
         move || match set_display_brightness_targets(percent, target_ids.as_deref()) {
             Ok(dto) => {
+                crate::hardware_audio::update_cached_brightness_percent(Some(dto.percent));
+                if let Some(ws_json) = crate::bridge_server::build_brightness_ws_json(dto.percent) {
+                    let _ = outbound_tx.send(ws_json);
+                }
                 TauriIpcEventSink(app).emit_json("brightness:updated", serde_json::json!(&dto));
                 IpcEnvelope::ok(dto)
             }

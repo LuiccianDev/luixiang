@@ -67,6 +67,20 @@ pub(super) struct InboundProcessResult {
     pub(super) interval_changed: bool,
 }
 
+/// Maps an outbound Bridge v1.2 event `type` to the optional capability required to deliver it.
+/// `None` denotes base v1.2 events (such as `devops`, `notify`, `ack`) delivered after `hello`.
+pub(super) fn required_capability_for_outbound_type(msg_type: &str) -> Option<&'static str> {
+    match msg_type {
+        "agent_prompt" | "agent_prompt_resolved" => Some("agents_mirror"),
+        "media" => Some("media_lyrics"),
+        "audio" => Some("audio_mixer"),
+        "notes_sync" => Some("notes_sync"),
+        "stay_awake" | "pomodoro" => Some("stay_awake_pomodoro"),
+        "brightness" | "power_profile" | "obs" => Some("notch_controls"),
+        _ => None,
+    }
+}
+
 pub(super) async fn collect_live_tick_frames(
     deps: &BridgeRuntimeDeps,
     session: &mut WsClientSessionState,
@@ -193,15 +207,7 @@ async fn handle_ws_connection(socket: WebSocket, deps: BridgeRuntimeDeps) {
                             .and_then(|v| v.as_str())
                             .unwrap_or("");
 
-                        let required_cap = match msg_type {
-                            "agent_prompt" | "agent_prompt_resolved" => Some("agents_mirror"),
-                            "media" => Some("media_lyrics"),
-                            "audio" => Some("audio_mixer"),
-                            "notes_sync" => Some("notes_sync"),
-                            "stay_awake" | "pomodoro" => Some("stay_awake_pomodoro"),
-                            "notch_control" => Some("notch_controls"),
-                            _ => None,
-                        };
+                        let required_cap = required_capability_for_outbound_type(msg_type);
                         if let Some(cap) = required_cap {
                             if !session.allows(&cfg, cap) {
                                 continue;

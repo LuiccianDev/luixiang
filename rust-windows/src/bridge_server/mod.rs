@@ -43,10 +43,10 @@ use crate::command_bus::{
 };
 use crate::hardware_audio::{
     sample_windows_telemetry, set_display_brightness, CpuTimesSample, GsmtcNowPlayingDto,
-    StayAwakeManager, StayAwakeStateSnapshot,
+    StayAwakeManager, StayAwakeStateSnapshot, WindowsTelemetrySnapshot,
 };
 use crate::media_service::{
-    build_audio_mixer_ws_json, build_media_ws_json, MediaServiceHandle,
+    build_audio_mixer_ws_json, build_media_ws_json, build_media_ws_value, MediaServiceHandle,
 };
 use crate::storage::{
     unix_timestamp_ms, LocalDatabase, PairedAndroidDeviceRecord, PersistedAndroidBridgeConfig,
@@ -72,6 +72,10 @@ mod tests;
 pub use auth::AuthRejectAuditLimiter;
 pub use bt_rfcomm::{query_local_bluetooth_adapter, BtRfcommListenerHandle};
 pub use deps::{BridgeRuntimeDeps, PomodoroStateSnapshot, TlsConnectionTag};
+pub use http_routes::{
+    build_brightness_ws_json, build_devops_ws_json, build_notify_ws_json, build_obs_ws_json,
+    build_power_profile_ws_json, DevOpsStatusSnapshot,
+};
 pub use manager::BridgeServerManager;
 
 use auth::{authorize_http_request, guard_error_response, BridgeErrorBody};
@@ -87,6 +91,10 @@ use ws::{handle_ws_upgrade, InboundProcessResult, WsClientSessionState};
 use auth::{AUTH_REJECT_AUDIT_BURST, AUTH_REJECT_AUDIT_WINDOW};
 #[cfg(test)]
 use dispatcher::inbound_request_meta;
+#[cfg(test)]
+use http_routes::build_system_snapshot_json;
+#[cfg(test)]
+use ws::required_capability_for_outbound_type;
 
 pub fn build_bridge_router(deps: BridgeRuntimeDeps) -> Router {
     Router::new()

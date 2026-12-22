@@ -265,20 +265,56 @@ pub(super) async fn process_inbound_message(
                     .filter(|s| !s.is_empty());
                 match selected {
                     Some(dev) => {
-                        deps.events.emit_json(
-                            "bridge:audio_output_selected",
-                            serde_json::json!({ "outputDevice": dev }),
-                        );
-                        deps.record_audit(&session.client_name, "audio:output_device", AuditOutcome::Ok);
-                        push_ack(
-                            &mut outbound_json,
-                            BridgeAck::success(
-                                request_id,
-                                "audio",
-                                format!("Output device selected: {dev}"),
-                                ts_ms,
-                            ),
-                        );
+                        let media_svc = deps.media_service.clone();
+                        let dev_owned = dev.to_string();
+                        let switch_res = tokio::task::spawn_blocking(move || {
+                            media_svc.set_audio_output_device(&dev_owned)
+                        })
+                        .await
+                        .unwrap_or_else(|e| Err(format!("Audio output switch task failed: {e}")));
+                        match switch_res {
+                            Ok(updated_np) => {
+                                let selected_label = updated_np
+                                    .output_device
+                                    .as_deref()
+                                    .unwrap_or(dev)
+                                    .to_string();
+                                deps.events.emit_json(
+                                    "bridge:audio_output_selected",
+                                    serde_json::json!({ "outputDevice": selected_label }),
+                                );
+                                *deps.last_now_playing.write().await = Some(updated_np.clone());
+                                if let Some(media_json) = build_media_ws_json(&updated_np) {
+                                    session.last_media_json = Some(media_json.clone());
+                                    let _ = deps.outbound_tx.send(media_json);
+                                }
+                                deps.record_audit(
+                                    &session.client_name,
+                                    "audio:output_device",
+                                    AuditOutcome::Ok,
+                                );
+                                push_ack(
+                                    &mut outbound_json,
+                                    BridgeAck::success(
+                                        request_id,
+                                        "audio",
+                                        format!("Output device selected: {selected_label}"),
+                                        ts_ms,
+                                    ),
+                                );
+                            }
+                            Err(e) => {
+                                deps.record_audit(
+                                    &session.client_name,
+                                    "audio:output_device",
+                                    AuditOutcome::Denied,
+                                );
+                                push_ack(
+                                    &mut outbound_json,
+                                    BridgeAck::failure(request_id, "audio", e, ts_ms),
+                                );
+                            }
+                        }
                     }
                     None => {
                         deps.record_audit(&session.client_name, "audio:output_device", AuditOutcome::Denied);
@@ -403,6 +439,10 @@ pub(super) async fn process_inbound_message(
                 .unwrap_or_else(|e| Err(format!("Brightness task failed: {e}")));
                 match res {
                     Ok(dto) => {
+                        crate::hardware_audio::update_cached_brightness_percent(Some(dto.percent));
+                        if let Some(ws_json) = build_brightness_ws_json(dto.percent) {
+                            let _ = deps.outbound_tx.send(ws_json);
+                        }
                         deps.events
                             .emit_json("brightness:updated", serde_json::json!(&dto));
                         deps.record_audit(&session.client_name, "system_brightness", AuditOutcome::Ok);
@@ -429,6 +469,11 @@ pub(super) async fn process_inbound_message(
                     }
                 }
             } else {
+                let clamped = brightness_percent.min(100);
+                crate::hardware_audio::update_cached_brightness_percent(Some(clamped));
+                if let Some(ws_json) = build_brightness_ws_json(clamped) {
+                    let _ = deps.outbound_tx.send(ws_json);
+                }
                 deps.record_audit(&session.client_name, "system_brightness", AuditOutcome::Ok);
                 push_ack(
                     &mut outbound_json,
@@ -868,6 +913,10 @@ pub(super) async fn process_inbound_message(
                     "payload": payload,
                 }),
             );
+            let power_plan_target = match macro_exec::classify_whitelisted_macro(&action_type, &payload) {
+                Ok(macro_exec::WhitelistedMacro::PowerPlan(plan)) => Some(plan),
+                _ => None,
+            };
             if deps.media_service.is_live() {
                 let at = action_type.clone();
                 let pl = payload.clone();
@@ -879,6 +928,12 @@ pub(super) async fn process_inbound_message(
                 .unwrap_or_else(|e| Err(format!("Macro task error: {e}")));
                 match exec_res {
                     Ok(msg) => {
+                        if let Some(plan) = power_plan_target {
+                            crate::hardware_audio::update_cached_power_profile(Some(plan));
+                            if let Some(ws_json) = build_power_profile_ws_json(plan) {
+                                let _ = deps.outbound_tx.send(ws_json);
+                            }
+                        }
                         deps.record_audit(
                             &session.client_name,
                             &format!("action:{}", action_type.trim()),
@@ -902,6 +957,12 @@ pub(super) async fn process_inbound_message(
                     }
                 }
             } else {
+                if let Some(plan) = power_plan_target {
+                    crate::hardware_audio::update_cached_power_profile(Some(plan));
+                    if let Some(ws_json) = build_power_profile_ws_json(plan) {
+                        let _ = deps.outbound_tx.send(ws_json);
+                    }
+                }
                 deps.record_audit(
                     &session.client_name,
                     &format!("action:{}", action_type.trim()),
@@ -931,6 +992,9 @@ pub(super) async fn process_inbound_message(
                     "onAir": on_air,
                 }),
             );
+            if let Some(ws_json) = build_obs_ws_json(on_air, None) {
+                let _ = deps.outbound_tx.send(ws_json);
+            }
             deps.record_audit(&session.client_name, "obs", AuditOutcome::Ok);
             push_ack(
                 &mut outbound_json,
@@ -1032,6 +1096,10 @@ pub(super) async fn process_inbound_message(
                 .unwrap_or_else(|e| Err(format!("Power profile task error: {e}")));
                 match power_res {
                     Ok(msg) => {
+                        crate::hardware_audio::update_cached_power_profile(Some(normalized));
+                        if let Some(ws_json) = build_power_profile_ws_json(normalized) {
+                            let _ = deps.outbound_tx.send(ws_json);
+                        }
                         deps.record_audit(
                             &session.client_name,
                             &format!("power_profile:{normalized}"),
@@ -1055,6 +1123,10 @@ pub(super) async fn process_inbound_message(
                     }
                 }
             } else {
+                crate::hardware_audio::update_cached_power_profile(Some(normalized));
+                if let Some(ws_json) = build_power_profile_ws_json(normalized) {
+                    let _ = deps.outbound_tx.send(ws_json);
+                }
                 deps.record_audit(
                     &session.client_name,
                     &format!("power_profile:{normalized}"),

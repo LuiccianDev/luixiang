@@ -23,7 +23,9 @@ use crate::command_bus::constant_time_eq;
 use crate::storage::unix_timestamp_ms;
 
 use super::dispatcher::process_inbound_message;
-use super::ws::{collect_live_tick_frames, WsClientSessionState};
+use super::ws::{
+    collect_live_tick_frames, required_capability_for_outbound_type, WsClientSessionState,
+};
 use super::BridgeRuntimeDeps;
 
 pub const MAX_RFCOMM_LINE_BYTES: usize = 64 * 1024;
@@ -314,15 +316,7 @@ pub(super) async fn run_rfcomm_session(
                             .and_then(|v| v.as_str())
                             .unwrap_or("");
 
-                        let required_cap = match msg_type {
-                            "agent_prompt" | "agent_prompt_resolved" => Some("agents_mirror"),
-                            "media" => Some("media_lyrics"),
-                            "audio" => Some("audio_mixer"),
-                            "notes_sync" => Some("notes_sync"),
-                            "stay_awake" | "pomodoro" => Some("stay_awake_pomodoro"),
-                            "notch_control" => Some("notch_controls"),
-                            _ => None,
-                        };
+                        let required_cap = required_capability_for_outbound_type(msg_type);
                         if let Some(cap) = required_cap {
                             if !session.allows(&cfg, cap) {
                                 continue;

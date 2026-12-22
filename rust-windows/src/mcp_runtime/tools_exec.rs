@@ -289,6 +289,13 @@ pub(super) fn execute_mcp_tool(
                     "createdAtMs": stored.created_at_ms,
                 }),
             );
+            if let Some(ws_json) = crate::bridge_server::build_notify_ws_json(
+                &stored.title,
+                &stored.message,
+                &stored.level,
+            ) {
+                let _ = deps.android_outbound_tx.send(ws_json);
+            }
             Ok(json!({
                 "displayed": true,
                 "id": stored.id,

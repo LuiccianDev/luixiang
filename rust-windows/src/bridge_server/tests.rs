@@ -845,29 +845,36 @@
         assert!(aud_ack.contains("\"commandType\":\"audio\"") && aud_ack.contains("\"ok\":true"));
 
         // Action, Obs, Rule, PowerProfile (valid + invalid)
-        for (payload, cmd, expected_ok) in [
+        let mut saw_obs_broadcast = false;
+        let mut saw_power_profile_broadcast = false;
+        for (payload, req_id, cmd, expected_ok) in [
             (
                 r#"{"type":"action","requestId":"req-act-1","id":"m1","label":"Terminal","actionType":"APP_LAUNCH","payload":"wt.exe"}"#,
+                "req-act-1",
                 "action",
                 true,
             ),
             (
                 r#"{"type":"obs","requestId":"req-obs-1","onAir":true}"#,
+                "req-obs-1",
                 "obs",
                 true,
             ),
             (
                 r#"{"type":"rule","requestId":"req-rul-1","ruleId":"focus-dnd","active":true}"#,
+                "req-rul-1",
                 "rule",
                 true,
             ),
             (
                 r#"{"type":"power_profile","requestId":"req-pwr-ok","profile":"Gaming"}"#,
+                "req-pwr-ok",
                 "power_profile",
                 true,
             ),
             (
                 r#"{"type":"power_profile","requestId":"req-pwr-bad","profile":"overclock"}"#,
+                "req-pwr-bad",
                 "power_profile",
                 false,
             ),
@@ -877,11 +884,46 @@
             ))
             .await
             .expect("send cmd");
-            let ack_txt = recv_ws_text(&mut ws).await;
+            let mut ack_txt = String::new();
+            for _ in 0..8 {
+                let txt = recv_ws_text(&mut ws).await;
+                let v: serde_json::Value = serde_json::from_str(&txt).expect("frame json");
+                if v["type"] == "obs" && v["onAir"] == true {
+                    saw_obs_broadcast = true;
+                    continue;
+                }
+                if v["type"] == "power_profile" && v["profile"] == "gaming" {
+                    saw_power_profile_broadcast = true;
+                    continue;
+                }
+                if v["type"] == "ack" && v["requestId"] == req_id {
+                    ack_txt = txt;
+                    break;
+                }
+            }
             let ack_val: serde_json::Value = serde_json::from_str(&ack_txt).expect("ack json");
             assert_eq!(ack_val["commandType"], cmd);
             assert_eq!(ack_val["ok"], expected_ok, "ack was: {ack_txt}");
         }
+        // Drain trailing broadcast frame if power_profile arrived after its ack
+        if !saw_obs_broadcast || !saw_power_profile_broadcast {
+            for _ in 0..4 {
+                if let Ok(Some(Ok(tokio_tungstenite::tungstenite::Message::Text(txt)))) =
+                    tokio::time::timeout(Duration::from_millis(250), ws.next()).await
+                {
+                    if let Ok(v) = serde_json::from_str::<serde_json::Value>(&txt) {
+                        if v["type"] == "obs" && v["onAir"] == true {
+                            saw_obs_broadcast = true;
+                        }
+                        if v["type"] == "power_profile" && v["profile"] == "gaming" {
+                            saw_power_profile_broadcast = true;
+                        }
+                    }
+                }
+            }
+        }
+        assert!(saw_obs_broadcast, "expected obs broadcast frame");
+        assert!(saw_power_profile_broadcast, "expected power_profile broadcast frame");
 
         let emitted = events.0.lock().expect("events").clone();
         assert!(emitted.iter().any(|(e, p)| e == "bridge:note_deleted" && p["noteId"] == "n-drop"));
@@ -1394,5 +1436,249 @@
                 .any(|r| r.action == "auth_rejected:Unauthorized (+597 suppressed)"),
             "Coalesced count should be reported on next window"
         );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn build_system_snapshot_json_emits_full_v12_fields_and_canonical_media_and_omits_none() {
+        let full_snap = WindowsTelemetrySnapshot {
+            cpu_percent: 42,
+            cpu_temp_c: Some(64),
+            cpu_model: Some("AMD Ryzen 9 7950X".to_string()),
+            ram_percent: 58,
+            ram_used_gb: 18.6,
+            ram_total_gb: 32.0,
+            gpu_percent: Some(67),
+            gpu_temp_c: Some(71),
+            gpu_power_w: Some(215),
+            gpu_model: Some("NVIDIA GeForce RTX 4080".to_string()),
+            vram_used_gb: Some(7.4),
+            vram_total_gb: Some(16.0),
+            net_down_kbps: 1245.5,
+            net_up_kbps: 312.2,
+            ping_ms: Some(14),
+            packet_loss_percent: Some(0),
+            uptime: "2d 4h 18m".to_string(),
+            disks: vec![crate::hardware_audio::DiskUsageDto {
+                drive: "C:".to_string(),
+                percent: 68,
+                used_gb: 680.0,
+                total_gb: 1000.0,
+            }],
+            processes: vec![crate::hardware_audio::ProcessInfoDto {
+                pid: 4242,
+                name: "Code".to_string(),
+                cpu_percent: 9.4,
+                memory_mb: 1120,
+                category: "Dev".to_string(),
+            }],
+            battery_percent: Some(85),
+            battery_charging: Some(true),
+            brightness_percent: Some(75),
+            power_profile: Some("performance".to_string()),
+        };
+        let np = GsmtcNowPlayingDto {
+            active: true,
+            title: "Midnight City".to_string(),
+            artist: "M83".to_string(),
+            album: "Hurry Up".to_string(),
+            source_app: "Spotify".to_string(),
+            is_playing: true,
+            position_sec: 45,
+            duration_sec: 243,
+            active_lyric_index: Some(0),
+            output_device: Some("Headphones (USB DAC)".to_string()),
+            available_output_devices: vec![
+                "Speakers (Realtek)".to_string(),
+                "Headphones (USB DAC)".to_string(),
+            ],
+            ..Default::default()
+        };
+
+        let val = build_system_snapshot_json(
+            Some(&full_snap),
+            build_media_ws_value(&np),
+            true,
+            2,
+            1_765_000_000_000,
+        );
+        assert_eq!(val["type"], "system");
+        assert_eq!(val["cpuPercent"], 42);
+        assert_eq!(val["cpuTempC"], 64);
+        assert_eq!(val["cpuModel"], "AMD Ryzen 9 7950X");
+        assert_eq!(val["gpuPercent"], 67);
+        assert_eq!(val["gpuTempC"], 71);
+        assert_eq!(val["gpuPowerW"], 215);
+        assert_eq!(val["gpuModel"], "NVIDIA GeForce RTX 4080");
+        assert_eq!(val["vramUsedGb"], 7.4);
+        assert_eq!(val["vramTotalGb"], 16.0);
+        assert_eq!(val["netDownKbps"], 1245.5);
+        assert_eq!(val["netUpKbps"], 312.2);
+        assert_eq!(val["pingMs"], 14);
+        assert_eq!(val["packetLossPercent"], 0);
+        assert_eq!(val["uptime"], "2d 4h 18m");
+        assert_eq!(val["disks"][0]["drive"], "C:");
+        assert_eq!(val["processes"][0]["pid"], 4242);
+        assert_eq!(val["processes"][0]["memoryMb"], 1120);
+        assert_eq!(val["batteryPercent"], 85);
+        assert_eq!(val["batteryCharging"], true);
+        assert_eq!(val["brightnessPercent"], 75);
+        assert_eq!(val["powerProfile"], "performance");
+        // Canonical media object (not raw GsmtcNowPlayingDto fields like sourceApp)
+        assert_eq!(val["media"]["type"], "media");
+        assert_eq!(val["media"]["source"], "Spotify");
+        assert_eq!(val["media"]["outputDevice"], "Headphones (USB DAC)");
+        assert_eq!(val["media"]["availableOutputDevices"].as_array().unwrap().len(), 2);
+        assert!(val["media"].get("sourceApp").is_none());
+
+        // Minimal desktop without battery / GPU temp / ping must omit unavailable optional keys
+        let minimal_snap = WindowsTelemetrySnapshot {
+            cpu_percent: 12,
+            ram_percent: 30,
+            ram_used_gb: 9.6,
+            ram_total_gb: 32.0,
+            ..Default::default()
+        };
+        let min_val = build_system_snapshot_json(
+            Some(&minimal_snap),
+            build_media_ws_value(&GsmtcNowPlayingDto::default()),
+            false,
+            0,
+            1_765_000_000_000,
+        );
+        let obj = min_val.as_object().expect("system object");
+        assert!(!obj.contains_key("batteryPercent"));
+        assert!(!obj.contains_key("batteryCharging"));
+        assert!(!obj.contains_key("gpuTempC"));
+        assert!(!obj.contains_key("pingMs"));
+        assert!(!obj.contains_key("brightnessPercent"));
+        assert!(!obj.contains_key("powerProfile"));
+    }
+
+    #[test]
+    fn v12_event_builders_and_capability_routing_match_bridge_protocol() {
+        let b: serde_json::Value =
+            serde_json::from_str(&build_brightness_ws_json(120).expect("brightness")).unwrap();
+        assert_eq!(b["type"], "brightness");
+        assert_eq!(b["brightnessPercent"], 100);
+
+        let p: serde_json::Value =
+            serde_json::from_str(&build_power_profile_ws_json("Performance").expect("power"))
+                .unwrap();
+        assert_eq!(p["type"], "power_profile");
+        assert_eq!(p["profile"], "performance");
+        assert!(build_power_profile_ws_json("invalid_mode").is_none());
+
+        let obs: serde_json::Value =
+            serde_json::from_str(&build_obs_ws_json(true, Some("Recording 1080p")).expect("obs"))
+                .unwrap();
+        assert_eq!(obs["type"], "obs");
+        assert_eq!(obs["onAir"], true);
+        assert_eq!(obs["subtitle"], "Recording 1080p");
+
+        let devops: serde_json::Value = serde_json::from_str(
+            &build_devops_ws_json(&DevOpsStatusSnapshot {
+                build_status: Some("passing".to_string()),
+                build_branch: Some("main".to_string()),
+                deploy_status: Some("deployed".to_string()),
+                deploy_env: Some("prod".to_string()),
+                room_temp_c: Some(23.5),
+                progress_percent: Some(100),
+            })
+            .expect("devops"),
+        )
+        .unwrap();
+        assert_eq!(devops["type"], "devops");
+        assert_eq!(devops["buildStatus"], "passing");
+        assert_eq!(devops["buildBranch"], "main");
+        assert_eq!(devops["deployStatus"], "deployed");
+        assert_eq!(devops["deployEnv"], "prod");
+        assert_eq!(devops["roomTempC"], 23.5);
+        assert_eq!(devops["progressPercent"], 100);
+
+        let notify: serde_json::Value = serde_json::from_str(
+            &build_notify_ws_json("Deploy Done", "v1.2 live", "warning").expect("notify"),
+        )
+        .unwrap();
+        assert_eq!(notify["type"], "notify");
+        assert_eq!(notify["title"], "Deploy Done");
+        assert_eq!(notify["body"], "v1.2 live");
+        assert_eq!(notify["accent"], "amber");
+
+        // Capability gating contract
+        assert_eq!(required_capability_for_outbound_type("brightness"), Some("notch_controls"));
+        assert_eq!(required_capability_for_outbound_type("power_profile"), Some("notch_controls"));
+        assert_eq!(required_capability_for_outbound_type("obs"), Some("notch_controls"));
+        assert_eq!(required_capability_for_outbound_type("devops"), None);
+        assert_eq!(required_capability_for_outbound_type("notify"), None);
+        assert_eq!(required_capability_for_outbound_type("notch_control"), None);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn ws_broadcasts_v12_events_and_enforces_notch_controls_capability() {
+        let dir = std::env::temp_dir().join(format!("luixiang-v12-bcast-{}", unix_timestamp_ms()));
+        let _ = std::fs::create_dir_all(&dir);
+        let (deps, _events) = make_test_deps(&dir, "bcast-token");
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.expect("bind");
+        let addr = listener.local_addr().expect("addr");
+        let router = build_bridge_router(deps.clone()).layer(Extension(TlsConnectionTag(false)));
+        let server_task = tokio::spawn(async move {
+            let _ = axum::serve(listener, router).await;
+        });
+
+        let req = tokio_tungstenite::tungstenite::http::Request::builder()
+            .uri(format!("ws://127.0.0.1:{}/ws", addr.port()))
+            .header("Host", format!("127.0.0.1:{}", addr.port()))
+            .header("Connection", "Upgrade")
+            .header("Upgrade", "websocket")
+            .header("Sec-WebSocket-Version", "13")
+            .header("Sec-WebSocket-Key", "dGhlIHNhbXBsZSBub25jZQ==")
+            .header("Authorization", "Bearer bcast-token")
+            .body(())
+            .expect("req");
+        let (mut ws, _) = tokio_tungstenite::connect_async(req).await.expect("ws");
+
+        // Negotiate WITHOUT notch_controls to verify gating
+        ws.send(tokio_tungstenite::tungstenite::Message::Text(
+            r#"{"type":"hello","requestId":"h-gate","client":"Pixel-Gate","protocolVersion":"1.2","capabilities":["system_stats","media_lyrics"]}"#.to_string(),
+        ))
+        .await
+        .expect("hello");
+        // Drain initial hello_ack, ack, media
+        for _ in 0..3 {
+            let _ = recv_ws_text(&mut ws).await;
+        }
+
+        // Send gated frames (brightness, obs, power_profile) + ungated base v1.2 frames (devops, notify)
+        let _ = deps.outbound_tx.send(build_brightness_ws_json(65).unwrap());
+        let _ = deps.outbound_tx.send(build_obs_ws_json(true, None).unwrap());
+        let _ = deps.outbound_tx.send(build_power_profile_ws_json("silent").unwrap());
+        let _ = deps.outbound_tx.send(
+            build_devops_ws_json(&DevOpsStatusSnapshot {
+                build_status: Some("building".to_string()),
+                progress_percent: Some(50),
+                ..Default::default()
+            })
+            .unwrap(),
+        );
+        let _ = deps
+            .outbound_tx
+            .send(build_notify_ws_json("CI Alert", "Build started", "info").unwrap());
+
+        let first = recv_ws_text(&mut ws).await;
+        let second = recv_ws_text(&mut ws).await;
+        let types: Vec<String> = [&first, &second]
+            .iter()
+            .map(|s| {
+                serde_json::from_str::<serde_json::Value>(s).unwrap()["type"]
+                    .as_str()
+                    .unwrap()
+                    .to_string()
+            })
+            .collect();
+        assert_eq!(types, vec!["devops".to_string(), "notify".to_string()]);
+
+        server_task.abort();
         let _ = std::fs::remove_dir_all(&dir);
     }

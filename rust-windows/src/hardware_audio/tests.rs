@@ -309,3 +309,131 @@
             wallpaper.exists, wallpaper.path, autostart.enabled
         );
     }
+
+    #[test]
+    fn formats_uptime_network_throughput_and_kelvin_tenths() {
+        assert_eq!(format_uptime_duration(0), "0m");
+        assert_eq!(format_uptime_duration(45 * 60), "45m");
+        assert_eq!(format_uptime_duration(3 * 3600 + 25 * 60), "3h 25m");
+        assert_eq!(format_uptime_duration(2 * 86_400 + 4 * 3600 + 18 * 60), "2d 4h 18m");
+
+        // 2048 KiB over 2.0s = 1024.0 KB/s; 512 KiB over 2.0s = 256.0 KB/s
+        let (down, up) = compute_network_throughput_kbps(1024, 512, 1024 + 2_097_152, 512 + 524_288, 2.0);
+        assert!((down - 1024.0).abs() < 0.01);
+        assert!((up - 256.0).abs() < 0.01);
+        assert_eq!(compute_network_throughput_kbps(100, 100, 50, 50, 1.0), (0.0, 0.0));
+        assert_eq!(compute_network_throughput_kbps(0, 0, 1024, 1024, 0.0), (0.0, 0.0));
+
+        // 3352 tenths of Kelvin = 335.2 K = 62.05 C -> 62
+        assert_eq!(kelvin_tenths_to_celsius(3352), Some(62));
+        assert_eq!(kelvin_tenths_to_celsius(0), None);
+        assert_eq!(kelvin_tenths_to_celsius(9999), None);
+    }
+
+    #[test]
+    fn parses_battery_status_and_power_scheme_guids() {
+        // Desktop without battery (BatteryFlag 128 or BatteryLifePercent 255)
+        assert_eq!(parse_system_power_status(1, 128, 255), (None, None));
+        assert_eq!(parse_system_power_status(1, 0, 255), (None, None));
+        // Laptop plugged in at 84%
+        assert_eq!(parse_system_power_status(1, 8, 84), (Some(84), Some(true)));
+        // Laptop on battery at 42%
+        assert_eq!(parse_system_power_status(0, 1, 42), (Some(42), Some(false)));
+
+        assert_eq!(
+            map_power_guid_to_profile("Power Scheme GUID: a1841308-3541-4fab-bc81-f71556f20b4a (Power saver)"),
+            Some("silent")
+        );
+        assert_eq!(
+            map_power_guid_to_profile("Power Scheme GUID: 381b4222-f694-41f0-9685-ff5bb260df2e (Balanced)"),
+            Some("gaming")
+        );
+        assert_eq!(
+            map_power_guid_to_profile("Power Scheme GUID: 8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c (High performance)"),
+            Some("performance")
+        );
+        assert_eq!(
+            map_power_guid_to_profile("Power Scheme GUID: e9a42b02-d5df-448d-aa00-03f14749eb61 (Ultimate Performance)"),
+            Some("performance")
+        );
+        assert_eq!(map_power_guid_to_profile("unknown output"), None);
+    }
+
+    #[test]
+    fn classifies_and_ranks_top_processes() {
+        assert_eq!(classify_process_category("Code.exe"), "Dev");
+        assert_eq!(classify_process_category("rust-analyzer"), "Dev");
+        assert_eq!(classify_process_category("chrome.exe"), "Web");
+        assert_eq!(classify_process_category("Spotify.exe"), "Media");
+        assert_eq!(classify_process_category("steam.exe"), "Game");
+        assert_eq!(classify_process_category("notepad.exe"), "App");
+
+        let ranked = rank_top_processes(
+            vec![
+                ProcessInfoDto {
+                    pid: 1,
+                    name: "idle_app".to_string(),
+                    cpu_percent: 0.0,
+                    memory_mb: 120,
+                    category: "App".to_string(),
+                },
+                ProcessInfoDto {
+                    pid: 2,
+                    name: "Code".to_string(),
+                    cpu_percent: 12.5,
+                    memory_mb: 900,
+                    category: "Dev".to_string(),
+                },
+                ProcessInfoDto {
+                    pid: 3,
+                    name: "chrome".to_string(),
+                    cpu_percent: 12.5,
+                    memory_mb: 1800,
+                    category: "Web".to_string(),
+                },
+                ProcessInfoDto {
+                    pid: 4,
+                    name: "obs64".to_string(),
+                    cpu_percent: 24.0,
+                    memory_mb: 650,
+                    category: "Media".to_string(),
+                },
+            ],
+            3,
+        );
+        assert_eq!(ranked.len(), 3);
+        assert_eq!(ranked[0].pid, 4);
+        assert_eq!(ranked[1].pid, 3);
+        assert_eq!(ranked[2].pid, 2);
+    }
+
+    #[test]
+    fn matches_audio_output_devices_by_id_exact_or_substring() {
+        let devices = vec![
+            AudioOutputDeviceDto {
+                id: "{0.0.0.00000000}.{aaa}".to_string(),
+                name: "Speakers (Realtek Audio)".to_string(),
+                is_default: true,
+            },
+            AudioOutputDeviceDto {
+                id: "{0.0.0.00000000}.{bbb}".to_string(),
+                name: "Headphones (USB DAC)".to_string(),
+                is_default: false,
+            },
+        ];
+
+        assert_eq!(
+            match_audio_output_device(&devices, "{0.0.0.00000000}.{bbb}").map(|d| d.name.as_str()),
+            Some("Headphones (USB DAC)")
+        );
+        assert_eq!(
+            match_audio_output_device(&devices, "speakers (realtek audio)").map(|d| d.id.as_str()),
+            Some("{0.0.0.00000000}.{aaa}")
+        );
+        assert_eq!(
+            match_audio_output_device(&devices, "USB DAC").map(|d| d.name.as_str()),
+            Some("Headphones (USB DAC)")
+        );
+        assert!(match_audio_output_device(&devices, "").is_none());
+        assert!(match_audio_output_device(&devices, "Nonexistent HDMI").is_none());
+    }
