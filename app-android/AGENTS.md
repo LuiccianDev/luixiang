@@ -45,6 +45,7 @@ MainActivity (appearanceState, LocaleContextHelper, ACTION_SEND)
 
 ```powershell
 # Desde la raíz del proyecto (o .\gradlew.bat dentro de app-android/)
+npm run android:lint    # Android Lint (con lint-baseline.xml) y ktlint
 npm run android:test    # Pruebas JVM/Robolectric sin emulador
 npm run android:build   # Compilación APK de depuración
 ```

@@ -23,18 +23,23 @@
     "build:nsis": "node scripts/run-tauri.mjs build --bundles nsis",
     "build:installer": "node scripts/run-tauri.mjs build --bundles msi,nsis",
     "rust:check": "cargo check --manifest-path rust-windows/Cargo.toml",
+    "rust:fmt": "cargo fmt --manifest-path rust-windows/Cargo.toml -- --check",
+    "rust:clippy": "cargo clippy --manifest-path rust-windows/Cargo.toml --all-targets",
+    "rust:lint": "npm run rust:fmt && npm run rust:clippy",
     "rust:test": "cargo test --manifest-path rust-windows/Cargo.toml",
     "android:build": "node scripts/run-android.mjs :app:assembleDebug",
     "android:build-release": "node scripts/run-android.mjs :app:assembleLocalRelease",
     "android:install": "node scripts/run-android.mjs :app:installDebug",
     "android:install-release": "node scripts/run-android.mjs :app:installLocalRelease",
     "android:reinstall": "node scripts/run-android.mjs reinstall",
+    "android:lint": "node scripts/run-android.mjs :app:lintDebug ktlintCheck",
     "android:test": "node scripts/run-android.mjs :app:testDebugUnitTest",
     "android:adb-reverse": "node scripts/run-android.mjs adb-reverse",
     "android:stop": "node scripts/run-android.mjs --stop",
     "preview": "vite preview",
     "clean": "node -e \"const fs=require('node:fs');fs.rmSync('dist',{recursive:true,force:true});\"",
-    "lint": "tsc --noEmit"
+    "lint": "biome lint . && tsc --noEmit",
+    "format:check": "biome format ."
   },
   "dependencies": {
     "@fontsource-variable/jetbrains-mono": "^5.3.1",
@@ -49,6 +54,7 @@
     "vite": "^8.3.0"
   },
   "devDependencies": {
+    "@biomejs/biome": "2.6.11",
     "@tauri-apps/cli": "^2.13.1",
     "@types/node": "^22.14.0",
     "@types/react": "^19.3.0",

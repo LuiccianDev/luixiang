@@ -6,6 +6,7 @@ plugins {
   alias(libs.plugins.google.devtools.ksp)
   alias(libs.plugins.secrets)
   alias(libs.plugins.google.services)
+  alias(libs.plugins.ktlint)
 }
 
 android {
@@ -82,6 +83,17 @@ android {
     includeInApk = false
     includeInBundle = true
   }
+  lint {
+    baseline = file("lint-baseline.xml")
+    abortOnError = true
+    checkReleaseBuilds = false
+    warningsAsErrors = false
+  }
+}
+
+ktlint {
+  android.set(true)
+  ignoreFailures.set(true)
 }
 
 // Configure the Secrets Gradle Plugin to use .env and .env.example files

@@ -39,17 +39,19 @@ npm run dev:desktop
 Ejecuta los comandos correspondientes al área modificada antes de abrir o mergear cambios:
 
 ```powershell
-# Frontend TypeScript (lint, strict types, tests y build)
+# Frontend TypeScript (Biome lint, strict types, formato, tests y build)
 npm run lint
-npx tsc --noEmit --noUnusedLocals --noUnusedParameters
+npm run format:check
 npm run test
 npm run build
 
 # Host nativo Rust (requiere MSVC link.exe en PATH o Developer Shell)
+npm run rust:lint
 npm run rust:check
 npm run rust:test
 
 # Cliente Android (si se modifica app-android/)
+npm run android:lint
 npm run android:test
 ```
 

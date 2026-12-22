@@ -52,17 +52,19 @@ Toda modificación de seguridad debe alinearse con [`docs/SECURITY_AND_VAULT.md`
 - **Puerta de calidad antes de cerrar cambios:**
 
 ```powershell
-# Frontend TypeScript (engine + connections)
+# Frontend TypeScript (Biome lint + strict tsc, formato, tests y build)
 npm run lint
-npx tsc --noEmit --noUnusedLocals --noUnusedParameters
+npm run format:check
 npm run test
 npm run build
 
-# Host Nativo Rust (lib + luixiang_mcp)
+# Host Nativo Rust (rustfmt + clippy, check y tests de lib + luixiang_mcp)
+npm run rust:lint
 npm run rust:check
 npm run rust:test
 
-# Si se modifica app-android/ (tests JVM/Robolectric)
+# Si se modifica app-android/ (Android Lint + ktlint y tests JVM/Robolectric)
+npm run android:lint
 npm run android:test
 ```
 
