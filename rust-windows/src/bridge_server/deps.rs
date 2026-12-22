@@ -31,6 +31,7 @@ pub struct BridgeRuntimeDeps {
     pub shell_style: Arc<RwLock<String>>,
     pub db: Arc<Mutex<LocalDatabase>>,
     pub approval: Arc<ApprovalCoordinator>,
+    pub auto_deny_on_session_lock: Arc<AtomicBool>,
     pub outbound_tx: broadcast::Sender<String>,
     pub stay_awake_active: Arc<AtomicBool>,
     pub stay_awake_manager: StayAwakeManager,

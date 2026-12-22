@@ -443,22 +443,32 @@ pub(super) async fn process_inbound_message(
         }
         BridgeInboundMessage::SystemPower { request_id, action } => {
             if cfg.require_notch_confirm_for_power_and_kill {
-                queue_critical_notch_gate(
+                match queue_critical_notch_gate(
                     deps,
                     &session.client_name,
                     &request_id,
                     "system_power",
                     format!("Solicitud de energía desde Android: {action}"),
-                );
-                push_ack(
-                    &mut outbound_json,
-                    BridgeAck::success(
-                        request_id,
-                        "system_power",
-                        "Awaiting Notch confirmation (120s gate)",
-                        ts_ms,
+                ) {
+                    Ok(()) => push_ack(
+                        &mut outbound_json,
+                        BridgeAck::success(
+                            request_id,
+                            "system_power",
+                            "Awaiting Notch confirmation (120s gate)",
+                            ts_ms,
+                        ),
                     ),
-                );
+                    Err(_) => push_ack(
+                        &mut outbound_json,
+                        BridgeAck::failure(
+                            request_id,
+                            "system_power",
+                            "Workstation locked (WTS_SESSION_LOCK)",
+                            ts_ms,
+                        ),
+                    ),
+                }
             } else {
                 deps.record_audit(&session.client_name, "system_power", AuditOutcome::Blocked);
                 push_ack(
@@ -473,22 +483,32 @@ pub(super) async fn process_inbound_message(
             name,
         } => {
             if cfg.require_notch_confirm_for_power_and_kill {
-                queue_critical_notch_gate(
+                match queue_critical_notch_gate(
                     deps,
                     &session.client_name,
                     &request_id,
                     "process_kill",
                     format!("Finalizar proceso {name} (PID {pid})"),
-                );
-                push_ack(
-                    &mut outbound_json,
-                    BridgeAck::success(
-                        request_id,
-                        "process_kill",
-                        "Awaiting Notch confirmation (120s gate)",
-                        ts_ms,
+                ) {
+                    Ok(()) => push_ack(
+                        &mut outbound_json,
+                        BridgeAck::success(
+                            request_id,
+                            "process_kill",
+                            "Awaiting Notch confirmation (120s gate)",
+                            ts_ms,
+                        ),
                     ),
-                );
+                    Err(_) => push_ack(
+                        &mut outbound_json,
+                        BridgeAck::failure(
+                            request_id,
+                            "process_kill",
+                            "Workstation locked (WTS_SESSION_LOCK)",
+                            ts_ms,
+                        ),
+                    ),
+                }
             } else {
                 deps.record_audit(&session.client_name, "process_kill", AuditOutcome::Blocked);
                 push_ack(

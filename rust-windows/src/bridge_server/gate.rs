@@ -6,7 +6,14 @@ pub(super) fn queue_critical_notch_gate(
     request_id: &str,
     action_type: &str,
     summary: String,
-) {
+) -> Result<(), ApprovalState> {
+    if deps.auto_deny_on_session_lock.load(Ordering::Acquire)
+        && deps.approval.is_workstation_locked()
+    {
+        deps.record_audit(client_name, action_type, AuditOutcome::Blocked);
+        return Err(ApprovalState::LockedOut);
+    }
+
     let mut approval = PendingApproval::new_permission(
         format!("ab-{request_id}"),
         client_name,
@@ -23,9 +30,15 @@ pub(super) fn queue_critical_notch_gate(
     let action_owned = action_type.to_string();
 
     if let Ok(permit) = deps.approval.try_acquire_gate() {
-        let rx = deps
+        let mut rx = deps
             .approval
             .open_gate(approval.clone(), &client_owned, &action_owned, false);
+        if let Ok(outcome) = rx.try_recv() {
+            if outcome.state == ApprovalState::LockedOut {
+                deps.record_audit(client_name, action_type, AuditOutcome::Blocked);
+                return Err(ApprovalState::LockedOut);
+            }
+        }
         deps.record_audit(client_name, &format!("gate_open:{action_type}"), AuditOutcome::Ok);
         deps.events.emit_json(
             "agent:prompt_opened",
@@ -38,12 +51,24 @@ pub(super) fn queue_critical_notch_gate(
     } else {
         tokio::spawn(async move {
             let _permit = deps_c.approval.acquire_gate().await;
-            let rx = deps_c.approval.open_gate(
+            if deps_c.auto_deny_on_session_lock.load(Ordering::Acquire)
+                && deps_c.approval.is_workstation_locked()
+            {
+                deps_c.record_audit(&client_owned, &action_owned, AuditOutcome::Blocked);
+                return;
+            }
+            let mut rx = deps_c.approval.open_gate(
                 approval.clone(),
                 &client_owned,
                 &action_owned,
                 false,
             );
+            if let Ok(outcome) = rx.try_recv() {
+                if outcome.state == ApprovalState::LockedOut {
+                    deps_c.record_audit(&client_owned, &action_owned, AuditOutcome::Blocked);
+                    return;
+                }
+            }
             deps_c.record_audit(
                 &client_owned,
                 &format!("gate_open:{action_owned}"),
@@ -56,6 +81,8 @@ pub(super) fn queue_critical_notch_gate(
             drive_bridge_gate_timer(deps_c, client_owned, action_owned, rx).await;
         });
     }
+
+    Ok(())
 }
 
 pub(super) async fn drive_bridge_gate_timer(

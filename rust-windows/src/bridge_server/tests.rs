@@ -30,6 +30,7 @@
             shell_style: Arc::new(RwLock::new("notch".to_string())),
             db,
             approval: Arc::new(ApprovalCoordinator::new()),
+            auto_deny_on_session_lock: Arc::new(AtomicBool::new(true)),
             outbound_tx,
             stay_awake_active: Arc::clone(&stay_awake_active),
             stay_awake_manager: StayAwakeManager::mock_for_tests(stay_awake_active),
@@ -214,6 +215,9 @@
         emit_prompt_resolved(&*deps.events, Some(&deps.outbound_tx), &locked_pwr);
         let locked_pwr_ws = next_txt(&mut ws_stream).await;
         assert!(locked_pwr_ws.contains("agent_prompt_resolved") && locked_pwr_ws.contains("locked_out"));
+
+        // Simulate WTS_SESSION_UNLOCK before opening a new MCP prompt
+        deps.approval.on_workstation_unlocked();
 
         let mcp_prompt = PendingApproval::new_permission(
             "mcp-mirror-77",
@@ -1394,5 +1398,108 @@
                 .any(|r| r.action == "auth_rejected:Unauthorized (+597 suppressed)"),
             "Coalesced count should be reported on next window"
         );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn locked_workstation_rejects_android_critical_gates_without_prompt_or_mirror_and_audits_blocked() {
+        let dir = std::env::temp_dir().join(format!(
+            "luixiang-bridge-locked-{}",
+            unix_timestamp_ms()
+        ));
+        let _ = std::fs::create_dir_all(&dir);
+        let (deps, events) = make_test_deps(&dir, "locked-bridge-token");
+        let mut outbound_rx = deps.outbound_tx.subscribe();
+        let mut session = WsClientSessionState::new();
+        session.hello_negotiated = true;
+        session.client_name = "Pixel-9".to_string();
+
+        // Lock the workstation with auto_deny_on_session_lock = true
+        deps.approval.on_workstation_locked();
+        assert!(deps.approval.is_workstation_locked());
+
+        // 1. system_power while locked must fail closed
+        let res_power = process_inbound_message(
+            &deps,
+            &mut session,
+            BridgeInboundMessage::SystemPower {
+                request_id: "req-lock-pwr-1".to_string(),
+                action: "shutdown".to_string(),
+            },
+        )
+        .await;
+        assert!(
+            res_power
+                .outbound_json
+                .iter()
+                .any(|m| m.contains("\"ok\":false") && m.contains("WTS_SESSION_LOCK")),
+            "Expected locked failure ack for system_power, got {:?}",
+            res_power.outbound_json
+        );
+
+        // 2. process_kill while locked must fail closed
+        let res_kill = process_inbound_message(
+            &deps,
+            &mut session,
+            BridgeInboundMessage::ProcessKill {
+                request_id: "req-lock-kill-1".to_string(),
+                pid: 4242,
+                name: "notepad.exe".to_string(),
+            },
+        )
+        .await;
+        assert!(
+            res_kill
+                .outbound_json
+                .iter()
+                .any(|m| m.contains("\"ok\":false") && m.contains("WTS_SESSION_LOCK")),
+            "Expected locked failure ack for process_kill, got {:?}",
+            res_kill.outbound_json
+        );
+
+        // No ActiveGate stored, no agent:prompt_opened emitted, nothing mirrored on outbound_tx
+        assert!(deps.approval.current_prompt().is_none());
+        let emitted = events.0.lock().unwrap().clone();
+        assert!(
+            !emitted.iter().any(|(e, _)| e == "agent:prompt_opened"),
+            "Locked workstation must never emit agent:prompt_opened"
+        );
+        assert!(
+            outbound_rx.try_recv().is_err(),
+            "Locked workstation must mirror nothing to android outbound_tx"
+        );
+
+        // Zero-payload Blocked audit entries recorded for both actions
+        let blocked = deps
+            .db
+            .lock()
+            .unwrap()
+            .list_audit("android", "blocked", 10)
+            .unwrap();
+        assert!(blocked.iter().any(|r| r.action == "system_power"));
+        assert!(blocked.iter().any(|r| r.action == "process_kill"));
+
+        // Unlocking restores normal gate opening
+        deps.approval.on_workstation_unlocked();
+        let res_unlocked = process_inbound_message(
+            &deps,
+            &mut session,
+            BridgeInboundMessage::SystemPower {
+                request_id: "req-unlock-pwr-1".to_string(),
+                action: "shutdown".to_string(),
+            },
+        )
+        .await;
+        assert!(
+            res_unlocked
+                .outbound_json
+                .iter()
+                .any(|m| m.contains("\"ok\":true") && m.contains("120s gate")),
+            "Expected normal gate ack after unlock, got {:?}",
+            res_unlocked.outbound_json
+        );
+        assert!(deps.approval.current_prompt().is_some());
+        deps.approval.cancel_if_active("ab-req-unlock-pwr-1");
+
         let _ = std::fs::remove_dir_all(&dir);
     }

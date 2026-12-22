@@ -1652,6 +1652,16 @@ pub fn handle_workstation_session_lock(
     events.emit_json("notch:session_locked", serde_json::json!({ "locked": true }));
 }
 
+/// Handles `WTS_SESSION_UNLOCK`: clears the persistent workstation-locked flag in
+/// `ApprovalCoordinator` and notifies the UI via `notch:session_locked` (`locked: false`).
+pub fn handle_workstation_session_unlock(
+    approval: &ApprovalCoordinator,
+    events: &dyn RuntimeEventSink,
+) {
+    approval.on_workstation_unlocked();
+    events.emit_json("notch:session_locked", serde_json::json!({ "locked": false }));
+}
+
 #[cfg(windows)]
 struct HotkeyThreadContext {
     app: AppHandle,
@@ -1855,6 +1865,7 @@ unsafe extern "system" fn hotkey_wnd_proc(
     };
 
     const WTS_SESSION_LOCK_EVENT: usize = 0x7;
+    const WTS_SESSION_UNLOCK_EVENT: usize = 0x8;
     const WM_CLIPBOARDUPDATE_MSG: u32 = 0x031D;
 
     match msg {
@@ -1873,15 +1884,21 @@ unsafe extern "system" fn hotkey_wnd_proc(
             LRESULT(0)
         }
         WM_WTSSESSION_CHANGE => {
-            if wparam.0 == WTS_SESSION_LOCK_EVENT {
-                if let Some(ctx) = HOTKEY_CTX.get() {
-                    handle_workstation_session_lock(
-                        &ctx.approval,
-                        ctx.auto_deny_on_lock.load(Ordering::Acquire),
-                        &*ctx.events,
-                        Some(&ctx.android_outbound_tx),
-                        &ctx.db,
-                    );
+            if let Some(ctx) = HOTKEY_CTX.get() {
+                match wparam.0 {
+                    WTS_SESSION_LOCK_EVENT => {
+                        handle_workstation_session_lock(
+                            &ctx.approval,
+                            ctx.auto_deny_on_lock.load(Ordering::Acquire),
+                            &*ctx.events,
+                            Some(&ctx.android_outbound_tx),
+                            &ctx.db,
+                        );
+                    }
+                    WTS_SESSION_UNLOCK_EVENT => {
+                        handle_workstation_session_unlock(&ctx.approval, &*ctx.events);
+                    }
+                    _ => {}
                 }
             }
             LRESULT(0)
@@ -2169,6 +2186,40 @@ mod tests {
         let audit_rows = db.lock().unwrap().list_audit("mcp", "blocked", 10).unwrap();
         assert_eq!(audit_rows.len(), 1);
         assert_eq!(audit_rows[0].action, "wts_session_lock");
+        assert!(approval.is_workstation_locked());
+
+        // Unlock clears ApprovalCoordinator lock flag and emits notch:session_locked { locked: false }
+        handle_workstation_session_unlock(&approval, &events);
+        assert!(!approval.is_workstation_locked());
+        let emitted_after_unlock = events.0.lock().unwrap().clone();
+        assert!(emitted_after_unlock
+            .iter()
+            .any(|(e, p)| e == "notch:session_locked" && p["locked"] == false));
+
+        // When auto_deny_on_lock is disabled, lock clears AlwaysAllow but does not set workstation_locked
+        let p_allow = PendingApproval::new_permission(
+            "req-wts-allow",
+            "Claude Code",
+            "Shelf",
+            true,
+            false,
+            false,
+        );
+        let _rx_allow = approval.open_gate(p_allow, "claude_code", "shelf_list", true);
+        let _ = approval.resolve(
+            "req-wts-allow",
+            crate::command_bus::ApprovalState::AlwaysAllowed,
+            None,
+            crate::command_bus::ResolutionSource::Notch,
+        );
+        assert!(approval.is_always_allowed("claude_code", "shelf_list"));
+
+        handle_workstation_session_lock(&approval, false, &events, Some(&android_tx), &db);
+        assert!(!approval.is_always_allowed("claude_code", "shelf_list"));
+        assert!(
+            !approval.is_workstation_locked(),
+            "auto_deny_on_lock=false must not set workstation_locked"
+        );
 
         let _ = std::fs::remove_dir_all(&dir);
     }

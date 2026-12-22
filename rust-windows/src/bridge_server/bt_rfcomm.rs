@@ -748,6 +748,7 @@ mod tests {
             shell_style: Arc::new(RwLock::new("notch".to_string())),
             db: Arc::new(Mutex::new(db)),
             approval: Arc::new(ApprovalCoordinator::new()),
+            auto_deny_on_session_lock: Arc::new(AtomicBool::new(true)),
             outbound_tx,
             stay_awake_active: Arc::clone(&stay_awake_active),
             stay_awake_manager: StayAwakeManager::mock_for_tests(stay_awake_active),

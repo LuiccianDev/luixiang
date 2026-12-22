@@ -541,3 +541,167 @@
         assert!(validate_shelf_ref("link", "https://example.com/docs").is_ok());
         assert!(validate_shelf_ref("link", "http://localhost:3000/test").is_ok());
     }
+
+    #[tokio::test]
+    async fn locked_workstation_rejects_mcp_tools_and_hooks_without_prompt_or_mirror_and_audits_blocked() {
+        let dir = std::env::temp_dir().join(format!(
+            "luixiang-mcp-locked-{}-{}",
+            std::process::id(),
+            unix_timestamp_ms()
+        ));
+        let _ = std::fs::create_dir_all(&dir);
+        let paths = StoragePaths::in_directory(&dir);
+        let db = Arc::new(Mutex::new(
+            LocalDatabase::open(&paths.sqlite_file).expect("open sqlite"),
+        ));
+
+        let mut settings = AppPersistedSettings::default();
+        settings.mcp_server.enabled = true;
+        settings.mcp_server.require_approval_on_sensitive = true;
+        settings.mcp_server.auto_deny_on_session_lock = true;
+        settings.mcp_server.mirror_approvals_to_android = true;
+        settings.mcp_server.permissions.read_files_shelf = true;
+        settings.android_bridge.enabled = true;
+        settings
+            .android_bridge
+            .capabilities
+            .insert("agents_mirror".to_string(), true);
+        settings.save_atomic(&paths.config_file).expect("save cfg");
+
+        let approval = Arc::new(ApprovalCoordinator::new());
+        let events = Arc::new(CaptureEvents(Mutex::new(Vec::new())));
+        let (android_tx, mut android_rx) = broadcast::channel(32);
+
+        let deps = McpRuntimeDeps {
+            config: Arc::new(std::sync::RwLock::new(settings.mcp_server.clone())),
+            android_config: Arc::new(RwLock::new(settings.android_bridge.clone())),
+            settings: Arc::new(Mutex::new(settings)),
+            paths,
+            db: Arc::clone(&db),
+            approval: Arc::clone(&approval),
+            stay_awake_active: Arc::new(AtomicBool::new(false)),
+            prev_cpu: Arc::new(Mutex::new(None)),
+            last_now_playing: Arc::new(RwLock::new(None)),
+            events: events.clone(),
+            android_outbound_tx: android_tx,
+            active_clients: Arc::new(AtomicU32::new(0)),
+            listening: Arc::new(AtomicBool::new(true)),
+            plugins: Arc::new(Mutex::new(default_plugins())),
+            water_total_ml: Arc::new(AtomicU32::new(0)),
+            pipe_path_override: None,
+        };
+
+        let client_info = Arc::new(RwLock::new(SessionClientInfo {
+            client_name: "Claude Code".to_string(),
+            client_id: "Claude Code".to_string(),
+            peer: PeerProcessInfo {
+                client_pid: 4242,
+                client_executable: r"C:\Apps\Claude\claude.exe".to_string(),
+                is_script_runner: false,
+                signer_verified: true,
+            },
+        }));
+        let (_shutdown_tx, shutdown_rx) = watch::channel(false);
+
+        // Lock workstation via WTS_SESSION_LOCK transition
+        approval.on_workstation_locked();
+        assert!(approval.is_workstation_locked());
+
+        // 1. Sensitive MCP tool call while locked fails closed
+        let tool_resp_raw = handle_tools_call(
+            &deps,
+            &client_info,
+            json!(101),
+            json!({ "name": "shelf_list", "arguments": {} }),
+            shutdown_rx.clone(),
+        )
+        .await;
+        let tool_resp: serde_json::Value =
+            serde_json::from_str(&tool_resp_raw).expect("valid tool jsonrpc");
+        assert_eq!(tool_resp["error"]["code"], -32001);
+        assert!(tool_resp["error"]["message"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("WTS_SESSION_LOCK"));
+
+        // 2. Hook approve call while locked fails closed as locked_out
+        let hook_resp_raw = handle_hook_approve(
+            &deps,
+            &client_info,
+            json!(102),
+            json!({
+                "toolName": "shell_exec",
+                "title": "Run command",
+                "detail": "echo hi"
+            }),
+            shutdown_rx.clone(),
+        )
+        .await;
+        let hook_resp: serde_json::Value =
+            serde_json::from_str(&hook_resp_raw).expect("valid hook jsonrpc");
+        assert_eq!(hook_resp["result"]["decision"], "deny");
+        assert_eq!(hook_resp["result"]["resolution"], "locked_out");
+
+        // Verify zero prompts opened, zero Android mirroring, zero ActiveGate stored
+        assert!(approval.current_prompt().is_none());
+        let emitted = events.0.lock().unwrap().clone();
+        assert!(
+            !emitted.iter().any(|(e, _)| e == "agent:prompt_opened"),
+            "Locked workstation must never emit agent:prompt_opened"
+        );
+        assert!(
+            android_rx.try_recv().is_err(),
+            "Locked workstation must never mirror prompts to android_outbound_tx"
+        );
+
+        // Verify zero-payload Blocked audit rows recorded
+        let blocked_rows = db.lock().unwrap().list_audit("mcp", "blocked", 10).unwrap();
+        assert!(blocked_rows.iter().any(|r| r.action == "shelf_list"));
+        assert!(blocked_rows.iter().any(|r| r.action == "hook:shell_exec"));
+
+        // 3. Unlocking restores normal gate admission
+        approval.on_workstation_unlocked();
+        let deps_clone = deps.clone();
+        let client_clone = Arc::clone(&client_info);
+        let shutdown_clone = shutdown_rx.clone();
+        let hook_task = tokio::spawn(async move {
+            handle_hook_approve(
+                &deps_clone,
+                &client_clone,
+                json!(103),
+                json!({
+                    "toolName": "shell_exec",
+                    "title": "Run command",
+                    "detail": "echo unlocked"
+                }),
+                shutdown_clone,
+            )
+            .await
+        });
+
+        let mut opened_req_id = None;
+        for _ in 0..40 {
+            if let Some(p) = approval.current_prompt() {
+                opened_req_id = Some(p.request_id);
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        let req_id = opened_req_id.expect("prompt should open normally after unlock");
+        approval
+            .resolve(
+                &req_id,
+                ApprovalState::Allowed,
+                None,
+                crate::command_bus::ResolutionSource::Notch,
+            )
+            .expect("resolve prompt after unlock");
+
+        let unlocked_raw = hook_task.await.expect("hook task joined");
+        let unlocked_resp: serde_json::Value =
+            serde_json::from_str(&unlocked_raw).expect("valid unlocked jsonrpc");
+        assert_eq!(unlocked_resp["result"]["decision"], "allow");
+        assert_eq!(unlocked_resp["result"]["resolution"], "allowed");
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
