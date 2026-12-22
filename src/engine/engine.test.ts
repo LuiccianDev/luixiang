@@ -2180,6 +2180,8 @@ test('Phase 3 defaults omit demo Shelf/Todos and dictationClient routes via nati
   assert.deepEqual(INITIAL_TODOS, []);
 
   const { transcribeAudioViaApi } = await import('./dictationClient');
+  const { loadLocaleMessages } = await import('../i18n');
+  await loadLocaleMessages('es');
   const prevWin = (globalThis as { window?: unknown }).window;
   let invokedCmd = '';
   let invokedArgs: Record<string, unknown> | undefined;
@@ -2592,9 +2594,11 @@ test('Camera mode stays expanded automatically, exits to prior module, and reque
 test('Bloque C restores Water with native IPC degradation, formats camera errors, and omits open_ring shortcut', async () => {
   const { resolveAvailableModulesForHost, resolveVisibleCarouselModules } = await import('./stage');
   const { formatCameraStreamError } = await import('./devices');
+  const { loadLocaleMessages } = await import('../i18n');
   const { nativeWaterGetToday, nativeWaterAdd, nativeWaterReset } = await import('./nativeIpc');
   const { QUICK_ACTION_SHORTCUT_DEFINITIONS } = await import('./shortcuts');
   const { MODULE_ORDER } = await import('../config/data');
+  await loadLocaleMessages('en');
 
   // 1. Water is visible again in both native desktop and web studio
   assert.equal(resolveAvailableModulesForHost(MODULE_ORDER, true).includes('water'), true);
@@ -2788,16 +2792,26 @@ test('cameraFrame computes exact centered cover crops and removes symmetric driv
 
 test('i18n dictionaries enforce 1:1 key & placeholder parity, locale detection, and settingsBridge language sync', async () => {
   const {
-    EN_MESSAGES,
-    ES_MESSAGES,
     detectSystemLanguage,
     getIntlLocale,
+    isLocaleLoaded,
+    loadLocaleMessages,
     normalizeAppLanguage,
     resolveInitialLanguage,
     translate,
   } = await import('../i18n');
   const { applyOptimisticSettingsAction } = await import('./settingsBridge');
   const { formatCameraStreamError } = await import('./devices');
+
+  // 0. Dynamic locale loader populates and reuses the in-memory cache
+  const [EN_MESSAGES, ES_MESSAGES] = await Promise.all([
+    loadLocaleMessages('en'),
+    loadLocaleMessages('es'),
+  ]);
+  assert.equal(isLocaleLoaded('en'), true);
+  assert.equal(isLocaleLoaded('es'), true);
+  assert.strictEqual(await loadLocaleMessages('en'), EN_MESSAGES);
+  assert.strictEqual(await loadLocaleMessages('es'), ES_MESSAGES);
 
   // 1. Exact 1:1 key parity and non-empty values between EN and ES
   const enKeys = Object.keys(EN_MESSAGES).sort();
@@ -2862,7 +2876,11 @@ test('i18n dictionaries enforce 1:1 key & placeholder parity, locale detection, 
 });
 
 test('i18n E2 coverage: sidebar lengths, localized IPC errors, validators, and audit locale', async () => {
-  const { EN_MESSAGES, ES_MESSAGES, formatLocalizedNativeError } = await import('../i18n');
+  const { formatLocalizedNativeError, loadLocaleMessages } = await import('../i18n');
+  const [EN_MESSAGES, ES_MESSAGES] = await Promise.all([
+    loadLocaleMessages('en'),
+    loadLocaleMessages('es'),
+  ]);
   const { formatFormFactorLabel } = await import('./devices');
   const { validateWallpaperFile } = await import('./wallpaper');
   const { validateAudioUploadCandidate } = await import('./dictation');

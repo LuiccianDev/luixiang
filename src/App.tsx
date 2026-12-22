@@ -191,7 +191,6 @@ import { formatByteSize } from './engine/plugins';
 import type { CameraSnapshotPayload } from './components/modules/Camera';
 import { CarouselChrome } from './components/Carousel';
 import { ConcurrentBubbles } from './components/Bubbles';
-import { ControlStudioDeck } from './components/StudioBar';
 import { DesktopMusicGlowBackdrop } from './components/Backdrop';
 import { FloatingDockIsland } from './components/Dock';
 import { LivingGlowLayer } from './components/GlowLayer';
@@ -199,6 +198,8 @@ import { MiniNotchContent } from './components/MiniNotch';
 import {
   formatLocalizedNativeError,
   getIntlLocale,
+  isLocaleLoaded,
+  loadLocaleMessages,
   normalizeAppLanguage,
   resolveInitialLanguage,
   STORAGE_LANGUAGE_KEY,
@@ -209,22 +210,45 @@ import {
 import { I18nProvider } from './i18n/I18nContext';
 import type { NotchEyeContextSignal } from './components/ExpressiveEyes';
 import { NotchInnerRimGlow } from './components/RimGlow';
-import { NotchPopups } from './components/Popups';
 import { PerimeterTimerSvg } from './components/TimerRing';
 import type { SettingsTabId, SettingsTrackSummary } from './components/settings/types';
-import { SideNotch } from './components/SideNotch';
-import { AskAiView } from './components/modules/AskAi';
-import { AudioMixerModule } from './components/modules/Audio';
-import { FaceCameraModule } from './components/modules/Camera';
-import { HomeSplitModule } from './components/modules/Home';
-import { MediaModules } from './components/modules/Media';
-import {
-  PomodoroModule,
-  ShelfModule,
-  TodoModule,
-  WaterModule,
-} from './components/modules/Tasks';
 
+const LazyControlStudioDeck = lazy(() =>
+  import('./components/StudioBar').then((m) => ({ default: m.ControlStudioDeck }))
+);
+const LazyNotchPopups = lazy(() =>
+  import('./components/Popups').then((m) => ({ default: m.NotchPopups }))
+);
+const LazySideNotch = lazy(() =>
+  import('./components/SideNotch').then((m) => ({ default: m.SideNotch }))
+);
+const LazyAskAiView = lazy(() =>
+  import('./components/modules/AskAi').then((m) => ({ default: m.AskAiView }))
+);
+const LazyAudioMixerModule = lazy(() =>
+  import('./components/modules/Audio').then((m) => ({ default: m.AudioMixerModule }))
+);
+const LazyFaceCameraModule = lazy(() =>
+  import('./components/modules/Camera').then((m) => ({ default: m.FaceCameraModule }))
+);
+const LazyHomeSplitModule = lazy(() =>
+  import('./components/modules/Home').then((m) => ({ default: m.HomeSplitModule }))
+);
+const LazyMediaModules = lazy(() =>
+  import('./components/modules/Media').then((m) => ({ default: m.MediaModules }))
+);
+const LazyPomodoroModule = lazy(() =>
+  import('./components/modules/Tasks').then((m) => ({ default: m.PomodoroModule }))
+);
+const LazyShelfModule = lazy(() =>
+  import('./components/modules/Tasks').then((m) => ({ default: m.ShelfModule }))
+);
+const LazyTodoModule = lazy(() =>
+  import('./components/modules/Tasks').then((m) => ({ default: m.TodoModule }))
+);
+const LazyWaterModule = lazy(() =>
+  import('./components/modules/Tasks').then((m) => ({ default: m.WaterModule }))
+);
 const LazyClipboardStrip = lazy(() =>
   import('./components/Clipboard').then((m) => ({ default: m.ClipboardStrip }))
 );
@@ -273,10 +297,22 @@ export default function App() {
   const [language, setLanguage] = useState<AppLanguage>(() => resolveInitialLanguage());
   const languageRef = useRef<AppLanguage>(language);
   languageRef.current = language;
+  const languageSwitchSeqRef = useRef(0);
   const intlLocale = getIntlLocale(language);
+  const commitLanguage = useCallback((nextLang: AppLanguage) => {
+    const seq = ++languageSwitchSeqRef.current;
+    if (isLocaleLoaded(nextLang)) {
+      setLanguage(nextLang);
+      return;
+    }
+    void loadLocaleMessages(nextLang).then(() => {
+      if (languageSwitchSeqRef.current === seq) {
+        setLanguage(nextLang);
+      }
+    });
+  }, []);
   const handleSelectLanguage = useCallback(
     (nextLang: AppLanguage) => {
-      setLanguage(nextLang);
       try {
         localStorage.setItem(STORAGE_LANGUAGE_KEY, nextLang);
       } catch {
@@ -285,8 +321,9 @@ export default function App() {
       if (nativeDesktop) {
         void nativePatchSettings({ language: nextLang });
       }
+      commitLanguage(nextLang);
     },
-    [nativeDesktop]
+    [commitLanguage, nativeDesktop]
   );
   const theme: ThemeId = 'oled';
   const [backdrop, setBackdrop] = useState<BackdropMode>('wallpaper');
@@ -1011,6 +1048,9 @@ export default function App() {
     onPulse: triggerPulse,
   });
   setIsPinnedRef.current = setIsPinned;
+  const sideNotchLoaded = useEverOpened(
+    (sideEnabled || sideDictPhase !== 'idle') && isFullHeightViewport
+  );
 
   const handlePreviewEyeGesture = useCallback(
     (gesture: NotchEyeGestureId | 'auto', opts?: { fromStudio?: boolean }) => {
@@ -2222,12 +2262,12 @@ export default function App() {
           const cfg = res.data;
           const persistedLang = normalizeAppLanguage(cfg.language);
           if (persistedLang) {
-            setLanguage(persistedLang);
             try {
               localStorage.setItem(STORAGE_LANGUAGE_KEY, persistedLang);
             } catch {
               // ignore storage errors
             }
+            commitLanguage(persistedLang);
           } else {
             void nativePatchSettings({ language: languageRef.current });
           }
@@ -4103,7 +4143,8 @@ export default function App() {
                     eyeContextSignal={eyeContextSignal}
                   />
                 ) : effectiveNotchView === 'ai' ? (
-                  <AskAiView
+                  <Suspense fallback={<div className="h-full w-full" aria-hidden="true" />}>
+                    <LazyAskAiView
                     mode={aiMode}
                     agentMode={aiAgentMode}
                     modelProfile={askAiProfile}
@@ -4135,8 +4176,10 @@ export default function App() {
                       selectView(lastModule);
                     }}
                   />
+                  </Suspense>
                 ) : effectiveNotchView === 'camera' ? (
-                  <FaceCameraModule
+                  <Suspense fallback={<div className="h-full w-full" aria-hidden="true" />}>
+                    <LazyFaceCameraModule
                     selectedCameraDeviceId={selectedCameraDeviceId}
                     selectedCameraLabel={
                       cameraDevices.find((d) => d.deviceId === selectedCameraDeviceId)?.label
@@ -4199,6 +4242,7 @@ export default function App() {
                     }}
                     onToast={showToast}
                   />
+                  </Suspense>
                 ) : viewSpec.isModule ? (
                   <CarouselChrome
                     activeView={effectiveNotchView}
@@ -4213,8 +4257,9 @@ export default function App() {
                     onSelectView={selectView}
                     onStepModule={stepModule}
                   >
+                    <Suspense fallback={<div className="h-full w-full" aria-hidden="true" />}>
                     {effectiveNotchView === 'home' && (
-                      <HomeSplitModule
+                      <LazyHomeSplitModule
                         track={currentTrack}
                         isPlaying={isPlaying}
                         elapsed={elapsed}
@@ -4230,7 +4275,7 @@ export default function App() {
                       />
                     )}
                     {(effectiveNotchView === 'music' || effectiveNotchView === 'lyrics') && (
-                      <MediaModules
+                      <LazyMediaModules
                         mode={effectiveNotchView}
                         track={currentTrack}
                         musicEmpty={musicEmpty}
@@ -4250,7 +4295,7 @@ export default function App() {
                       />
                     )}
                     {view === 'audio' && (
-                      <AudioMixerModule
+                      <LazyAudioMixerModule
                         sessions={audioSessions}
                         onChangeVolume={(id, volume) => {
                           if (id === 'master') {
@@ -4315,7 +4360,7 @@ export default function App() {
                       />
                     )}
                     {view === 'pomodoro' && (
-                      <PomodoroModule
+                      <LazyPomodoroModule
                         pomoSec={pomoSec}
                         pomoDurationMin={pomoDurationMin}
                         pomoPhase={pomoPhase}
@@ -4329,7 +4374,7 @@ export default function App() {
                       />
                     )}
                     {view === 'water' && (
-                      <WaterModule
+                      <LazyWaterModule
                         waterMl={waterMl}
                         waterGoal={waterGoal}
                         waterChart={waterChart}
@@ -4380,7 +4425,7 @@ export default function App() {
                       />
                     )}
                     {view === 'shelf' && (
-                      <ShelfModule
+                      <LazyShelfModule
                         isNativeDesktopHost={nativeDesktop}
                         shelfTab={shelfTab}
                         files={shelfFiles}
@@ -4400,7 +4445,7 @@ export default function App() {
                       />
                     )}
                     {view === 'todo' && (
-                      <TodoModule
+                      <LazyTodoModule
                         isNativeDesktopHost={nativeDesktop}
                         todos={todos}
                         todoEmptyPreview={todoEmptyPreview}
@@ -4510,9 +4555,11 @@ export default function App() {
                         nativeDesktop={nativeDesktop}
                       />
                     )}
+                    </Suspense>
                   </CarouselChrome>
                 ) : (
-                  <NotchPopups
+                  <Suspense fallback={<div className="h-full w-full" aria-hidden="true" />}>
+                    <LazyNotchPopups
                     view={effectiveNotchView}
                     lastModule={lastModule}
                     audioMode={audioMode}
@@ -4615,6 +4662,7 @@ export default function App() {
                     activeAgentPrompt={activeAgentPrompt}
                     onRespondAgentPrompt={respondAgentPrompt}
                   />
+                  </Suspense>
                 )}
               </div>
             </div>
@@ -4755,130 +4803,136 @@ export default function App() {
       {/* =====================================================================
           EDGE-ANCHORED SIDE NOTCH (LEFT / RIGHT SWITCHABLE COMPANION)
           ===================================================================== */}
-      <SideNotch
-        isNativeDesktopHost={nativeDesktop}
-        enabled={sideEnabled}
-        viewportReady={isFullHeightViewport}
-        edge={sideEdge}
-        mode={sideMode}
-        backdrop={isBrightWallpaperStage ? 'light' : backdrop}
-        forceHover={forceHover}
-        volume={sideVolume}
-        brightness={sideBrightness}
-        hudChannel={sideHudChannel}
-        focusMode={sideFocusMode}
-        stayAwake={stayAwake}
-        dictationPhase={sideDictPhase}
-        dictationScale={sideDictationScale}
-        audioMode={audioMode}
-        micActive={micActive || dictationRecording}
-        readMicRmsRef={readMicRmsRef}
-        dictElapsedSec={dictElapsedSec}
-        dictWordCount={dictationResult?.wordCount ?? 1}
-        onSelectMode={(m) => {
-          setSideEnabled(true);
-          setSideMode(m);
-        }}
-        onChangeVolume={handleChangeSideVolume}
-        onChangeBrightness={handleChangeSideBrightness}
-        onSwitchHudChannel={handleSwitchSideHudChannel}
-        onSelectFocusMode={(f) => {
-          if (nativeDesktop) {
-            const silenced = f === 'silent' || f === 'sleep';
-            setSideFocusMode(silenced ? 'silent' : 'work');
-            showToast(
-              translate(
-                languageRef.current,
-                silenced ? 'toast.sideDndOn' : 'toast.sideDndOff'
-              )
-            );
-          } else {
-            setSideFocusMode(f);
-            showToast(
-              translate(languageRef.current, 'toast.sideFocusMode', { mode: f.toUpperCase() })
-            );
-          }
-        }}
-        onToggleStayAwake={() => {
-          setStayAwake((prev) => {
-            const next = !prev;
-            showToast(
-              translate(
-                languageRef.current,
-                next ? 'toast.stayAwakePausedDesc' : 'toast.stayAwakeOff'
-              )
-            );
-            return next;
-          });
-        }}
-        onStartSideDictation={() => {
-          void startPushToTalkDictation({ targetPlacement: 'side' });
-        }}
-        onCancelSideDictation={cancelSideDictation}
-        onConfirmSideDictation={stopAndTranscribeDictation}
-      />
+      {sideNotchLoaded && (
+        <Suspense fallback={null}>
+          <LazySideNotch
+            isNativeDesktopHost={nativeDesktop}
+            enabled={sideEnabled}
+            viewportReady={isFullHeightViewport}
+            edge={sideEdge}
+            mode={sideMode}
+            backdrop={isBrightWallpaperStage ? 'light' : backdrop}
+            forceHover={forceHover}
+            volume={sideVolume}
+            brightness={sideBrightness}
+            hudChannel={sideHudChannel}
+            focusMode={sideFocusMode}
+            stayAwake={stayAwake}
+            dictationPhase={sideDictPhase}
+            dictationScale={sideDictationScale}
+            audioMode={audioMode}
+            micActive={micActive || dictationRecording}
+            readMicRmsRef={readMicRmsRef}
+            dictElapsedSec={dictElapsedSec}
+            dictWordCount={dictationResult?.wordCount ?? 1}
+            onSelectMode={(m) => {
+              setSideEnabled(true);
+              setSideMode(m);
+            }}
+            onChangeVolume={handleChangeSideVolume}
+            onChangeBrightness={handleChangeSideBrightness}
+            onSwitchHudChannel={handleSwitchSideHudChannel}
+            onSelectFocusMode={(f) => {
+              if (nativeDesktop) {
+                const silenced = f === 'silent' || f === 'sleep';
+                setSideFocusMode(silenced ? 'silent' : 'work');
+                showToast(
+                  translate(
+                    languageRef.current,
+                    silenced ? 'toast.sideDndOn' : 'toast.sideDndOff'
+                  )
+                );
+              } else {
+                setSideFocusMode(f);
+                showToast(
+                  translate(languageRef.current, 'toast.sideFocusMode', { mode: f.toUpperCase() })
+                );
+              }
+            }}
+            onToggleStayAwake={() => {
+              setStayAwake((prev) => {
+                const next = !prev;
+                showToast(
+                  translate(
+                    languageRef.current,
+                    next ? 'toast.stayAwakePausedDesc' : 'toast.stayAwakeOff'
+                  )
+                );
+                return next;
+              });
+            }}
+            onStartSideDictation={() => {
+              void startPushToTalkDictation({ targetPlacement: 'side' });
+            }}
+            onCancelSideDictation={cancelSideDictation}
+            onConfirmSideDictation={stopAndTranscribeDictation}
+          />
+        </Suspense>
+      )}
 
       {/* =====================================================================
           BOTTOM FLOATING CONTROL STUDIO DECK (Web Studio only)
           ===================================================================== */}
       {!nativeDesktop && (
-      <ControlStudioDeck
-        view={view}
-        shellStyle={shellStyle}
-        backdrop={backdrop}
-        showGrid={showGrid}
-        forceHover={forceHover}
-        forceDock={forceDock}
-        isPlaying={isPlaying}
-        stayAwake={stayAwake}
-        pomoRunning={pomoRunning}
-        clipboardOpen={clipboardOpen}
-        collapsedMiniMode={collapsedMiniMode}
-        engineMode={engineMode}
-        audioMode={audioMode}
-        micActive={micActive}
-        auroraPreset={auroraPreset}
-        customAuroraHex={customAuroraHex}
-        trackIdx={trackIdx}
-        spring={spring}
-        sideEnabled={sideEnabled}
-        sideEdge={sideEdge}
-        sideMode={sideMode}
-        dictationPlacement={dictationPlacement}
-        sideDictPhase={sideDictPhase}
-        onSelectView={selectView}
-        onSelectShellStyle={studioHandlers.onSelectShellStyle}
-        onSelectBackdrop={setBackdrop}
-        wallpaperLabel={wallpaperResolved.activeLabel}
-        onUploadWallpaperFile={handleUploadWallpaperFile}
-        onOpenWallpaperSettings={studioHandlers.onOpenWallpaperSettings}
-        onToggleGrid={studioHandlers.onToggleGrid}
-        onToggleHover={studioHandlers.onToggleHover}
-        onToggleDock={studioHandlers.onToggleDock}
-        onTogglePlay={studioHandlers.onTogglePlay}
-        onToggleStayAwake={studioHandlers.onToggleStayAwake}
-        onPreviewTwoAtOnce={handlePreviewTwoAtOnce}
-        onToggleClipboard={studioHandlers.onToggleClipboard}
-        onOpenSettings={studioHandlers.onOpenSettings}
-        onSelectEngine={setEngineMode}
-        onSelectAudioMode={studioHandlers.onSelectAudioMode}
-        onTriggerPulse={studioHandlers.onTriggerPulse}
-        onToggleMic={studioHandlers.onToggleMic}
-        onRunDictFlow={handleTogglePushToTalkDictation}
-        onSelectAuroraPreset={studioHandlers.onSelectAuroraPreset}
-        onCustomHexChange={studioHandlers.onCustomHexChange}
-        onSelectTrack={studioHandlers.onSelectTrack}
-        onSpringChange={studioHandlers.onSpringChange}
-        onRunTransitionCycle={handleRunTransitionCycle}
-        onReplayTimer={studioHandlers.onReplayTimer}
-        onToggleSideEnabled={studioHandlers.onToggleSideEnabled}
-        onSelectSideEdge={studioHandlers.onSelectSideEdge}
-        onSelectSideMode={studioHandlers.onSelectSideMode}
-        eyeConfig={eyeConfig}
-        activeEyePreview={activeStudioEyePreview}
-        onPreviewEyeGesture={studioHandlers.onPreviewEyeGesture}
-        onOpenEyeSettings={studioHandlers.onOpenEyeSettings}
-      />
+        <Suspense fallback={null}>
+          <LazyControlStudioDeck
+            view={view}
+            shellStyle={shellStyle}
+            backdrop={backdrop}
+            showGrid={showGrid}
+            forceHover={forceHover}
+            forceDock={forceDock}
+            isPlaying={isPlaying}
+            stayAwake={stayAwake}
+            pomoRunning={pomoRunning}
+            clipboardOpen={clipboardOpen}
+            collapsedMiniMode={collapsedMiniMode}
+            engineMode={engineMode}
+            audioMode={audioMode}
+            micActive={micActive}
+            auroraPreset={auroraPreset}
+            customAuroraHex={customAuroraHex}
+            trackIdx={trackIdx}
+            spring={spring}
+            sideEnabled={sideEnabled}
+            sideEdge={sideEdge}
+            sideMode={sideMode}
+            dictationPlacement={dictationPlacement}
+            sideDictPhase={sideDictPhase}
+            onSelectView={selectView}
+            onSelectShellStyle={studioHandlers.onSelectShellStyle}
+            onSelectBackdrop={setBackdrop}
+            wallpaperLabel={wallpaperResolved.activeLabel}
+            onUploadWallpaperFile={handleUploadWallpaperFile}
+            onOpenWallpaperSettings={studioHandlers.onOpenWallpaperSettings}
+            onToggleGrid={studioHandlers.onToggleGrid}
+            onToggleHover={studioHandlers.onToggleHover}
+            onToggleDock={studioHandlers.onToggleDock}
+            onTogglePlay={studioHandlers.onTogglePlay}
+            onToggleStayAwake={studioHandlers.onToggleStayAwake}
+            onPreviewTwoAtOnce={handlePreviewTwoAtOnce}
+            onToggleClipboard={studioHandlers.onToggleClipboard}
+            onOpenSettings={studioHandlers.onOpenSettings}
+            onSelectEngine={setEngineMode}
+            onSelectAudioMode={studioHandlers.onSelectAudioMode}
+            onTriggerPulse={studioHandlers.onTriggerPulse}
+            onToggleMic={studioHandlers.onToggleMic}
+            onRunDictFlow={handleTogglePushToTalkDictation}
+            onSelectAuroraPreset={studioHandlers.onSelectAuroraPreset}
+            onCustomHexChange={studioHandlers.onCustomHexChange}
+            onSelectTrack={studioHandlers.onSelectTrack}
+            onSpringChange={studioHandlers.onSpringChange}
+            onRunTransitionCycle={handleRunTransitionCycle}
+            onReplayTimer={studioHandlers.onReplayTimer}
+            onToggleSideEnabled={studioHandlers.onToggleSideEnabled}
+            onSelectSideEdge={studioHandlers.onSelectSideEdge}
+            onSelectSideMode={studioHandlers.onSelectSideMode}
+            eyeConfig={eyeConfig}
+            activeEyePreview={activeStudioEyePreview}
+            onPreviewEyeGesture={studioHandlers.onPreviewEyeGesture}
+            onOpenEyeSettings={studioHandlers.onOpenEyeSettings}
+          />
+        </Suspense>
       )}
 
       {/* Bottom Visual Clipboard Strip (Ctrl+Shift+V) */}
