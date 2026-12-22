@@ -19,12 +19,14 @@ import com.example.data.model.AlertMetricType
 import com.example.data.model.AlertThresholds
 import com.example.data.model.BridgeCapabilities
 import com.example.data.model.BridgeConfig
+import com.example.data.model.ConnectionMode
 import com.example.data.model.SystemTelemetry
 import com.example.data.model.TelemetryTransportMode
 import com.example.data.model.ThresholdAlert
 import com.example.data.bridge.BridgeEndpointValidator
 import com.example.data.bridge.ExponentialBackoffReconnectStrategy
 import com.example.data.bridge.ReconnectDecision
+import com.example.data.bridge.ReconnectStrategy
 import com.example.data.preferences.DeskPreferencesRepository
 import com.example.data.telemetry.HostTelemetryRepository
 import com.example.ui.theme.LocaleContextHelper
@@ -70,6 +72,8 @@ class HostMonitorService : Service() {
         private const val ALERT_NOTIFICATION_BASE_ID = 4200
         private const val ALERT_COOLDOWN_MS = 60_000L
         private const val WS_STALE_TIMEOUT_MS = 3_500L
+        private const val BLUETOOTH_IDLE_DELAY_MS = 5_000L
+        internal const val BLUETOOTH_MODE_PAUSED_DETAIL = "Bluetooth RFCOMM mode · HTTP/WS polling paused"
 
         fun start(context: Context) {
             val intent = Intent(context, HostMonitorService::class.java).apply {
@@ -122,7 +126,12 @@ class HostMonitorService : Service() {
     private var _wsClient: HttpClient? = null
     private var _httpClient: HttpClient? = null
 
+    internal var clockMs: () -> Long = { System.currentTimeMillis() }
+    internal var wsClientFactory: ((BridgeConfig) -> HttpClient)? = null
+    internal var httpClientFactory: ((BridgeConfig) -> HttpClient)? = null
+
     private fun getWsClient(config: BridgeConfig): HttpClient {
+        wsClientFactory?.let { return it(config) }
         val key = "${config.mode.name}|${config.effectiveHost}|${config.certSha256}"
         synchronized(wsClientLock) {
             if (_wsClient == null || clientConfigKey != key) {
@@ -166,6 +175,7 @@ class HostMonitorService : Service() {
     }
 
     private fun getHttpClient(config: BridgeConfig): HttpClient {
+        httpClientFactory?.let { return it(config) }
         getWsClient(config)
         return _httpClient!!
     }
@@ -193,9 +203,56 @@ class HostMonitorService : Service() {
     private var lastWsRetryMs = 0L
     private var wsRetryAttempt = 0
     private var nextWsRetryDelayMs = 1_500L
-    private val wsReconnectStrategy = ExponentialBackoffReconnectStrategy()
+    internal var wsReconnectStrategy: ReconnectStrategy = ExponentialBackoffReconnectStrategy()
+    internal var httpBackoffStrategy: ReconnectStrategy = ExponentialBackoffReconnectStrategy()
+
+    @Volatile
+    internal var httpFailureCount: Int = 0
+        private set
+
+    @Volatile
+    internal var currentHttpBackoffDelayMs: Long = 0L
+        private set
+
+    @Volatile
+    internal var nextHttpPollAllowedAtMs: Long = 0L
+        private set
+
     private val lastAlertTimestampByKey = mutableMapOf<String, Long>()
     private var lastNotificationSignature: String? = null
+
+    internal fun setConfigForTesting(config: BridgeConfig) {
+        currentConfig = config
+    }
+
+    internal fun resetHttpBackoff() {
+        httpFailureCount = 0
+        currentHttpBackoffDelayMs = 0L
+        nextHttpPollAllowedAtMs = 0L
+        httpBackoffStrategy.reset()
+    }
+
+    private fun resetWsBackoff() {
+        wsRetryAttempt = 0
+        lastWsRetryMs = 0L
+        nextWsRetryDelayMs = (wsReconnectStrategy as? ExponentialBackoffReconnectStrategy)
+            ?.policy?.initialDelayMs ?: 1_500L
+        wsReconnectStrategy.reset()
+    }
+
+    private fun recordHttpFailure(nowMs: Long) {
+        val nextAttempt = httpFailureCount + 1
+        httpFailureCount = nextAttempt
+        val decision = httpBackoffStrategy.nextDecision(
+            attempt = nextAttempt,
+            isAuthRejected = authRejected,
+            autoReconnectEnabled = true
+        )
+        if (decision is ReconnectDecision.Retry) {
+            currentHttpBackoffDelayMs = decision.delayMs
+            nextHttpPollAllowedAtMs = nowMs + decision.delayMs
+        }
+    }
 
     private val openActivityPendingIntent: PendingIntent by lazy {
         PendingIntent.getActivity(
@@ -225,15 +282,15 @@ class HostMonitorService : Service() {
 
         serviceScope.launch {
             prefsRepo.bridgeConfigFlow.collectLatest { cfg ->
-                val endpointChanged = cfg.wsUrl != currentConfig.wsUrl ||
+                val endpointChanged = cfg.mode != currentConfig.mode ||
+                    cfg.wsUrl != currentConfig.wsUrl ||
                     cfg.authToken != currentConfig.authToken ||
                     cfg.certSha256 != currentConfig.certSha256
                 currentConfig = cfg
                 if (endpointChanged) {
                     authRejected = false
-                    wsRetryAttempt = 0
-                    nextWsRetryDelayMs = wsReconnectStrategy.policy.initialDelayMs
-                    wsReconnectStrategy.reset()
+                    resetWsBackoff()
+                    resetHttpBackoff()
                     if (monitorLoopJob?.isActive == true) {
                         openWebSocket(cfg)
                     }
@@ -256,10 +313,12 @@ class HostMonitorService : Service() {
 
             ACTION_REFRESH_NOW -> {
                 authRejected = false
+                resetHttpBackoff()
+                resetWsBackoff()
                 if (monitorLoopJob?.isActive == true) {
                     serviceScope.launch {
                         openWebSocket(currentConfig)
-                        pollHttpMetricsOnce(currentConfig)
+                        pollHttpMetricsOnce(currentConfig, force = true)
                     }
                 } else {
                     startForegroundNotification()
@@ -294,22 +353,42 @@ class HostMonitorService : Service() {
 
     private fun startMonitoringPipeline() {
         authRejected = false
-        HostTelemetryRepository.updateStatus(
-            isRunning = true,
-            transportMode = TelemetryTransportMode.WEBSOCKET,
-            latencyMs = null,
-            detail = "Connecting WebSocket to ${currentConfig.effectiveHost}:${currentConfig.port}..."
-        )
-        openWebSocket(currentConfig)
+        resetHttpBackoff()
+        resetWsBackoff()
+        if (currentConfig.mode == ConnectionMode.BLUETOOTH_RFCOMM) {
+            publishBluetoothPausedStatus()
+        } else {
+            HostTelemetryRepository.updateStatus(
+                isRunning = true,
+                transportMode = TelemetryTransportMode.WEBSOCKET,
+                latencyMs = null,
+                detail = "Connecting WebSocket to ${currentConfig.effectiveHost}:${currentConfig.port}..."
+            )
+            openWebSocket(currentConfig)
+        }
 
         monitorLoopJob?.cancel()
         monitorLoopJob = serviceScope.launch {
             while (isActive) {
                 val cfg = currentConfig
-                val now = System.currentTimeMillis()
+                val now = clockMs()
+                val baseIntervalMs = currentThresholds.refreshIntervalMs.coerceAtLeast(1000L)
+
+                if (cfg.mode == ConnectionMode.BLUETOOTH_RFCOMM) {
+                    if (wsJob != null || wsConnected) {
+                        closeWebSocket()
+                    }
+                    publishBluetoothPausedStatus()
+                    val latest = HostTelemetryRepository.telemetry.value
+                    updateOngoingNotificationIfChanged(latest, TelemetryTransportMode.PREVIEW, cfg.pcName)
+                    delay(maxOf(baseIntervalMs, BLUETOOTH_IDLE_DELAY_MS))
+                    continue
+                }
+
                 val wsFresh = wsConnected && (now - lastWsFrameMs) < WS_STALE_TIMEOUT_MS
 
                 val activeMode = if (wsFresh) {
+                    resetHttpBackoff()
                     TelemetryTransportMode.WEBSOCKET
                 } else if (authRejected) {
                     wsReconnectStrategy.nextDecision(
@@ -363,13 +442,38 @@ class HostMonitorService : Service() {
                 }
                 updateOngoingNotificationIfChanged(latest, activeMode, cfg.pcName)
 
-                delay(currentThresholds.refreshIntervalMs.coerceAtLeast(1000L))
+                val nextDelayMs = if (activeMode == TelemetryTransportMode.PREVIEW && !authRejected) {
+                    val afterNow = clockMs()
+                    val httpRemaining = (nextHttpPollAllowedAtMs - afterNow).coerceAtLeast(baseIntervalMs)
+                    val wsRemaining = if (cfg.autoReconnect) {
+                        ((lastWsRetryMs + nextWsRetryDelayMs) - afterNow).coerceAtLeast(baseIntervalMs)
+                    } else {
+                        httpRemaining
+                    }
+                    minOf(httpRemaining, wsRemaining).coerceAtLeast(baseIntervalMs)
+                } else {
+                    baseIntervalMs
+                }
+                delay(nextDelayMs)
             }
         }
     }
 
-    private fun openWebSocket(config: BridgeConfig) {
+    private fun publishBluetoothPausedStatus() {
+        HostTelemetryRepository.updateStatus(
+            isRunning = true,
+            transportMode = TelemetryTransportMode.PREVIEW,
+            latencyMs = null,
+            detail = BLUETOOTH_MODE_PAUSED_DETAIL
+        )
+    }
+
+    internal fun openWebSocket(config: BridgeConfig) {
         closeWebSocket()
+        if (config.mode == ConnectionMode.BLUETOOTH_RFCOMM) {
+            publishBluetoothPausedStatus()
+            return
+        }
         val validation = BridgeEndpointValidator.validate(config)
         if (!validation.isAllowed) {
             HostTelemetryRepository.updateStatus(
@@ -395,10 +499,9 @@ class HostMonitorService : Service() {
                 ) {
                     wsConnected = true
                     authRejected = false
-                    wsRetryAttempt = 0
-                    nextWsRetryDelayMs = wsReconnectStrategy.policy.initialDelayMs
-                    wsReconnectStrategy.reset()
-                    lastWsFrameMs = System.currentTimeMillis()
+                    resetWsBackoff()
+                    resetHttpBackoff()
+                    lastWsFrameMs = clockMs()
                     HostTelemetryRepository.updateStatus(
                         isRunning = true,
                         transportMode = TelemetryTransportMode.WEBSOCKET,
@@ -423,7 +526,8 @@ class HostMonitorService : Service() {
                         if (frame is Frame.Text) {
                             val sample = HostTelemetryRepository.parseMetricsJson(frame.readText())
                             if (sample != null) {
-                                lastWsFrameMs = System.currentTimeMillis()
+                                lastWsFrameMs = clockMs()
+                                resetHttpBackoff()
                                 HostTelemetryRepository.publishSample(sample)
                                 HostTelemetryRepository.updateStatus(
                                     isRunning = true,
@@ -455,11 +559,22 @@ class HostMonitorService : Service() {
         wsJob = null
     }
 
-    private suspend fun pollHttpMetricsOnce(config: BridgeConfig): Boolean = withContext(Dispatchers.IO) {
+    internal suspend fun pollHttpMetricsOnce(
+        config: BridgeConfig,
+        force: Boolean = false
+    ): Boolean = withContext(Dispatchers.IO) {
+        if (config.mode == ConnectionMode.BLUETOOTH_RFCOMM) {
+            publishBluetoothPausedStatus()
+            return@withContext false
+        }
         if (!BridgeEndpointValidator.validate(config).isAllowed) {
             return@withContext false
         }
-        val start = System.currentTimeMillis()
+        val now = clockMs()
+        if (!force && now < nextHttpPollAllowedAtMs) {
+            return@withContext false
+        }
+        val start = clockMs()
         try {
             val resp = getHttpClient(config).get("${config.httpBaseUrl}/api/metrics") {
                 headers.remove(HttpHeaders.Origin)
@@ -472,12 +587,22 @@ class HostMonitorService : Service() {
                 markAuthRejected(resp.status.value)
                 return@withContext false
             }
-            if (!resp.status.isSuccess()) return@withContext false
+            if (!resp.status.isSuccess()) {
+                recordHttpFailure(clockMs())
+                return@withContext false
+            }
             val body = resp.bodyAsText()
-            if (body.isBlank()) return@withContext false
-            val sample = HostTelemetryRepository.parseMetricsJson(body) ?: return@withContext false
-            val latency = System.currentTimeMillis() - start
+            if (body.isBlank()) {
+                recordHttpFailure(clockMs())
+                return@withContext false
+            }
+            val sample = HostTelemetryRepository.parseMetricsJson(body) ?: run {
+                recordHttpFailure(clockMs())
+                return@withContext false
+            }
+            val latency = (clockMs() - start).coerceAtLeast(0L)
             authRejected = false
+            resetHttpBackoff()
             HostTelemetryRepository.publishSample(sample)
             HostTelemetryRepository.updateStatus(
                 isRunning = true,
@@ -492,6 +617,8 @@ class HostMonitorService : Service() {
             val authCode = extractAuthRejectionCode(t)
             if (authCode != null) {
                 markAuthRejected(authCode)
+            } else {
+                recordHttpFailure(clockMs())
             }
             false
         }

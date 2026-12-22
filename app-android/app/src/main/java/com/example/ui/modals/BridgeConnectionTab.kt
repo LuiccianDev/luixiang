@@ -1,6 +1,7 @@
 package com.example.ui.modals
 
 import android.Manifest
+import android.content.Context
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -43,6 +44,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -64,6 +66,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.data.bridge.EndpointValidationResult
+import com.example.data.bridge.PairedBluetoothHost
 import com.example.data.bridge.hasBluetoothConnectPermission
 import com.example.data.bridge.listBondedBluetoothDevices
 import com.example.data.model.ConnectionMode
@@ -86,6 +89,8 @@ import com.example.ui.theme.OledGlassControl
 import com.example.ui.theme.OledOnActiveLime
 import com.example.ui.theme.OledOnCtaWhite
 import com.example.viewmodel.BridgeSettingsUiState
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.util.Locale
 
 @Composable
@@ -116,7 +121,10 @@ internal fun BridgeConnectionTabContent(
     onDisconnect: () -> Unit,
     onRetryReconnect: () -> Unit,
     itemGap: Dp,
-    controlHeight: Dp
+    controlHeight: Dp,
+    bondedDevicesLoader: suspend (Context) -> List<PairedBluetoothHost> = { ctx ->
+        withContext(Dispatchers.IO) { listBondedBluetoothDevices(ctx) }
+    }
 ) {
     val clipboard = LocalClipboardManager.current
     val context = LocalContext.current
@@ -133,11 +141,17 @@ internal fun BridgeConnectionTabContent(
         hasBtPerm = granted || hasBluetoothConnectPermission(context)
         btRefreshTick++
     }
-    val bondedHosts = remember(mode, hasBtPerm, btRefreshTick) {
+    var bondedHosts by remember { mutableStateOf<List<PairedBluetoothHost>>(emptyList()) }
+    var isLoadingBondedHosts by remember { mutableStateOf(false) }
+
+    LaunchedEffect(mode, hasBtPerm, btRefreshTick) {
         if (mode == ConnectionMode.BLUETOOTH_RFCOMM && hasBtPerm) {
-            listBondedBluetoothDevices(context)
+            isLoadingBondedHosts = true
+            bondedHosts = runCatching { bondedDevicesLoader(context) }.getOrDefault(emptyList())
+            isLoadingBondedHosts = false
         } else {
-            emptyList()
+            bondedHosts = emptyList()
+            isLoadingBondedHosts = false
         }
     }
 
@@ -445,6 +459,21 @@ internal fun BridgeConnectionTabContent(
                         )
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(stringResource(R.string.bridge_bt_grant_permission), fontSize = 12.sp)
+                    }
+                } else if (isLoadingBondedHosts && bondedHosts.isEmpty()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 8.dp)
+                            .testTag("bt_bonded_loading"),
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(18.dp),
+                            strokeWidth = 2.dp,
+                            color = OledActiveLime
+                        )
                     }
                 } else if (bondedHosts.isEmpty()) {
                     Text(
