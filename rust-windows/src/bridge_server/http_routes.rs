@@ -7,10 +7,11 @@ pub(super) async fn handle_health(
     uri: Uri,
 ) -> Response {
     let is_tls = tls_tag.map(|Extension(t)| t.0).unwrap_or(false);
-    let persisted = match authorize_http_request(&deps, &headers, &uri, is_tls).await {
-        Ok(cfg) => cfg,
+    let authorized = match authorize_http_request(&deps, &headers, &uri, is_tls).await {
+        Ok(auth) => auth,
         Err(resp) => return resp,
     };
+    let persisted = authorized.persisted;
 
     let server_name = std::env::var("COMPUTERNAME").unwrap_or_else(|_| "LUIXIANG-PC".to_string());
     let bind_mode = match persisted.transport {
@@ -165,10 +166,12 @@ pub(super) async fn handle_rest_shelf_push(
     Json(body): Json<RestShelfPushRequest>,
 ) -> Response {
     let is_tls = tls_tag.map(|Extension(t)| t.0).unwrap_or(false);
-    let persisted = match authorize_http_request(&deps, &headers, &uri, is_tls).await {
-        Ok(cfg) => cfg,
+    let authorized = match authorize_http_request(&deps, &headers, &uri, is_tls).await {
+        Ok(auth) => auth,
         Err(resp) => return resp,
     };
+    let persisted = authorized.persisted;
+    let client_label = authorized.auth.device_id().unwrap_or("DeskDeck-HTTP");
     let ts_ms = unix_timestamp_ms().max(0) as u64;
     let req_id = if body.request_id.trim().is_empty() {
         format!("rest-shelf-{ts_ms}")
@@ -182,7 +185,7 @@ pub(super) async fn handle_rest_shelf_push(
         .copied()
         .unwrap_or(false)
     {
-        deps.record_audit("DeskDeck-HTTP", "shelf_push", AuditOutcome::Blocked);
+        deps.record_audit(client_label, "shelf_push", AuditOutcome::Blocked);
         return (
             StatusCode::FORBIDDEN,
             Json(BridgeAck::failure(
@@ -197,7 +200,7 @@ pub(super) async fn handle_rest_shelf_push(
 
     match persist_and_emit_shelf_push(
         &deps,
-        "DeskDeck-HTTP",
+        client_label,
         &body.kind,
         &body.title,
         &body.content,
@@ -227,10 +230,11 @@ pub(super) async fn handle_metrics(
     uri: Uri,
 ) -> Response {
     let is_tls = tls_tag.map(|Extension(t)| t.0).unwrap_or(false);
-    let persisted = match authorize_http_request(&deps, &headers, &uri, is_tls).await {
-        Ok(cfg) => cfg,
+    let authorized = match authorize_http_request(&deps, &headers, &uri, is_tls).await {
+        Ok(auth) => auth,
         Err(resp) => return resp,
     };
+    let persisted = authorized.persisted;
 
     if !persisted
         .capabilities

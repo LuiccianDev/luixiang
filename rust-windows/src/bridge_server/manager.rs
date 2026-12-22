@@ -387,6 +387,22 @@ impl BridgeServerManager {
         }
     }
 
+    /// Immediately closes all active WebSocket and Bluetooth RFCOMM sessions for `device_id`
+    /// without restarting the listener or interrupting sibling devices, and records a zero-payload
+    /// revocation audit entry.
+    pub fn disconnect_device(&self, device_id: &str) -> usize {
+        let closed = self.deps.session_registry.disconnect_device(device_id);
+        self.deps
+            .record_audit(device_id, "device_revoked", AuditOutcome::Ok);
+        if closed > 0 {
+            self.deps.events.emit_json(
+                "bridge:device_presence",
+                serde_json::json!({ "deviceId": device_id, "connected": false }),
+            );
+        }
+        closed
+    }
+
     pub fn shutdown(&self) {
         if let Ok(mut guard) = self.running.lock() {
             self.stop_locked(&mut guard, AndroidTransportMode::UsbAdbLoopback, 8765, None);
@@ -429,6 +445,7 @@ impl BridgeServerManager {
         port: u16,
         error: Option<&str>,
     ) {
+        self.deps.session_registry.disconnect_all();
         if let Some(mut old) = guard.take() {
             if let Some(mut bt) = old.bt_rfcomm.take() {
                 bt.shutdown();

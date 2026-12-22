@@ -142,6 +142,21 @@ pub struct PairedAndroidDeviceRecord {
     pub protocol_version: String,
     pub last_seen_iso: String,
     pub fingerprint_prefix: Option<String>,
+    /// Keyed HMAC-SHA256 hex digest of the device's unique Bearer token.
+    /// Never stores a plaintext token and is stripped before crossing WebView IPC.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub token_hash: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub token_created_at_iso: Option<String>,
+}
+
+impl PairedAndroidDeviceRecord {
+    /// Returns a copy safe to expose to the WebView over IPC or Tauri events.
+    pub fn without_token_hash(&self) -> Self {
+        let mut copy = self.clone();
+        copy.token_hash = None;
+        copy
+    }
 }
 
 fn default_lan_host_hint() -> String {
@@ -160,6 +175,20 @@ pub struct PersistedAndroidBridgeConfig {
     pub require_notch_confirm_for_power_and_kill: bool,
     pub capabilities: BTreeMap<String, bool>,
     pub paired_devices: Vec<PairedAndroidDeviceRecord>,
+}
+
+impl PersistedAndroidBridgeConfig {
+    /// Returns a copy of the bridge configuration with per-device token hashes removed
+    /// so credential verifiers never cross into the WebView IPC layer.
+    pub fn sanitized_for_ipc(&self) -> Self {
+        let mut copy = self.clone();
+        copy.paired_devices = copy
+            .paired_devices
+            .iter()
+            .map(PairedAndroidDeviceRecord::without_token_hash)
+            .collect();
+        copy
+    }
 }
 
 impl Default for PersistedAndroidBridgeConfig {

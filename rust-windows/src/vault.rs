@@ -12,6 +12,10 @@ use zeroize::Zeroizing;
 
 pub const VAULT_TARGET_GEMINI: &str = "luixiang/gemini_api";
 pub const VAULT_TARGET_DESKDECK: &str = "luixiang/deskdeck_bridge_token";
+/// Internal backend-only master HMAC key stored in Windows Credential Manager (DPAPI)
+/// to key per-device token digests so offline edits to `config.json` cannot forge tokens.
+/// Never exposed through `validate_vault_target` or WebView IPC.
+pub const VAULT_TARGET_DESKDECK_HMAC_KEY: &str = "luixiang/deskdeck_hmac_key";
 pub const VAULT_STORAGE_LABEL: &str = "windows_dpapi";
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -405,6 +409,71 @@ pub(crate) fn read_bridge_token_optional() -> Option<Zeroizing<String>> {
     #[cfg(windows)]
     {
         read_secret_zeroized(VAULT_TARGET_DESKDECK).ok()
+    }
+    #[cfg(not(windows))]
+    {
+        None
+    }
+}
+
+/// Reads or lazily generates the internal 256-bit master HMAC key in Windows Credential Manager
+/// (DPAPI) used to compute keyed SHA-256 digests for per-device Android bridge tokens.
+pub(crate) fn read_or_create_bridge_hmac_key() -> Option<Zeroizing<Vec<u8>>> {
+    #[cfg(windows)]
+    {
+        use ring::rand::{SecureRandom, SystemRandom};
+        use windows::core::PCWSTR;
+        use windows::Win32::Security::Credentials::{
+            CredFree, CredReadW, CREDENTIALW, CRED_TYPE_GENERIC,
+        };
+
+        let wide_target = to_wide_null(VAULT_TARGET_DESKDECK_HMAC_KEY);
+        let mut cred_ptr: *mut CREDENTIALW = std::ptr::null_mut();
+
+        let existing = unsafe {
+            match CredReadW(
+                PCWSTR(wide_target.as_ptr()),
+                CRED_TYPE_GENERIC,
+                0,
+                &mut cred_ptr,
+            ) {
+                Ok(()) if !cred_ptr.is_null() => {
+                    let blob_len = (*cred_ptr).CredentialBlobSize as usize;
+                    let blob_ptr = (*cred_ptr).CredentialBlob;
+                    let raw = if blob_ptr.is_null() || blob_len == 0 {
+                        Zeroizing::new(Vec::new())
+                    } else {
+                        let slice = std::slice::from_raw_parts(blob_ptr, blob_len);
+                        Zeroizing::new(slice.to_vec())
+                    };
+                    CredFree(cred_ptr as *const std::ffi::c_void);
+                    if raw.is_empty() {
+                        None
+                    } else {
+                        Some(raw)
+                    }
+                }
+                _ => None,
+            }
+        };
+
+        if let Some(key) = existing {
+            return Some(key);
+        }
+
+        let mut random_key = Zeroizing::new(vec![0u8; 32]);
+        if SystemRandom::new().fill(&mut random_key).is_err() {
+            return None;
+        }
+        let mut hex = Zeroizing::new(String::with_capacity(64));
+        for b in random_key.iter() {
+            use std::fmt::Write as _;
+            let _ = write!(&mut *hex, "{b:02x}");
+        }
+        if write_secret_dpapi(VAULT_TARGET_DESKDECK_HMAC_KEY, &hex).is_err() {
+            return None;
+        }
+        Some(Zeroizing::new(hex.as_bytes().to_vec()))
     }
     #[cfg(not(windows))]
     {

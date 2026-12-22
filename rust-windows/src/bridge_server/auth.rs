@@ -87,12 +87,66 @@ pub(super) fn guard_error_response(err: BridgeGuardError) -> Response {
         .into_response()
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum BridgeAuthContext {
+    Device { device_id: String },
+    BootstrapToken,
+}
+
+impl BridgeAuthContext {
+    pub(super) fn device_id(&self) -> Option<&str> {
+        match self {
+            Self::Device { device_id } => Some(device_id.as_str()),
+            Self::BootstrapToken => None,
+        }
+    }
+
+    pub(super) fn is_bootstrap(&self) -> bool {
+        matches!(self, Self::BootstrapToken)
+    }
+}
+
+pub(super) struct AuthorizedBridgeRequest {
+    pub(super) persisted: PersistedAndroidBridgeConfig,
+    pub(super) auth: BridgeAuthContext,
+}
+
+/// Constant-time bearer token authentication shared by HTTP, WebSocket, and Bluetooth RFCOMM:
+/// 1. Validates against active `paired_devices` keyed HMAC-SHA256 digests (`verify_device_token`).
+/// 2. Falls back to the DPAPI bootstrap/legacy shared token for initial pairing or one-time upgrade.
+pub(super) fn authenticate_bearer_token(
+    deps: &BridgeRuntimeDeps,
+    persisted: &PersistedAndroidBridgeConfig,
+    provided_token: &str,
+) -> Result<BridgeAuthContext, BridgeGuardError> {
+    let candidate = provided_token.trim();
+    if candidate.is_empty() {
+        return Err(BridgeGuardError::Unauthorized);
+    }
+
+    if let Some(hmac_key) = deps.resolve_hmac_key() {
+        if let Some(device_id) = verify_device_token(&hmac_key, &persisted.paired_devices, candidate)
+        {
+            return Ok(BridgeAuthContext::Device { device_id });
+        }
+    }
+
+    let expected_bootstrap = (deps.token_reader)().unwrap_or_else(|| Zeroizing::new(String::new()));
+    if !expected_bootstrap.is_empty()
+        && crate::command_bus::constant_time_eq(candidate.as_bytes(), expected_bootstrap.as_bytes())
+    {
+        return Ok(BridgeAuthContext::BootstrapToken);
+    }
+
+    Err(BridgeGuardError::Unauthorized)
+}
+
 pub(super) async fn authorize_http_request(
     deps: &BridgeRuntimeDeps,
     headers: &HeaderMap,
     uri: &Uri,
     is_tls: bool,
-) -> Result<PersistedAndroidBridgeConfig, Response> {
+) -> Result<AuthorizedBridgeRequest, Response> {
     let persisted = deps.config.read().await.clone();
     let cfg = deps.current_android_config(&persisted);
 
@@ -104,21 +158,36 @@ pub(super) async fn authorize_http_request(
     let auth = headers.get("authorization").and_then(|v| v.to_str().ok());
     let query_has_token = query_contains_token_param(uri.query());
 
-    let expected_token = (deps.token_reader)().unwrap_or_else(|| Zeroizing::new(String::new()));
-
-    if let Err(err) = validate_bridge_request(
+    let provided_token = match validate_bridge_transport_and_extract_bearer(
         &cfg,
         host,
         origin,
         query_has_token,
         is_tls,
         auth,
-        expected_token.as_bytes(),
     ) {
-        let (_, code) = err.http_status_and_code();
-        deps.record_auth_rejected_audit("DeskDeck-HTTP", code, Instant::now());
-        return Err(guard_error_response(err));
-    }
+        Ok(tok) => tok,
+        Err(err) => {
+            let (_, code) = err.http_status_and_code();
+            deps.record_auth_rejected_audit("DeskDeck-HTTP", code, Instant::now());
+            return Err(guard_error_response(err));
+        }
+    };
 
-    Ok(persisted)
+    match authenticate_bearer_token(deps, &persisted, provided_token) {
+        Ok(auth_ctx) => Ok(AuthorizedBridgeRequest {
+            persisted,
+            auth: auth_ctx,
+        }),
+        Err(err) => {
+            let (_, code) = err.http_status_and_code();
+            let audit_code = if provided_token.starts_with(DEVICE_TOKEN_PREFIX) {
+                "RevokedOrUnknownDeviceToken"
+            } else {
+                code
+            };
+            deps.record_auth_rejected_audit("DeskDeck-HTTP", audit_code, Instant::now());
+            Err(guard_error_response(err))
+        }
+    }
 }

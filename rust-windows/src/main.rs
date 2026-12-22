@@ -174,6 +174,26 @@ fn main() {
                 MediaServiceHandle::spawn(Arc::clone(&events), android_outbound_tx.clone());
             let pomodoro_state = Arc::new(Mutex::new(PomodoroStateSnapshot::default()));
 
+            let shared_settings = Arc::new(Mutex::new(settings.clone()));
+            let paired_settings = Arc::clone(&shared_settings);
+            let paired_paths = paths.clone();
+            let on_device_paired: Arc<dyn Fn(luixiang_desktop_notch::storage::PairedAndroidDeviceRecord) + Send + Sync> =
+                Arc::new(move |record| {
+                    if let Ok(mut cfg) = paired_settings.lock() {
+                        if let Some(existing) = cfg
+                            .android_bridge
+                            .paired_devices
+                            .iter_mut()
+                            .find(|d| d.id == record.id)
+                        {
+                            *existing = record;
+                        } else {
+                            cfg.android_bridge.paired_devices.insert(0, record);
+                        }
+                        let _ = cfg.save_atomic(&paired_paths.config_file);
+                    }
+                });
+
             let bridge_deps = BridgeRuntimeDeps {
                 config: Arc::clone(&android_config),
                 shell_style: Arc::new(RwLock::new(settings.shell.style.clone())),
@@ -190,6 +210,11 @@ fn main() {
                 last_now_playing: Arc::clone(&last_now_playing),
                 events: Arc::clone(&events),
                 token_reader: BridgeRuntimeDeps::dpapi_token_reader(),
+                hmac_key_reader: BridgeRuntimeDeps::dpapi_hmac_key_reader(),
+                session_registry: Arc::new(
+                    luixiang_desktop_notch::bridge_server::ActiveSessionRegistry::new(),
+                ),
+                on_device_paired: Some(on_device_paired),
                 certs_dir: paths.certs_dir.clone(),
                 qr_session: Arc::new(Mutex::new(None)),
                 auth_reject_limiter: Arc::new(Mutex::new(AuthRejectAuditLimiter::new())),
@@ -211,7 +236,6 @@ fn main() {
                 }
             }
 
-            let shared_settings = Arc::new(Mutex::new(settings.clone()));
             let mcp_deps = McpRuntimeDeps {
                 config: Arc::new(std::sync::RwLock::new(settings.mcp_server.clone())),
                 android_config,

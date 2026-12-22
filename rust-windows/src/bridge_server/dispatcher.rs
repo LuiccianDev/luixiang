@@ -88,6 +88,7 @@ pub(super) async fn process_inbound_message(
             mode: _,
             capabilities,
             pairing_session_id,
+            device_id: requested_device_id,
         } => {
             session.client_name = if client.trim().is_empty() {
                 "DeskDeck-Android".to_string()
@@ -134,20 +135,13 @@ pub(super) async fn process_inbound_message(
                 AndroidTransportMode::WifiLanWss => "wifi_wss",
                 AndroidTransportMode::BluetoothRfcomm => "bluetooth_rfcomm",
             };
-            let hello_ack = build_hello_ack(
+            let mut hello_ack = build_hello_ack(
                 &protocol_version,
                 &capabilities,
                 &cfg.capabilities,
                 bind_mode,
                 &style,
             );
-            session.hello_negotiated = true;
-            session.protocol_v12 = hello_ack.protocol_version == "1.2";
-            session.negotiated_caps = hello_ack.enabled_capabilities.iter().cloned().collect();
-
-            if let Ok(s) = serde_json::to_string(&hello_ack) {
-                outbound_json.push(s);
-            }
 
             let fp_prefix = match cfg.transport {
                 AndroidTransportMode::UsbAdbLoopback => Some("USB-ADB".to_string()),
@@ -163,23 +157,146 @@ pub(super) async fn process_inbound_message(
                 AndroidTransportMode::BluetoothRfcomm => Some("BT-RFCOMM".to_string()),
             };
 
-            // Record paired device presence
-            let device = PairedAndroidDeviceRecord {
-                id: format!(
-                    "dev-{}",
-                    session.client_name.to_ascii_lowercase().replace(' ', "-")
-                ),
-                name: session.client_name.clone(),
-                model: "Android".to_string(),
-                transport: cfg.transport,
-                protocol_version: hello_ack.protocol_version.clone(),
-                last_seen_iso: format!("{ts_ms}"),
-                fingerprint_prefix: fp_prefix,
-            };
-            deps.events
-                .emit_json("bridge:device_paired", serde_json::json!({ "device": device }));
+            let (resolved_device, minted_token): (PairedAndroidDeviceRecord, Option<String>) =
+                if let Some(auth_dev_id) = session.authenticated_device_id.clone() {
+                    // Authenticated via per-device token: verify the device still exists in paired_devices.
+                    let existing = cfg.paired_devices.iter().find(|d| d.id == auth_dev_id).cloned();
+                    let Some(mut record) = existing else {
+                        deps.record_audit(&auth_dev_id, "hello:device_revoked", AuditOutcome::Blocked);
+                        let req_id = if request_id.is_empty() {
+                            "hello".to_string()
+                        } else {
+                            request_id
+                        };
+                        push_ack(
+                            &mut outbound_json,
+                            BridgeAck::failure(req_id, "hello", "DEVICE_REVOKED", ts_ms),
+                        );
+                        return InboundProcessResult {
+                            outbound_json,
+                            interval_changed,
+                        };
+                    };
+                    record.name = session.client_name.clone();
+                    record.transport = cfg.transport;
+                    record.protocol_version = hello_ack.protocol_version.clone();
+                    record.last_seen_iso = format!("{ts_ms}");
+                    if fp_prefix.is_some() {
+                        record.fingerprint_prefix = fp_prefix;
+                    }
+                    (record, None)
+                } else if session.authenticated_via_bootstrap {
+                    // Authorized bootstrap pairing or one-time legacy upgrade: mint a per-device token.
+                    let sanitized_requested_id = requested_device_id
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|id| {
+                            !id.is_empty()
+                                && id.len() <= 64
+                                && id
+                                    .bytes()
+                                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+                        })
+                        .map(str::to_string);
+
+                    let device_id = match sanitized_requested_id {
+                        Some(req_id)
+                            if !cfg
+                                .paired_devices
+                                .iter()
+                                .any(|d| d.id == req_id && d.token_hash.is_some()) =>
+                        {
+                            req_id
+                        }
+                        _ => generate_unique_device_id(&session.client_name),
+                    };
+
+                    let mut token_hash = None;
+                    let mut token_created_at_iso = None;
+                    let mut provisioned_token = None;
+
+                    if let Some(hmac_key) = deps.resolve_hmac_key() {
+                        if let Ok(raw_token) = mint_device_token() {
+                            let digest = compute_device_token_hash(&hmac_key, &device_id, &raw_token);
+                            token_hash = Some(digest);
+                            token_created_at_iso = Some(format!("{ts_ms}"));
+                            provisioned_token = Some(raw_token.to_string());
+                        }
+                    }
+
+                    let record = PairedAndroidDeviceRecord {
+                        id: device_id.clone(),
+                        name: session.client_name.clone(),
+                        model: "Android".to_string(),
+                        transport: cfg.transport,
+                        protocol_version: hello_ack.protocol_version.clone(),
+                        last_seen_iso: format!("{ts_ms}"),
+                        fingerprint_prefix: fp_prefix,
+                        token_hash,
+                        token_created_at_iso,
+                    };
+
+                    session.authenticated_device_id = Some(device_id.clone());
+                    session.authenticated_via_bootstrap = false;
+                    deps.session_registry
+                        .bind_device(session.session_id, device_id);
+
+                    (record, provisioned_token)
+                } else {
+                    deps.record_audit(&session.client_name, "hello:unauthorized", AuditOutcome::Blocked);
+                    let req_id = if request_id.is_empty() {
+                        "hello".to_string()
+                    } else {
+                        request_id
+                    };
+                    push_ack(
+                        &mut outbound_json,
+                        BridgeAck::failure(req_id, "hello", "UNAUTHORIZED", ts_ms),
+                    );
+                    return InboundProcessResult {
+                        outbound_json,
+                        interval_changed,
+                    };
+                };
+
+            // Upsert device record in live runtime config and notify persistence callback.
+            {
+                let mut live_cfg = deps.config.write().await;
+                if let Some(slot) = live_cfg
+                    .paired_devices
+                    .iter_mut()
+                    .find(|d| d.id == resolved_device.id)
+                {
+                    *slot = resolved_device.clone();
+                } else {
+                    live_cfg.paired_devices.insert(0, resolved_device.clone());
+                }
+            }
+            if let Some(cb) = deps.on_device_paired.as_ref() {
+                cb(resolved_device.clone());
+            }
+
+            hello_ack.device_id = Some(resolved_device.id.clone());
+            hello_ack.device_token = minted_token;
+
+            session.hello_negotiated = true;
+            session.protocol_v12 = hello_ack.protocol_version == "1.2";
+            session.negotiated_caps = hello_ack.enabled_capabilities.iter().cloned().collect();
+
+            if let Ok(s) = serde_json::to_string(&hello_ack) {
+                outbound_json.push(s);
+            }
+
+            deps.events.emit_json(
+                "bridge:device_paired",
+                serde_json::json!({ "device": resolved_device.without_token_hash() }),
+            );
+            deps.events.emit_json(
+                "bridge:device_presence",
+                serde_json::json!({ "deviceId": resolved_device.id, "connected": true }),
+            );
             deps.record_audit(
-                &session.client_name,
+                &resolved_device.id,
                 &format!("hello:v{}", hello_ack.protocol_version),
                 AuditOutcome::Ok,
             );

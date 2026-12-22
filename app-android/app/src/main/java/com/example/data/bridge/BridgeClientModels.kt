@@ -30,8 +30,12 @@ sealed class BridgeIncomingEvent {
         val protocolVersion: String?,
         val bindMode: String?,
         val notchStyle: String? = null,
-        val enabledCapabilities: List<String> = emptyList()
+        val enabledCapabilities: List<String> = emptyList(),
+        val deviceId: String? = null,
+        val deviceToken: String? = null
     ) : BridgeIncomingEvent()
+
+    data class SessionRevoked(val reason: String) : BridgeIncomingEvent()
 
     data class CommandAck(val ack: BridgeCommandAck) : BridgeIncomingEvent()
 

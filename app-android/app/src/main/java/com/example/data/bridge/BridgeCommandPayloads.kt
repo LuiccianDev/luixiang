@@ -32,6 +32,10 @@ internal object BridgeCommandPayloads {
         .put("mode", config.mode.name)
         .put("capabilities", JSONArray(BridgeCapabilities.allV12))
         .apply {
+            val deviceId = config.deviceId.trim()
+            if (deviceId.isNotEmpty()) {
+                put("deviceId", deviceId)
+            }
             if (config.mode == com.example.data.model.ConnectionMode.WIFI_LAN) {
                 val sessionId = config.pairingSessionId.trim()
                 if (sessionId.isNotEmpty()) {

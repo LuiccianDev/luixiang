@@ -76,6 +76,7 @@ class DeskDeckClient internal constructor(
 
     companion object {
         const val PROTOCOL_VERSION = "1.2"
+        const val WS_CLOSE_DEVICE_REVOKED: Short = 4001
         private const val INITIAL_BACKOFF_MS = 1_500L
         private const val MAX_BACKOFF_MS = 15_000L
         private const val WS_PING_INTERVAL_MS = 15_000L
@@ -206,6 +207,17 @@ class DeskDeckClient internal constructor(
                         onTextMessage(frame.readText())
                     }
                 }
+                val reason = runCatching { closeReason.await() }.getOrNull()
+                if (reason != null &&
+                    (reason.code == WS_CLOSE_DEVICE_REVOKED ||
+                        reason.message.equals("device_revoked", ignoreCase = true))
+                ) {
+                    val revokedReason = reason.message.ifBlank { "device_revoked" }
+                    if (sessionRevokedReason == null) {
+                        sessionRevokedReason = revokedReason
+                        _incomingEvents.tryEmit(BridgeIncomingEvent.SessionRevoked(revokedReason))
+                    }
+                }
             } finally {
                 if (activeSession === this) {
                     activeSession = null
@@ -228,6 +240,9 @@ class DeskDeckClient internal constructor(
 
     @Volatile
     private var connectionGeneration: Long = 0L
+
+    @Volatile
+    private var sessionRevokedReason: String? = null
 
     private var connectionLoopJob: Job? = null
 
@@ -273,13 +288,14 @@ class DeskDeckClient internal constructor(
         closeActiveSessionAsync()
 
         userRequestedDisconnect = false
+        sessionRevokedReason = null
         currentConfig = config
         reconnectStrategy.reset()
         _reconnectAttempt.value = 0
         _reconnectState.value = ReconnectState()
 
         connectionLoopJob = scope.launch {
-            runConnectionLoop(config, generation)
+            runConnectionLoop(generation)
         }
     }
 
@@ -288,9 +304,11 @@ class DeskDeckClient internal constructor(
         connect(currentConfig)
     }
 
-    private suspend fun runConnectionLoop(config: BridgeConfig, generation: Long) {
+    private suspend fun runConnectionLoop(generation: Long) {
         var attempt = 0
         while (scope.isActive && !userRequestedDisconnect && generation == connectionGeneration) {
+            val config = currentConfig
+            sessionRevokedReason = null
             val isBt = config.mode == ConnectionMode.BLUETOOTH_RFCOMM
             val endpointLabel = if (isBt) {
                 config.bluetoothDeviceName.trim().ifEmpty { config.bluetoothDeviceAddress.trim() }
@@ -341,7 +359,13 @@ class DeskDeckClient internal constructor(
                 if (userRequestedDisconnect || generation != connectionGeneration) {
                     break
                 }
-                failureSummary = "Connection closed by host"
+                val revoked = sessionRevokedReason
+                if (revoked != null) {
+                    authRejected = true
+                    failureSummary = "Device access revoked by PC ($revoked). Pair again to reconnect."
+                } else {
+                    failureSummary = "Connection closed by host"
+                }
                 _status.value = ConnectionStatus.ERROR
                 _lastStatusMessage.value = failureSummary
             } catch (ce: CancellationException) {
@@ -675,6 +699,27 @@ class DeskDeckClient internal constructor(
         parsed.negotiatedProtocolVersion?.let { _negotiatedProtocolVersion.value = it }
         parsed.resolvedCapabilities?.let { _enabledCapabilities.value = it }
         parsed.lastCommandAck?.let { _lastCommandAck.value = it }
-        parsed.events.forEach { _incomingEvents.tryEmit(it) }
+        parsed.events.forEach { event ->
+            when (event) {
+                is BridgeIncomingEvent.HelloAck -> {
+                    val provisionedToken = event.deviceToken?.trim().orEmpty()
+                    if (provisionedToken.isNotEmpty()) {
+                        val provisionedId = event.deviceId?.trim().orEmpty()
+                        currentConfig = currentConfig.copy(
+                            authToken = provisionedToken,
+                            deviceId = provisionedId.ifEmpty { currentConfig.deviceId },
+                            pairingSessionId = ""
+                        )
+                    }
+                }
+
+                is BridgeIncomingEvent.SessionRevoked -> {
+                    sessionRevokedReason = event.reason.ifBlank { "device_revoked" }
+                }
+
+                else -> Unit
+            }
+            _incomingEvents.tryEmit(event)
+        }
     }
 }

@@ -28,9 +28,12 @@ use tower::ServiceExt as _;
 use zeroize::Zeroizing;
 
 use crate::android_bridge::{
-    build_hello_ack, normalize_power_profile, query_contains_token_param, validate_bridge_request,
+    build_hello_ack, compute_device_token_hash, derive_fallback_hmac_key,
+    generate_unique_device_id, mint_device_token, normalize_power_profile,
+    query_contains_token_param, validate_bridge_transport_and_extract_bearer, verify_device_token,
     ActiveQrSession, AndroidBridgeConfig, AndroidTransportMode, BluetoothAdapterStatusDto,
     BridgeAck, BridgeGuardError, BridgeInboundMessage, PairRequest, QrPairingSessionDto,
+    DEVICE_TOKEN_PREFIX,
 };
 use crate::bridge_mdns::{
     detect_lan_host_hint, detect_primary_lan_ipv4, local_mdns_hostname, MdnsAdvertiserHandle,
@@ -71,10 +74,13 @@ mod tests;
 
 pub use auth::AuthRejectAuditLimiter;
 pub use bt_rfcomm::{query_local_bluetooth_adapter, BtRfcommListenerHandle};
-pub use deps::{BridgeRuntimeDeps, PomodoroStateSnapshot, TlsConnectionTag};
+pub use deps::{ActiveSessionRegistry, BridgeRuntimeDeps, PomodoroStateSnapshot, TlsConnectionTag};
 pub use manager::BridgeServerManager;
 
-use auth::{authorize_http_request, guard_error_response, BridgeErrorBody};
+use auth::{
+    authenticate_bearer_token, authorize_http_request, guard_error_response, BridgeAuthContext,
+    BridgeErrorBody,
+};
 use dispatcher::process_inbound_message;
 use gate::{push_ack, queue_critical_notch_gate};
 use http_routes::{

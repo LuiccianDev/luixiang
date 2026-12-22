@@ -100,6 +100,7 @@ data class BridgeConfig(
     val mode: ConnectionMode = ConnectionMode.USB_ADB,
     val pcName: String = "LUIXIANG-PC",
     val authToken: String = "",
+    val deviceId: String = "",
     val certSha256: String = "",
     val pairingSessionId: String = "",
     val bluetoothDeviceAddress: String = "",

@@ -41,6 +41,9 @@
             last_now_playing: Arc::new(RwLock::new(None)),
             events: events.clone(),
             token_reader: Arc::new(move || Some(Zeroizing::new(tok.clone()))),
+            hmac_key_reader: Arc::new(|| Some(Zeroizing::new(b"test-master-hmac-key-32-bytes!!!".to_vec()))),
+            session_registry: Arc::new(ActiveSessionRegistry::new()),
+            on_device_paired: None,
             certs_dir: dir.join("certs"),
             qr_session: Arc::new(Mutex::new(None)),
             auth_reject_limiter: Arc::new(Mutex::new(AuthRejectAuditLimiter::new())),
@@ -1184,7 +1187,7 @@
         let (deps, events) = make_test_deps(&dir, "bright-token");
         assert!(!deps.media_service.is_live());
 
-        let mut session = WsClientSessionState::new();
+        let mut session = WsClientSessionState::new(1, &BridgeAuthContext::BootstrapToken);
         session.hello_negotiated = true;
         let res1 = process_inbound_message(
             &deps,
@@ -1224,7 +1227,7 @@
         let dir = std::env::temp_dir().join(format!("luixiang-nohello-{}", unix_timestamp_ms()));
         let _ = std::fs::create_dir_all(&dir);
         let (deps, events) = make_test_deps(&dir, "nohello-token");
-        let mut session = WsClientSessionState::new();
+        let mut session = WsClientSessionState::new(1, &BridgeAuthContext::BootstrapToken);
         assert!(!session.hello_negotiated);
 
         let frames = vec![
@@ -1288,7 +1291,7 @@
             cfg.capabilities.insert("notch_controls".to_string(), false);
         }
 
-        let mut session = WsClientSessionState::new();
+        let mut session = WsClientSessionState::new(1, &BridgeAuthContext::BootstrapToken);
         let _ = process_inbound_message(
             &deps,
             &mut session,
@@ -1299,6 +1302,7 @@
                 mode: "usb".to_string(),
                 capabilities: vec!["notch_controls".to_string()],
                 pairing_session_id: None,
+                device_id: None,
             },
         )
         .await;
@@ -1394,5 +1398,263 @@
                 .any(|r| r.action == "auth_rejected:Unauthorized (+597 suppressed)"),
             "Coalesced count should be reported on next window"
         );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn offline_config_tampering_cannot_forge_per_device_token_hash() {
+        let host_hmac_key = b"dpapi-protected-master-hmac-key!";
+        let attacker_hmac_key = b"offline-attacker-guessed-key!!!!";
+        let raw_token = mint_device_token().expect("mint token");
+        assert!(raw_token.starts_with(DEVICE_TOKEN_PREFIX));
+
+        let valid_hash = compute_device_token_hash(host_hmac_key, "dev-pixel-1", &raw_token);
+        let forged_hash = compute_device_token_hash(attacker_hmac_key, "dev-pixel-1", &raw_token);
+        assert_ne!(valid_hash, forged_hash);
+
+        let record = PairedAndroidDeviceRecord {
+            id: "dev-pixel-1".to_string(),
+            name: "Pixel".to_string(),
+            model: "Android".to_string(),
+            transport: AndroidTransportMode::UsbAdbLoopback,
+            protocol_version: "1.2".to_string(),
+            last_seen_iso: "1".to_string(),
+            fingerprint_prefix: Some("USB-ADB".to_string()),
+            token_hash: Some(valid_hash.clone()),
+            token_created_at_iso: Some("1".to_string()),
+        };
+
+        // Valid token matches its paired device in constant time
+        assert_eq!(
+            verify_device_token(host_hmac_key, &[record.clone()], &raw_token),
+            Some("dev-pixel-1".to_string())
+        );
+
+        // Wrong token rejected
+        assert_eq!(
+            verify_device_token(host_hmac_key, &[record.clone()], "lxdev_wrong_token"),
+            None
+        );
+
+        // Hash forged with a different HMAC key rejected
+        let mut forged_record = record.clone();
+        forged_record.token_hash = Some(forged_hash);
+        assert_eq!(
+            verify_device_token(host_hmac_key, &[forged_record], &raw_token),
+            None
+        );
+
+        // Hash copied to a different device_id rejected (bound to device_id)
+        let mut transplanted = record.clone();
+        transplanted.id = "dev-tablet-2".to_string();
+        assert_eq!(
+            verify_device_token(host_hmac_key, &[transplanted], &raw_token),
+            None
+        );
+
+        // Serialized config never contains plaintext token; IPC copy strips token_hash too
+        let mut cfg = PersistedAndroidBridgeConfig::default();
+        cfg.paired_devices.push(record);
+        let disk_json = serde_json::to_string(&cfg).expect("serialize disk config");
+        assert!(!disk_json.contains(raw_token.as_str()));
+        assert!(disk_json.contains(&valid_hash));
+
+        let ipc_json = serde_json::to_string(&cfg.sanitized_for_ipc()).expect("serialize ipc config");
+        assert!(!ipc_json.contains(raw_token.as_str()));
+        assert!(!ipc_json.contains(&valid_hash));
+    }
+
+    #[test]
+    fn per_device_token_revocation_closes_target_ws_immediately_and_keeps_sibling_connected() {
+        let dir = std::env::temp_dir().join(format!("luixiang-revoke-ws-{}", unix_timestamp_ms()));
+        let _ = std::fs::create_dir_all(&dir);
+        let (deps, events) = make_test_deps(&dir, "bootstrap-secret-token");
+        let mgr = BridgeServerManager::new(deps.clone()).expect("manager");
+
+        let mut cfg = PersistedAndroidBridgeConfig::default();
+        cfg.enabled = true;
+        cfg.transport = AndroidTransportMode::UsbAdbLoopback;
+        cfg.port = 0;
+        mgr.reconcile(&cfg, "notch").expect("reconcile usb");
+        assert!(mgr.is_listening());
+        let port = mgr.bound_port().expect("bound port");
+        let addr: std::net::SocketAddr = format!("127.0.0.1:{port}").parse().unwrap();
+
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+
+        rt.block_on(async {
+            // 1. Pair Device A and Device B via bootstrap token -> receive unique per-device tokens
+            let mut boot_a = connect_loopback_ws(addr, "bootstrap-secret-token").await;
+            boot_a
+                .send(tokio_tungstenite::tungstenite::Message::Text(
+                    r#"{"type":"hello","requestId":"pair-a","client":"Pixel-A","protocolVersion":"1.2","mode":"USB_ADB","capabilities":["system_stats","notch_controls"]}"#.to_string(),
+                ))
+                .await
+                .unwrap();
+            let ack_a: serde_json::Value = serde_json::from_str(&recv_ws_text(&mut boot_a).await).unwrap();
+            let dev_a_id = ack_a["deviceId"].as_str().expect("dev A id").to_string();
+            let dev_a_tok = ack_a["deviceToken"].as_str().expect("dev A token").to_string();
+            assert!(dev_a_tok.starts_with(DEVICE_TOKEN_PREFIX));
+            let _ = boot_a.close(None).await;
+
+            let mut boot_b = connect_loopback_ws(addr, "bootstrap-secret-token").await;
+            boot_b
+                .send(tokio_tungstenite::tungstenite::Message::Text(
+                    r#"{"type":"hello","requestId":"pair-b","client":"Tablet-B","protocolVersion":"1.2","mode":"USB_ADB","capabilities":["system_stats","notch_controls"]}"#.to_string(),
+                ))
+                .await
+                .unwrap();
+            let ack_b: serde_json::Value = serde_json::from_str(&recv_ws_text(&mut boot_b).await).unwrap();
+            let dev_b_id = ack_b["deviceId"].as_str().expect("dev B id").to_string();
+            let dev_b_tok = ack_b["deviceToken"].as_str().expect("dev B token").to_string();
+            assert!(dev_b_tok.starts_with(DEVICE_TOKEN_PREFIX));
+            assert_ne!(dev_a_id, dev_b_id);
+            assert_ne!(dev_a_tok, dev_b_tok);
+            let _ = boot_b.close(None).await;
+
+            // Wait briefly for bootstrap sessions to unregister
+            for _ in 0..20 {
+                if mgr.active_clients() == 0 {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(25)).await;
+            }
+
+            // 2. Reconnect both devices using their own per-device tokens
+            let mut ws_a = connect_loopback_ws(addr, &dev_a_tok).await;
+            ws_a.send(tokio_tungstenite::tungstenite::Message::Text(
+                format!(r#"{{"type":"hello","requestId":"re-a","client":"Pixel-A","deviceId":"{dev_a_id}","protocolVersion":"1.2","mode":"USB_ADB","capabilities":["notch_controls"]}}"#),
+            ))
+            .await
+            .unwrap();
+            let re_ack_a: serde_json::Value = serde_json::from_str(&recv_ws_text(&mut ws_a).await).unwrap();
+            assert_eq!(re_ack_a["deviceId"], dev_a_id);
+            assert!(re_ack_a.get("deviceToken").is_none(), "Reconnect must not re-mint device token");
+            let _ = recv_ws_text(&mut ws_a).await; // hello ack
+
+            let mut ws_b = connect_loopback_ws(addr, &dev_b_tok).await;
+            ws_b.send(tokio_tungstenite::tungstenite::Message::Text(
+                format!(r#"{{"type":"hello","requestId":"re-b","client":"Tablet-B","deviceId":"{dev_b_id}","protocolVersion":"1.2","mode":"USB_ADB","capabilities":["notch_controls"]}}"#),
+            ))
+            .await
+            .unwrap();
+            let re_ack_b: serde_json::Value = serde_json::from_str(&recv_ws_text(&mut ws_b).await).unwrap();
+            assert_eq!(re_ack_b["deviceId"], dev_b_id);
+            assert!(re_ack_b.get("deviceToken").is_none());
+            let _ = recv_ws_text(&mut ws_b).await; // hello ack
+
+            assert_eq!(mgr.active_clients(), 2);
+
+            // 3. Revoke Device A (remove from paired_devices, reconcile unchanged transport/port, disconnect_device)
+            let mut next_cfg = deps.config.read().await.clone();
+            next_cfg.paired_devices.retain(|d| d.id != dev_a_id);
+            mgr.reconcile(&next_cfg, "notch").expect("reconcile after revoke");
+            let closed_count = mgr.disconnect_device(&dev_a_id);
+            assert_eq!(closed_count, 1, "Device A live session must be signaled immediately");
+
+            // Device A socket must close within 1 second
+            let close_frame = tokio::time::timeout(Duration::from_secs(1), ws_a.next())
+                .await
+                .expect("Device A must close within 1s");
+            match close_frame {
+                Some(Ok(tokio_tungstenite::tungstenite::Message::Close(Some(cf)))) => {
+                    assert_eq!(u16::from(cf.code), 4001);
+                    assert_eq!(cf.reason, "device_revoked");
+                }
+                None | Some(Ok(tokio_tungstenite::tungstenite::Message::Close(None))) => {}
+                other => panic!("Expected Close frame for revoked Device A, got: {other:?}"),
+            }
+
+            // Wait briefly for ClientCountGuard drop to decrement active_clients to 1
+            for _ in 0..20 {
+                if mgr.active_clients() == 1 {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(25)).await;
+            }
+            assert_eq!(mgr.active_clients(), 1, "Only Device B should remain active");
+            assert!(mgr.is_listening(), "Listener must stay alive without restarting");
+            assert_eq!(mgr.bound_port(), Some(port));
+
+            // 4. Revoked Device A is rejected with HTTP 401 on /api/health, /api/shelf/push, and /ws
+            let r_health = send_raw_http(
+                addr,
+                &format!("GET /api/health HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nAuthorization: Bearer {dev_a_tok}\r\nConnection: close\r\n\r\n"),
+            )
+            .await;
+            assert!(r_health.contains("401") && r_health.contains("Unauthorized"));
+
+            let shelf_body = r#"{"requestId":"sh-1","kind":"text","title":"T","content":"blocked"}"#;
+            let r_shelf = send_raw_http(
+                addr,
+                &format!(
+                    "POST /api/shelf/push HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nAuthorization: Bearer {dev_a_tok}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{shelf_body}",
+                    shelf_body.len()
+                ),
+            )
+            .await;
+            assert!(r_shelf.contains("401") && r_shelf.contains("Unauthorized"));
+
+            let ws_req = tokio_tungstenite::tungstenite::http::Request::builder()
+                .uri(format!("ws://127.0.0.1:{port}/ws"))
+                .header("Host", format!("127.0.0.1:{port}"))
+                .header("Authorization", format!("Bearer {dev_a_tok}"))
+                .header("Connection", "Upgrade")
+                .header("Upgrade", "websocket")
+                .header("Sec-WebSocket-Version", "13")
+                .header("Sec-WebSocket-Key", tokio_tungstenite::tungstenite::handshake::client::generate_key())
+                .body(())
+                .unwrap();
+            let ws_err = tokio_tungstenite::connect_async(ws_req)
+                .await
+                .expect_err("Revoked device WS upgrade must be rejected");
+            assert!(ws_err.to_string().contains("401"));
+
+            // 5. Sibling Device B stays connected and continues sending commands
+            ws_b.send(tokio_tungstenite::tungstenite::Message::Text(
+                r#"{"type":"shelf_push","requestId":"sh-b1","kind":"text","title":"From B","content":"still alive"}"#.to_string(),
+            ))
+            .await
+            .unwrap();
+            let ack_b_cmd: serde_json::Value = serde_json::from_str(&recv_ws_text(&mut ws_b).await).unwrap();
+            assert_eq!(ack_b_cmd["ok"], true);
+            assert_eq!(ack_b_cmd["commandType"], "shelf_push");
+
+            let r_health_b = send_raw_http(
+                addr,
+                &format!("GET /api/health HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nAuthorization: Bearer {dev_b_tok}\r\nConnection: close\r\n\r\n"),
+            )
+            .await;
+            assert!(r_health_b.contains("200"));
+
+            // 6. Verify zero-payload audit events recorded (and zero plaintext tokens in audit/events)
+            let audit_rows = deps.db.lock().unwrap().list_audit("all", "all", 100).unwrap();
+            assert!(
+                audit_rows.iter().any(|r| r.client == dev_a_id && r.action == "device_revoked"),
+                "device_revoked audit entry must be recorded"
+            );
+            assert!(
+                audit_rows.iter().any(|r| r.action.contains("RevokedOrUnknownDeviceToken")),
+                "Revoked token reconnect rejection must be audited"
+            );
+            for row in &audit_rows {
+                assert!(!row.action.contains(&dev_a_tok));
+                assert!(!row.client.contains(&dev_a_tok));
+                assert!(!row.action.contains(&dev_b_tok));
+            }
+
+            let emitted = events.0.lock().unwrap();
+            for (_, payload) in emitted.iter() {
+                let s = payload.to_string();
+                assert!(!s.contains(&dev_a_tok), "Plaintext token must never appear in IPC events");
+                assert!(!s.contains(&dev_b_tok), "Plaintext token must never appear in IPC events");
+                assert!(!s.contains("tokenHash"), "Token hash must be stripped from IPC events");
+            }
+        });
+
+        mgr.shutdown();
         let _ = std::fs::remove_dir_all(&dir);
     }
