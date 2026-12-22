@@ -54,8 +54,8 @@ use crate::storage::{
     StoredShelfItem, StoredTodo, MAX_NOTIFICATIONS_ROWS,
 };
 use crate::vault::{
-    self, HelloAvailabilityData, HelloVerifyData, VaultError, VaultPromptStoreData,
-    VaultRevokeData, VaultStatusData, VaultVerifyGeminiData,
+    self, HelloAvailabilityData, HelloUnlockLease, HelloVerifyData, VaultError,
+    VaultPromptStoreData, VaultRevokeData, VaultStatusData, VaultVerifyGeminiData,
 };
 
 #[derive(Debug, Clone, Serialize)]
@@ -116,6 +116,8 @@ static SHELF_SEQ: AtomicU64 = AtomicU64::new(1);
 pub struct AppRuntimeState {
     pub paths: StoragePaths,
     pub settings: Arc<Mutex<AppPersistedSettings>>,
+    pub settings_policy_write_lock: Arc<Mutex<()>>,
+    pub hello_unlock_lease: Arc<HelloUnlockLease>,
     pub db: Arc<Mutex<LocalDatabase>>,
     pub approval: Arc<ApprovalCoordinator>,
     pub auto_deny_on_session_lock: Arc<AtomicBool>,
@@ -166,6 +168,13 @@ fn read_require_windows_hello(settings: &Mutex<AppPersistedSettings>) -> bool {
     settings
         .lock()
         .map(|s| s.vault_policy.require_windows_hello)
+        .unwrap_or(true)
+}
+
+fn read_protect_clipboard(settings: &Mutex<AppPersistedSettings>) -> bool {
+    settings
+        .lock()
+        .map(|s| s.face_id_hello_config.protect_clipboard)
         .unwrap_or(true)
 }
 

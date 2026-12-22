@@ -29,6 +29,7 @@ use luixiang_desktop_notch::ipc::{
 use luixiang_desktop_notch::mcp_runtime::{default_plugins, McpRuntimeDeps, McpServerManager};
 use luixiang_desktop_notch::media_service::MediaServiceHandle;
 use luixiang_desktop_notch::storage::{AppPersistedSettings, LocalDatabase, StoragePaths};
+use luixiang_desktop_notch::vault::HelloUnlockLease;
 
 struct TauriBridgeEventSink(tauri::AppHandle);
 
@@ -145,6 +146,7 @@ fn main() {
     let approval = Arc::new(ApprovalCoordinator::new());
     let auto_deny_on_session_lock =
         Arc::new(AtomicBool::new(settings.mcp_server.auto_deny_on_session_lock));
+    let hello_unlock_lease = Arc::new(HelloUnlockLease::new());
     let (android_outbound_tx, _) = broadcast::channel::<String>(64);
 
     let run_res = tauri::Builder::default()
@@ -157,6 +159,7 @@ fn main() {
                 Arc::clone(&auto_deny_on_session_lock),
                 android_outbound_tx.clone(),
                 Arc::clone(&db),
+                Arc::clone(&hello_unlock_lease),
             );
 
             let prev_cpu: Arc<Mutex<Option<CpuTimesSample>>> = Arc::new(Mutex::new(None));
@@ -354,6 +357,8 @@ fn main() {
             app.manage(AppRuntimeState {
                 paths,
                 settings: shared_settings,
+                settings_policy_write_lock: Arc::new(Mutex::new(())),
+                hello_unlock_lease,
                 db,
                 approval,
                 auto_deny_on_session_lock,

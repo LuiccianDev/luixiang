@@ -105,6 +105,8 @@
         ));
         let paths = StoragePaths::in_directory(&dir);
         let settings = Mutex::new(AppPersistedSettings::default());
+        let policy_lock = Mutex::new(());
+        let lease = HelloUnlockLease::new();
         assert!(settings.lock().unwrap().vault_policy.require_windows_hello);
 
         let disable_patch = serde_json::json!({
@@ -114,6 +116,8 @@
         // 1. Cancelled / failed Windows Hello blocks downgrading require_windows_hello
         let rejected = apply_settings_patch_with_hello_gate(
             &settings,
+            &policy_lock,
+            &lease,
             &paths,
             disable_patch.clone(),
             |_| Err(VaultError::hello_cancelled("User cancelled Windows Hello")),
@@ -131,6 +135,8 @@
         // 2. Verified Windows Hello allows downgrading require_windows_hello
         let allowed = apply_settings_patch_with_hello_gate(
             &settings,
+            &policy_lock,
+            &lease,
             &paths,
             disable_patch,
             |_| {

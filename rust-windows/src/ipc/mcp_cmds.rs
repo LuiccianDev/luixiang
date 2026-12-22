@@ -337,6 +337,7 @@ pub async fn agent_resolve_prompt(
 ) -> Result<IpcEnvelope<AgentResolvedData>, String> {
     let approval = Arc::clone(&state.approval);
     let auto_deny = Arc::clone(&state.auto_deny_on_session_lock);
+    let hello_unlock_lease = Arc::clone(&state.hello_unlock_lease);
     let android_outbound_tx = state.android_outbound_tx.clone();
     let db = Arc::clone(&state.db);
 
@@ -346,6 +347,7 @@ pub async fn agent_resolve_prompt(
         if decision == "lock_session" {
             let auto_deny_val = auto_deny.load(Ordering::Acquire);
             if !auto_deny_val {
+                hello_unlock_lease.revoke();
                 approval.clear_always_allowed();
                 return IpcEnvelope::err(
                     "INVALID_PAYLOAD",
@@ -365,6 +367,7 @@ pub async fn agent_resolve_prompt(
                 &sink,
                 Some(&android_outbound_tx),
                 &db,
+                Some(&hello_unlock_lease),
             );
             return IpcEnvelope::ok(AgentResolvedData {
                 request_id,

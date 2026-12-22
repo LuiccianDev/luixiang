@@ -23,6 +23,7 @@ use crate::command_bus::{
 };
 use crate::hotkeys::{NotchQuickActionId, QuickActionShortcutMap};
 use crate::storage::{unix_timestamp_ms, LocalDatabase};
+use crate::vault::HelloUnlockLease;
 
 /// Logical viewport-relative bounding rectangle (CSS / DIP pixels) of an interactive UI surface.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
@@ -1620,16 +1621,21 @@ impl RuntimeEventSink for TauriWindowEventSink {
     }
 }
 
-/// Handles `WTS_SESSION_LOCK` (`Win+L`): clears session `AlwaysAllow` grants, resolves any
-/// pending approval as `LockedOut` in < 1s, notifies Notch + DeskDeck Android, and records
-/// a zero-payload `Blocked` audit row (`MCP-07`).
+/// Handles `WTS_SESSION_LOCK` (`Win+L`): immediately revokes any active Windows Hello unlock
+/// lease, clears session `AlwaysAllow` grants, resolves any pending approval as `LockedOut`
+/// in < 1s, notifies Notch + DeskDeck Android, and records a zero-payload `Blocked` audit row (`MCP-07`).
 pub fn handle_workstation_session_lock(
     approval: &ApprovalCoordinator,
     auto_deny_on_lock: bool,
     events: &dyn RuntimeEventSink,
     android_outbound_tx: Option<&tokio::sync::broadcast::Sender<String>>,
     db: &Mutex<LocalDatabase>,
+    hello_unlock_lease: Option<&HelloUnlockLease>,
 ) {
+    if let Some(lease) = hello_unlock_lease {
+        lease.revoke();
+    }
+
     if !auto_deny_on_lock {
         approval.clear_always_allowed();
         events.emit_json("notch:session_locked", serde_json::json!({ "locked": true }));
@@ -1661,6 +1667,7 @@ struct HotkeyThreadContext {
     android_outbound_tx: tokio::sync::broadcast::Sender<String>,
     pending_sync: Arc<Mutex<Option<SyncHotkeysRequest>>>,
     db: Arc<Mutex<LocalDatabase>>,
+    hello_unlock_lease: Arc<HelloUnlockLease>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -1881,6 +1888,7 @@ unsafe extern "system" fn hotkey_wnd_proc(
                         &*ctx.events,
                         Some(&ctx.android_outbound_tx),
                         &ctx.db,
+                        Some(&ctx.hello_unlock_lease),
                     );
                 }
             }
@@ -1925,6 +1933,7 @@ pub fn spawn_hotkey_and_session_thread(
     auto_deny_on_lock: Arc<AtomicBool>,
     android_outbound_tx: tokio::sync::broadcast::Sender<String>,
     db: Arc<Mutex<LocalDatabase>>,
+    hello_unlock_lease: Arc<HelloUnlockLease>,
 ) -> HotkeyThreadHandle {
     let msg_hwnd = Arc::new(AtomicIsize::new(0));
     let pending_sync: Arc<Mutex<Option<SyncHotkeysRequest>>> = Arc::new(Mutex::new(None));
@@ -1943,6 +1952,7 @@ pub fn spawn_hotkey_and_session_thread(
             android_outbound_tx,
             pending_sync: Arc::clone(&pending_sync_bg),
             db,
+            hello_unlock_lease,
         });
 
         let _ = thread::Builder::new()
@@ -2150,9 +2160,24 @@ mod tests {
         let (android_tx, mut android_rx) = tokio::sync::broadcast::channel(16);
         let events = TestSink(Mutex::new(Vec::new()));
 
+        let lease = HelloUnlockLease::new();
+        lease.grant_for_minutes(5);
+        assert!(lease.is_unlocked());
+
         let started = std::time::Instant::now();
-        handle_workstation_session_lock(&approval, true, &events, Some(&android_tx), &db);
+        handle_workstation_session_lock(
+            &approval,
+            true,
+            &events,
+            Some(&android_tx),
+            &db,
+            Some(&lease),
+        );
         assert!(started.elapsed() < Duration::from_secs(1));
+        assert!(
+            !lease.is_unlocked(),
+            "WTS_SESSION_LOCK must immediately revoke the backend Windows Hello unlock lease"
+        );
 
         let outcome = rx.await.expect("waiting tool call cancelled");
         assert_eq!(outcome.state, crate::command_bus::ApprovalState::LockedOut);
