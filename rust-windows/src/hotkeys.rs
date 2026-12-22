@@ -1,7 +1,7 @@
 //! Customizable Click-to-Record Quick Action Shortcuts (`RegisterHotKey` / `WH_KEYBOARD_LL` bridge).
 //!
 //! Supports `Ctrl`, `Alt`, `Ctrl+Shift`, and `Alt+Shift` + any letter (`A-Z`) or digit (`0-9`)
-//! with automatic collision-free swap across all 7 notch quick actions.
+//! with automatic collision-free swap across all 6 active notch quick actions.
 
 use serde::{Deserialize, Serialize};
 
@@ -21,20 +21,17 @@ pub enum NotchQuickActionId {
     ToggleExpand = 3,
     /// Play or pause active music (`Alt+P` default)
     PlayPause = 4,
-    /// Deploy concentric Action Ring (`Alt+R` default)
-    OpenRing = 5,
     /// Start AI voice dictation (`Alt+D` default)
     StartDictation = 6,
     /// Show or hide visual Clipboard Strip (`Ctrl+Shift+V` default)
     ToggleClipboard = 7,
 }
 
-pub const ALL_QUICK_ACTIONS: [NotchQuickActionId; 7] = [
+pub const ALL_QUICK_ACTIONS: [NotchQuickActionId; 6] = [
     NotchQuickActionId::CameraVoice,
     NotchQuickActionId::OpenCamera,
     NotchQuickActionId::ToggleExpand,
     NotchQuickActionId::PlayPause,
-    NotchQuickActionId::OpenRing,
     NotchQuickActionId::StartDictation,
     NotchQuickActionId::ToggleClipboard,
 ];
@@ -53,7 +50,6 @@ pub struct QuickActionShortcutMap {
     pub open_camera: String,
     pub toggle_expand: String,
     pub play_pause: String,
-    pub open_ring: String,
     pub start_dictation: String,
     pub toggle_clipboard: String,
 }
@@ -65,7 +61,6 @@ impl Default for QuickActionShortcutMap {
             open_camera: "Alt+F".to_string(),
             toggle_expand: "Alt+N".to_string(),
             play_pause: "Alt+P".to_string(),
-            open_ring: "Alt+R".to_string(),
             start_dictation: "Alt+D".to_string(),
             toggle_clipboard: "Ctrl+Shift+V".to_string(),
         }
@@ -79,7 +74,6 @@ impl QuickActionShortcutMap {
             NotchQuickActionId::OpenCamera => &self.open_camera,
             NotchQuickActionId::ToggleExpand => &self.toggle_expand,
             NotchQuickActionId::PlayPause => &self.play_pause,
-            NotchQuickActionId::OpenRing => &self.open_ring,
             NotchQuickActionId::StartDictation => &self.start_dictation,
             NotchQuickActionId::ToggleClipboard => &self.toggle_clipboard,
         }
@@ -91,7 +85,6 @@ impl QuickActionShortcutMap {
             NotchQuickActionId::OpenCamera => self.open_camera = combo,
             NotchQuickActionId::ToggleExpand => self.toggle_expand = combo,
             NotchQuickActionId::PlayPause => self.play_pause = combo,
-            NotchQuickActionId::OpenRing => self.open_ring = combo,
             NotchQuickActionId::StartDictation => self.start_dictation = combo,
             NotchQuickActionId::ToggleClipboard => self.toggle_clipboard = combo,
         }
@@ -120,7 +113,7 @@ impl QuickActionShortcutMap {
         swapped_with
     }
 
-    /// Exports all 7 quick actions as Win32 `RegisterHotKey` parameter structs.
+    /// Exports all 6 active quick actions as Win32 `RegisterHotKey` parameter structs.
     pub fn to_win32_bindings(&self) -> Vec<Win32HotKeyBinding> {
         ALL_QUICK_ACTIONS
             .iter()
@@ -193,4 +186,46 @@ pub fn parse_win32_hotkey(id: i32, raw: &str) -> Option<Win32HotKeyBinding> {
         modifiers,
         vk_code: ch as u32,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn shortcut_map_exposes_exact_six_active_actions_and_accepts_legacy_open_ring() {
+        let defaults = QuickActionShortcutMap::default();
+        let serialized = serde_json::to_value(&defaults).expect("serialize QuickActionShortcutMap");
+        let obj = serialized.as_object().expect("shortcut map JSON object");
+
+        assert_eq!(obj.len(), 6);
+        for key in [
+            "camera_voice",
+            "open_camera",
+            "toggle_expand",
+            "play_pause",
+            "start_dictation",
+            "toggle_clipboard",
+        ] {
+            assert!(obj.contains_key(key), "Missing shortcut key `{key}`");
+        }
+        assert!(
+            !obj.contains_key("open_ring"),
+            "Retired `open_ring` must not be serialized in QuickActionShortcutMap"
+        );
+
+        // Legacy config.json containing `open_ring` still deserializes without error
+        let legacy: QuickActionShortcutMap = serde_json::from_str(
+            r#"{
+                "camera_voice": "Ctrl+K",
+                "open_ring": "Alt+R",
+                "toggle_clipboard": "Ctrl+Shift+V"
+            }"#,
+        )
+        .expect("deserialize legacy QuickActionShortcutMap with open_ring");
+        assert_eq!(legacy.camera_voice, "Ctrl+K");
+        assert_eq!(legacy.open_camera, "Alt+F");
+        assert_eq!(legacy.toggle_clipboard, "Ctrl+Shift+V");
+        assert_eq!(legacy.to_win32_bindings().len(), 6);
+    }
 }

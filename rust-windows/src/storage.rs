@@ -1762,4 +1762,82 @@ mod tests {
 
         let _ = fs::remove_dir_all(&dir);
     }
+
+    #[test]
+    fn persisted_settings_and_android_bridge_serialize_expected_camel_case_dto_shapes() {
+        let cfg = AppPersistedSettings::default();
+        let val = serde_json::to_value(&cfg).expect("serialize AppPersistedSettings");
+        let obj = val.as_object().expect("AppPersistedSettings JSON object");
+
+        for key in [
+            "schemaVersion",
+            "language",
+            "shell",
+            "shortcuts",
+            "vaultPolicy",
+            "androidBridge",
+            "mcpServer",
+            "ringConfig",
+            "audioInputDsp",
+            "faceIdHelloConfig",
+        ] {
+            assert!(
+                obj.contains_key(key),
+                "Missing expected key `{key}` in AppPersistedSettings"
+            );
+        }
+
+        let ring = obj["ringConfig"].as_object().expect("ringConfig object");
+        for key in [
+            "ringCount",
+            "holdToRun",
+            "openUnderPointer",
+            "ring2Actions",
+            "ring3Actions",
+        ] {
+            assert!(
+                ring.contains_key(key),
+                "Missing expected camelCase key `{key}` in ringConfig"
+            );
+        }
+
+        let shortcuts = obj["shortcuts"].as_object().expect("shortcuts object");
+        assert_eq!(shortcuts.len(), 6);
+        assert!(!shortcuts.contains_key("open_ring"));
+
+        // PersistedAndroidBridgeConfig JSON shape matches TypeScript AndroidBridgeConfig
+        let bridge_val = serde_json::to_value(&cfg.android_bridge)
+            .expect("serialize PersistedAndroidBridgeConfig");
+        let bridge = bridge_val
+            .as_object()
+            .expect("PersistedAndroidBridgeConfig JSON object");
+        for key in [
+            "enabled",
+            "autoStartWithNotch",
+            "transport",
+            "port",
+            "lanHostHint",
+            "requireNotchConfirmForPowerAndKill",
+            "capabilities",
+            "pairedDevices",
+        ] {
+            assert!(
+                bridge.contains_key(key),
+                "Missing expected camelCase key `{key}` in PersistedAndroidBridgeConfig"
+            );
+        }
+
+        // Legacy config.json with `open_ring` still deserializes cleanly
+        let legacy: AppPersistedSettings = serde_json::from_str(
+            r#"{
+                "schemaVersion": 2,
+                "shortcuts": { "camera_voice": "Ctrl+K", "open_ring": "Alt+R" },
+                "ringConfig": { "ringCount": 3, "holdToRun": false }
+            }"#,
+        )
+        .expect("deserialize legacy AppPersistedSettings with open_ring and ringConfig");
+        assert_eq!(legacy.shortcuts.camera_voice, "Ctrl+K");
+        assert_eq!(legacy.ring_config.ring_count, 3);
+        assert!(!legacy.ring_config.hold_to_run);
+    }
 }

@@ -1448,6 +1448,14 @@ export const EN_MESSAGES = {
   'toast.openLink': 'Opening link: {title}',
   'toast.showInExplorer': 'Showing in Explorer: {title}',
   'toast.stayAwakePausedDesc': 'Stay Awake active (sleep prevented)',
+  'toast.bridgeAudioOutputSelected': 'Audio output: {device} (Android)',
+  'toast.bridgeMacroAction': 'Macro executed: {label} (Android)',
+  'toast.bridgeObsOnAir': 'OBS On Air enabled (Android)',
+  'toast.bridgeObsOffAir': 'OBS On Air disabled (Android)',
+  'toast.bridgeRuleEnabled': 'Rule enabled: {ruleId} (Android)',
+  'toast.bridgeRuleDisabled': 'Rule disabled: {ruleId} (Android)',
+  'toast.bridgePowerProfileSet': 'Power profile: {profile} (Android)',
+  'toast.mcpRingPresetTriggered': 'Preset triggered: {label} (MCP)',
 } as const;
 
 export type TranslationKey = keyof typeof EN_MESSAGES;

@@ -486,7 +486,6 @@ pub(super) fn execute_mcp_tool(
                             | "open_camera"
                             | "toggle_expand"
                             | "play_pause"
-                            | "open_ring"
                             | "start_dictation"
                             | "toggle_clipboard"
                     )

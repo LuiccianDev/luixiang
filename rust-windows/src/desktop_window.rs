@@ -1520,7 +1520,6 @@ pub fn quick_action_id_str(id: NotchQuickActionId) -> &'static str {
         NotchQuickActionId::OpenCamera => "open_camera",
         NotchQuickActionId::ToggleExpand => "toggle_expand",
         NotchQuickActionId::PlayPause => "play_pause",
-        NotchQuickActionId::OpenRing => "open_ring",
         NotchQuickActionId::StartDictation => "start_dictation",
         NotchQuickActionId::ToggleClipboard => "toggle_clipboard",
     }
@@ -1532,7 +1531,6 @@ fn quick_action_from_hotkey_id(id: i32) -> Option<NotchQuickActionId> {
         2 => Some(NotchQuickActionId::OpenCamera),
         3 => Some(NotchQuickActionId::ToggleExpand),
         4 => Some(NotchQuickActionId::PlayPause),
-        5 => Some(NotchQuickActionId::OpenRing),
         6 => Some(NotchQuickActionId::StartDictation),
         7 => Some(NotchQuickActionId::ToggleClipboard),
         _ => None,
@@ -1815,9 +1813,6 @@ fn register_all_hotkeys(
     let mut failed = Vec::new();
 
     for binding in shortcuts.to_win32_bindings() {
-        if binding.id == NotchQuickActionId::OpenRing as i32 {
-            continue;
-        }
         let label = quick_action_from_hotkey_id(binding.id)
             .map(|a| format!("{}:{}", quick_action_id_str(a), shortcuts.get(a)))
             .unwrap_or_else(|| format!("id:{}", binding.id));
