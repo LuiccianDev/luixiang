@@ -1396,3 +1396,46 @@
         );
         let _ = std::fs::remove_dir_all(&dir);
     }
+
+    #[test]
+    fn bridge_manager_lazy_initializes_runtime_only_on_first_enabled_reconcile() {
+        let dir = std::env::temp_dir().join(format!(
+            "luixiang-bridge-lazy-rt-{}",
+            unix_timestamp_ms()
+        ));
+        let _ = std::fs::create_dir_all(&dir);
+        let (deps, _) = make_test_deps(&dir, "lazy-rt-token");
+
+        let mgr = BridgeServerManager::new(deps).expect("create BridgeServerManager");
+        assert!(
+            !mgr.is_runtime_initialized(),
+            "BridgeServerManager::new must not spawn Tokio worker threads eagerly"
+        );
+
+        let mut cfg = PersistedAndroidBridgeConfig::default();
+        cfg.enabled = false;
+        cfg.transport = AndroidTransportMode::UsbAdbLoopback;
+        cfg.port = 0;
+
+        mgr.reconcile(&cfg, "notch").expect("disabled reconcile");
+        assert!(
+            !mgr.is_runtime_initialized(),
+            "Disabled reconcile must not initialize the Bridge Tokio runtime"
+        );
+        assert!(!mgr.is_listening());
+
+        cfg.enabled = true;
+        mgr.reconcile(&cfg, "notch").expect("enabled reconcile");
+        assert!(
+            mgr.is_runtime_initialized(),
+            "First enabled reconcile must initialize the Bridge Tokio runtime"
+        );
+        assert!(mgr.is_listening());
+
+        cfg.enabled = false;
+        mgr.reconcile(&cfg, "notch").expect("disable after enable");
+        assert!(!mgr.is_listening());
+        assert!(mgr.is_runtime_initialized());
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }

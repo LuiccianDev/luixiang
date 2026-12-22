@@ -27,7 +27,7 @@ impl RunningListener {
 
 /// Idempotent lifecycle owner for the Android Bridge HTTP/WebSocket + TLS 1.3 LAN server.
 pub struct BridgeServerManager {
-    runtime: Arc<tokio::runtime::Runtime>,
+    runtime: Mutex<Option<Arc<tokio::runtime::Runtime>>>,
     deps: BridgeRuntimeDeps,
     running: Mutex<Option<RunningListener>>,
     tls_fingerprint: Mutex<Option<String>>,
@@ -35,33 +35,84 @@ pub struct BridgeServerManager {
 
 impl BridgeServerManager {
     pub fn new(deps: BridgeRuntimeDeps) -> Result<Self, String> {
-        let runtime = tokio::runtime::Builder::new_multi_thread()
-            .worker_threads(2)
-            .enable_all()
-            .build()
-            .map_err(|e| format!("Failed to initialize Tokio runtime for bridge: {e}"))?;
-
         Ok(Self {
-            runtime: Arc::new(runtime),
+            runtime: Mutex::new(None),
             deps,
             running: Mutex::new(None),
             tls_fingerprint: Mutex::new(None),
         })
     }
 
-    fn run_on_bridge_runtime<F, R>(&self, fut: F) -> R
+    pub fn is_runtime_initialized(&self) -> bool {
+        self.runtime
+            .lock()
+            .map(|guard| guard.is_some())
+            .unwrap_or(false)
+    }
+
+    fn existing_runtime(&self) -> Option<Arc<tokio::runtime::Runtime>> {
+        self.runtime.lock().ok().and_then(|guard| guard.clone())
+    }
+
+    fn get_or_init_runtime(&self) -> Result<Arc<tokio::runtime::Runtime>, String> {
+        let mut guard = self
+            .runtime
+            .lock()
+            .map_err(|_| "BridgeServerManager runtime lock poisoned".to_string())?;
+        if let Some(existing) = guard.as_ref() {
+            return Ok(Arc::clone(existing));
+        }
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .enable_all()
+            .build()
+            .map_err(|e| format!("Failed to initialize Tokio runtime for bridge: {e}"))?;
+        let arc = Arc::new(runtime);
+        *guard = Some(Arc::clone(&arc));
+        Ok(arc)
+    }
+
+    fn run_on_runtime<F, R>(runtime: &tokio::runtime::Runtime, fut: F) -> R
     where
         F: std::future::Future<Output = R> + Send,
         R: Send,
     {
         if tokio::runtime::Handle::try_current().is_ok() {
             std::thread::scope(|s| {
-                s.spawn(|| self.runtime.block_on(fut))
+                s.spawn(|| runtime.block_on(fut))
                     .join()
                     .expect("bridge runtime helper thread panicked")
             })
         } else {
-            self.runtime.block_on(fut)
+            runtime.block_on(fut)
+        }
+    }
+
+    fn update_config_sync(&self, cfg: &PersistedAndroidBridgeConfig, shell_style: &str) {
+        if tokio::runtime::Handle::try_current().is_ok() {
+            std::thread::scope(|s| {
+                s.spawn(|| {
+                    *self.deps.config.blocking_write() = cfg.clone();
+                    *self.deps.shell_style.blocking_write() = shell_style.to_string();
+                })
+                .join()
+                .expect("bridge config write helper thread panicked")
+            });
+        } else {
+            *self.deps.config.blocking_write() = cfg.clone();
+            *self.deps.shell_style.blocking_write() = shell_style.to_string();
+        }
+    }
+
+    fn read_config_sync(&self) -> PersistedAndroidBridgeConfig {
+        if tokio::runtime::Handle::try_current().is_ok() {
+            std::thread::scope(|s| {
+                s.spawn(|| self.deps.config.blocking_read().clone())
+                    .join()
+                    .expect("bridge config read helper thread panicked")
+            })
+        } else {
+            self.deps.config.blocking_read().clone()
         }
     }
 
@@ -104,10 +155,7 @@ impl BridgeServerManager {
     /// - WifiLanWss -> generates/loads DPAPI-protected P-256 TLS 1.3 cert, binds `0.0.0.0:{cfg.port}`,
     ///   rotates 60 s `ActiveQrSession`, and announces `_luixiang._tcp.local.` via mDNS.
     pub fn reconcile(&self, cfg: &PersistedAndroidBridgeConfig, shell_style: &str) -> Result<(), String> {
-        self.run_on_bridge_runtime(async {
-            *self.deps.config.write().await = cfg.clone();
-            *self.deps.shell_style.write().await = shell_style.to_string();
-        });
+        self.update_config_sync(cfg, shell_style);
 
         let mut guard = self
             .running
@@ -132,9 +180,11 @@ impl BridgeServerManager {
         // Tear down old listener / mDNS / Bluetooth RFCOMM before binding new transport or port
         self.stop_locked(&mut guard, cfg.transport, cfg.port, None);
 
+        let runtime = self.get_or_init_runtime()?;
+
         if cfg.transport == AndroidTransportMode::BluetoothRfcomm {
             let bt_handle = BtRfcommListenerHandle::start(
-                self.runtime.handle().clone(),
+                runtime.handle().clone(),
                 self.deps.clone(),
             )
             .map_err(|e| {
@@ -158,8 +208,7 @@ impl BridgeServerManager {
 
         if cfg.transport == AndroidTransportMode::UsbAdbLoopback {
             let bind_addr = format!("127.0.0.1:{}", cfg.port);
-            let listener = self
-                .run_on_bridge_runtime(tokio::net::TcpListener::bind(&bind_addr))
+            let listener = Self::run_on_runtime(&runtime, tokio::net::TcpListener::bind(&bind_addr))
                 .map_err(|e| {
                     let err_msg = format!("No se pudo abrir {bind_addr}: {e}");
                     self.deps.emit_status(cfg.transport, cfg.port, Some(&err_msg));
@@ -178,7 +227,7 @@ impl BridgeServerManager {
             deps_bg.listening.store(true, Ordering::Release);
             deps_bg.emit_status(cfg.transport, actual_port, None);
 
-            let handle = self.runtime.spawn(async move {
+            let handle = runtime.spawn(async move {
                 let server = axum::serve(listener, router).with_graceful_shutdown(async move {
                     let _ = shutdown_rx.await;
                 });
@@ -212,8 +261,7 @@ impl BridgeServerManager {
         };
 
         let bind_addr = format!("0.0.0.0:{}", cfg.port);
-        let listener = self
-            .run_on_bridge_runtime(tokio::net::TcpListener::bind(&bind_addr))
+        let listener = Self::run_on_runtime(&runtime, tokio::net::TcpListener::bind(&bind_addr))
             .map_err(|e| {
                 let err_msg = format!("No se pudo abrir {bind_addr} (TLS 1.3): {e}");
                 self.deps.emit_status(cfg.transport, cfg.port, Some(&err_msg));
@@ -236,7 +284,7 @@ impl BridgeServerManager {
 
         let mdns = detected_lan.and_then(|lan_ip| {
             MdnsAdvertiserHandle::start(
-                self.runtime.handle(),
+                runtime.handle(),
                 actual_port,
                 lan_ip,
                 fingerprint_short_prefix(&fp),
@@ -254,7 +302,7 @@ impl BridgeServerManager {
         deps_bg.emit_status(cfg.transport, actual_port, None);
 
         let conn_semaphore = Arc::new(Semaphore::new(MAX_CONCURRENT_LAN_CONNECTIONS));
-        let handle = self.runtime.spawn(async move {
+        let handle = runtime.spawn(async move {
             loop {
                 tokio::select! {
                     _ = &mut shutdown_rx => {
@@ -312,7 +360,7 @@ impl BridgeServerManager {
     }
 
     pub fn rotate_qr(&self) -> Result<QrPairingSessionDto, String> {
-        let cfg = self.run_on_bridge_runtime(async { self.deps.config.read().await.clone() });
+        let cfg = self.read_config_sync();
         if cfg.transport != AndroidTransportMode::WifiLanWss {
             return Err("INVALID_PAYLOAD: Wi-Fi LAN (wss://) debe estar seleccionado para rotar el QR.".to_string());
         }
@@ -441,9 +489,11 @@ impl BridgeServerManager {
             }
             if let Some(handle) = old.handle.take() {
                 handle.abort();
-                let _ = self.run_on_bridge_runtime(async {
-                    let _ = tokio::time::timeout(Duration::from_millis(200), handle).await;
-                });
+                if let Some(runtime) = self.existing_runtime() {
+                    let _ = Self::run_on_runtime(&runtime, async {
+                        let _ = tokio::time::timeout(Duration::from_millis(200), handle).await;
+                    });
+                }
             }
         }
         if let Ok(mut qr) = self.deps.qr_session.lock() {
@@ -455,5 +505,20 @@ impl BridgeServerManager {
         self.deps.listening.store(false, Ordering::Release);
         self.deps.active_clients.store(0, Ordering::Release);
         self.deps.emit_status(transport, port, error);
+    }
+}
+
+impl Drop for BridgeServerManager {
+    fn drop(&mut self) {
+        self.shutdown();
+        if let Ok(mut guard) = self.runtime.lock() {
+            if let Some(rt_arc) = guard.take() {
+                if let Ok(rt) = Arc::try_unwrap(rt_arc) {
+                    if tokio::runtime::Handle::try_current().is_ok() {
+                        rt.shutdown_background();
+                    }
+                }
+            }
+        }
     }
 }

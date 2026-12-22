@@ -309,3 +309,34 @@
             wallpaper.exists, wallpaper.path, autostart.enabled
         );
     }
+
+    #[test]
+    fn stay_awake_manager_parks_when_disabled_and_wakes_immediately_on_enable() {
+        struct NoopSink;
+        impl crate::command_bus::RuntimeEventSink for NoopSink {
+            fn emit_json(&self, _event: &str, _payload: serde_json::Value) {}
+        }
+
+        let active_flag = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let (outbound_tx, _) = tokio::sync::broadcast::channel::<String>(8);
+        let mgr = StayAwakeManager::spawn(
+            std::sync::Arc::clone(&active_flag),
+            std::sync::Arc::new(NoopSink),
+            outbound_tx,
+        );
+
+        assert!(!mgr.snapshot().enabled);
+        assert!(!active_flag.load(std::sync::atomic::Ordering::Acquire));
+
+        let enabled_snap = mgr.set(true, Some(15)).expect("enable stay awake");
+        assert!(enabled_snap.enabled);
+        assert_eq!(enabled_snap.duration_minutes, 15);
+        assert_eq!(enabled_snap.remaining_seconds, 15 * 60);
+        assert!(active_flag.load(std::sync::atomic::Ordering::Acquire));
+
+        let disabled_snap = mgr.set(false, None).expect("disable stay awake");
+        assert!(!disabled_snap.enabled);
+        assert!(!active_flag.load(std::sync::atomic::Ordering::Acquire));
+
+        mgr.shutdown();
+    }

@@ -16,10 +16,10 @@ use luixiang_desktop_notch::bridge_server::{
 };
 use luixiang_desktop_notch::command_bus::ApprovalCoordinator;
 use luixiang_desktop_notch::desktop_window::{
-    apply_notch_overlay_window_styles, configure_webview2_media_permissions,
-    ensure_toolwindow_ex_style, enumerate_windows_monitors, resolve_target_monitor,
-    reveal_main_overlay_window, spawn_click_through_tracker, spawn_hotkey_and_session_thread,
-    ClickThroughState,
+    apply_notch_compact_top_strip, apply_notch_overlay_chrome_styles,
+    configure_webview2_media_permissions, ensure_toolwindow_ex_style, enumerate_windows_monitors,
+    resolve_target_monitor, reveal_main_overlay_window, spawn_click_through_tracker,
+    spawn_hotkey_and_session_thread, ClickThroughState,
 };
 use luixiang_desktop_notch::hardware_audio::{CpuTimesSample, StayAwakeManager};
 use luixiang_desktop_notch::ipc::{
@@ -250,6 +250,7 @@ fn main() {
             let startup_tray_strings = tray_localization_strings(settings.language.as_deref());
             let startup_target = resolve_target_monitor(&startup_monitors, startup_display_index);
             click_through.set_active_monitor(startup_target.clone());
+            click_through.set_compact_idle_strip(true);
 
             let hwnd_raw = AtomicIsize::new(0);
             if let Some(window) = app.get_webview_window("main") {
@@ -257,7 +258,8 @@ fn main() {
                 if let Ok(hwnd) = window.hwnd() {
                     let raw = hwnd.0 as isize;
                     hwnd_raw.store(raw, Ordering::Release);
-                    apply_notch_overlay_window_styles(raw, Some(&startup_target));
+                    apply_notch_overlay_chrome_styles(raw);
+                    apply_notch_compact_top_strip(raw, &startup_target, true);
                     let _ = window.set_focusable(false);
                     ensure_toolwindow_ex_style(raw);
                     configure_webview2_media_permissions(&window);
