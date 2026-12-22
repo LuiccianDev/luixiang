@@ -227,10 +227,9 @@ export function EyesPreviewWebGLAura({
     let lastTs = performance.now();
 
     const tick = (now: number) => {
+      rafId = 0;
       if (cancelled) return;
       if (typeof document !== 'undefined' && document.hidden) {
-        lastTs = now;
-        rafId = requestAnimationFrame(tick);
         return;
       }
       const dt = Math.min(0.05, Math.max(0.001, (now - lastTs) / 1000));
@@ -336,11 +335,36 @@ export function EyesPreviewWebGLAura({
       }
     };
 
-    rafId = requestAnimationFrame(tick);
+    const handleVisibilityChange = () => {
+      if (cancelled || typeof document === 'undefined') return;
+      if (document.hidden) {
+        if (rafId !== 0) {
+          cancelAnimationFrame(rafId);
+          rafId = 0;
+        }
+      } else if (rafId === 0) {
+        lastTs = performance.now();
+        rafId = requestAnimationFrame(tick);
+      }
+    };
+
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', handleVisibilityChange);
+    }
+
+    if (typeof document === 'undefined' || !document.hidden) {
+      rafId = requestAnimationFrame(tick);
+    }
 
     return () => {
       cancelled = true;
-      cancelAnimationFrame(rafId);
+      if (rafId !== 0) {
+        cancelAnimationFrame(rafId);
+        rafId = 0;
+      }
+      if (typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', handleVisibilityChange);
+      }
       controller?.dispose();
       controller = null;
       controllerRef.current = null;

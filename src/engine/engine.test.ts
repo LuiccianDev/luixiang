@@ -3013,4 +3013,369 @@ test('Frente 4 unified entity ID generator produces unique prefixed string IDs',
   assert.equal(shelfA.startsWith('sh-'), true);
 });
 
+test('ambient.ts dispose() invokes WEBGL_lose_context.loseContext() and resets canvas dimensions to 0', async () => {
+  const { createWebGLAmbientBackdrop } = await import('./ambient');
+
+  const createMockCanvasAndGl = (supportLoseExt: boolean) => {
+    let loseContextCalls = 0;
+    let deletedBuffers = 0;
+    let deletedPrograms = 0;
+    let deletedShaders = 0;
+    const listeners = new Map<string, Set<EventListenerOrEventListenerObject>>();
+
+    const gl = {
+      VERTEX_SHADER: 0x8b31,
+      FRAGMENT_SHADER: 0x8b30,
+      COMPILE_STATUS: 0x8b81,
+      LINK_STATUS: 0x8b82,
+      ARRAY_BUFFER: 0x8892,
+      STATIC_DRAW: 0x88e4,
+      COLOR_BUFFER_BIT: 0x4000,
+      FLOAT: 0x1406,
+      TRIANGLES: 0x0004,
+      RENDERER: 0x1f01,
+      getParameter: () => 'Mock GPU',
+      createShader: () => ({}),
+      shaderSource: () => {},
+      compileShader: () => {},
+      getShaderParameter: () => true,
+      deleteShader: () => {
+        deletedShaders += 1;
+      },
+      createProgram: () => ({}),
+      attachShader: () => {},
+      linkProgram: () => {},
+      getProgramParameter: () => true,
+      deleteProgram: () => {
+        deletedPrograms += 1;
+      },
+      createBuffer: () => ({}),
+      bindBuffer: () => {},
+      bufferData: () => {},
+      deleteBuffer: () => {
+        deletedBuffers += 1;
+      },
+      getAttribLocation: () => 0,
+      getUniformLocation: () => ({}),
+      viewport: () => {},
+      clearColor: () => {},
+      clear: () => {},
+      useProgram: () => {},
+      enableVertexAttribArray: () => {},
+      vertexAttribPointer: () => {},
+      uniform2f: () => {},
+      uniform1f: () => {},
+      uniform3fv: () => {},
+      drawArrays: () => {},
+      getExtension: (name: string) =>
+        supportLoseExt && name === 'WEBGL_lose_context'
+          ? {
+              loseContext: () => {
+                loseContextCalls += 1;
+              },
+            }
+          : null,
+    };
+
+    const canvas = {
+      width: 320,
+      height: 180,
+      getContext: (kind: string) => (kind === 'webgl' ? gl : null),
+      addEventListener: (type: string, fn: EventListenerOrEventListenerObject) => {
+        const set = listeners.get(type) ?? new Set();
+        set.add(fn);
+        listeners.set(type, set);
+      },
+      removeEventListener: (type: string, fn: EventListenerOrEventListenerObject) => {
+        listeners.get(type)?.delete(fn);
+      },
+    } as unknown as HTMLCanvasElement;
+
+    return {
+      canvas,
+      getStats: () => ({
+        loseContextCalls,
+        deletedBuffers,
+        deletedPrograms,
+        deletedShaders,
+        remainingListeners: Array.from(listeners.values()).reduce((sum, s) => sum + s.size, 0),
+      }),
+    };
+  };
+
+  // With WEBGL_lose_context supported
+  const supported = createMockCanvasAndGl(true);
+  const ctrl1 = createWebGLAmbientBackdrop(supported.canvas);
+  assert.ok(ctrl1);
+  ctrl1.dispose();
+  assert.equal(supported.canvas.width, 0);
+  assert.equal(supported.canvas.height, 0);
+  assert.deepEqual(supported.getStats(), {
+    loseContextCalls: 1,
+    deletedBuffers: 1,
+    deletedPrograms: 1,
+    deletedShaders: 2,
+    remainingListeners: 0,
+  });
+
+  // Without WEBGL_lose_context extension (failsafe)
+  const unsupported = createMockCanvasAndGl(false);
+  const ctrl2 = createWebGLAmbientBackdrop(unsupported.canvas);
+  assert.ok(ctrl2);
+  ctrl2.dispose();
+  assert.equal(unsupported.canvas.width, 0);
+  assert.equal(unsupported.canvas.height, 0);
+  assert.equal(unsupported.getStats().loseContextCalls, 0);
+  assert.equal(unsupported.getStats().remainingListeners, 0);
+});
+
+test('GlowLayer hibernation helpers hibernate under reducedMotion or !visible and wake cleanly on changes', async () => {
+  const { shouldHibernateGlowFrame, shouldWakeHibernatedGlow } = await import('./glow');
+
+  // Reduced motion hibernates immediately after rendering one static frame
+  assert.equal(
+    shouldHibernateGlowFrame({
+      reducedMotion: true,
+      silentIdleNow: false,
+      silentIdleStartTs: null,
+      now: 1000,
+      hibernateDelayMs: 12_000,
+    }),
+    true
+  );
+
+  // Normal mode waits for the 12s silent collapsed idle threshold
+  assert.equal(
+    shouldHibernateGlowFrame({
+      reducedMotion: false,
+      silentIdleNow: true,
+      silentIdleStartTs: 1000,
+      now: 12_500,
+      hibernateDelayMs: 12_000,
+    }),
+    false
+  );
+  assert.equal(
+    shouldHibernateGlowFrame({
+      reducedMotion: false,
+      silentIdleNow: true,
+      silentIdleStartTs: 1000,
+      now: 13_000,
+      hibernateDelayMs: 12_000,
+    }),
+    true
+  );
+
+  // Never wakes while aurora is hidden (!visible), even if visual props or reducedMotion change
+  assert.equal(
+    shouldWakeHibernatedGlow({
+      visible: false,
+      wasVisible: false,
+      engineMode: 'webgl',
+      reducedMotion: false,
+      isSilentIdleCollapsed: false,
+      visualPropsChanged: true,
+    }),
+    false
+  );
+
+  // Wakes when visible transitions false -> true (even under reducedMotion to snapshot the new view)
+  assert.equal(
+    shouldWakeHibernatedGlow({
+      visible: true,
+      wasVisible: false,
+      engineMode: 'webgl',
+      reducedMotion: true,
+      isSilentIdleCollapsed: true,
+      visualPropsChanged: false,
+    }),
+    true
+  );
+
+  // Stays hibernated under reducedMotion when visible and visual props are unchanged
+  assert.equal(
+    shouldWakeHibernatedGlow({
+      visible: true,
+      wasVisible: true,
+      engineMode: 'webgl',
+      reducedMotion: true,
+      isSilentIdleCollapsed: false,
+      visualPropsChanged: false,
+    }),
+    false
+  );
+
+  // Wakes under reducedMotion when visual props (palette, size, view) change
+  assert.equal(
+    shouldWakeHibernatedGlow({
+      visible: true,
+      wasVisible: true,
+      engineMode: 'webgl',
+      reducedMotion: true,
+      isSilentIdleCollapsed: false,
+      visualPropsChanged: true,
+    }),
+    true
+  );
+
+  // Wakes when reducedMotion turns off and notch is active (not silent idle collapsed)
+  assert.equal(
+    shouldWakeHibernatedGlow({
+      visible: true,
+      wasVisible: true,
+      engineMode: 'webgl',
+      reducedMotion: false,
+      isSilentIdleCollapsed: false,
+      visualPropsChanged: false,
+    }),
+    true
+  );
+});
+
+test('ExpressiveEyes event-driven idle computes single next-event delay and avoids idle breathing drift', async () => {
+  const {
+    DEFAULT_NOTCH_EYE_CONFIG,
+    computeNextIdleEyeEventDelayMs,
+    evaluateNotchEyePose,
+  } = await import('./eyes');
+
+  // Resting idle pose has zero continuous breathing drift over time
+  const idleT1 = evaluateNotchEyePose({
+    mood: 'idle',
+    moodProgress: 0,
+    blinkFactor: 0,
+    curX: 1.25,
+    curY: 0.5,
+    timeSec: 0.5,
+    maxTiltDeg: 5,
+    reducedMotion: false,
+  });
+  const idleT2 = evaluateNotchEyePose({
+    mood: 'idle',
+    moodProgress: 0,
+    blinkFactor: 0,
+    curX: 1.25,
+    curY: 0.5,
+    timeSec: 1.7,
+    maxTiltDeg: 5,
+    reducedMotion: false,
+  });
+  assert.equal(idleT1.clusterY, 0.5);
+  assert.equal(idleT2.clusterY, 0.5);
+
+  // Picks the soonest of blink, spontaneous gesture, and sleepy idle threshold
+  assert.equal(
+    computeNextIdleEyeEventDelayMs({
+      config: DEFAULT_NOTCH_EYE_CONFIG,
+      prefersReducedMotion: false,
+      blinkCountdownSec: 2.8,
+      spontaneousCountdownSec: 6.4,
+      idleMs: 1_000,
+      hasActivityTracker: true,
+      silentFocusActive: false,
+      hasActiveManualPreview: false,
+    }),
+    2800
+  );
+
+  // Picks spontaneous gesture when sooner than blink
+  assert.equal(
+    computeNextIdleEyeEventDelayMs({
+      config: DEFAULT_NOTCH_EYE_CONFIG,
+      prefersReducedMotion: false,
+      blinkCountdownSec: 3.5,
+      spontaneousCountdownSec: 1.25,
+      idleMs: 1_000,
+      hasActivityTracker: true,
+      silentFocusActive: false,
+      hasActiveManualPreview: false,
+    }),
+    1250
+  );
+
+  // Picks remaining time to sleepy idle threshold when soonest
+  assert.equal(
+    computeNextIdleEyeEventDelayMs({
+      config: { ...DEFAULT_NOTCH_EYE_CONFIG, idleSleepSec: 25 },
+      prefersReducedMotion: false,
+      blinkCountdownSec: 3.5,
+      spontaneousCountdownSec: 6.0,
+      idleMs: 24_200,
+      hasActivityTracker: true,
+      silentFocusActive: false,
+      hasActiveManualPreview: false,
+    }),
+    800
+  );
+
+  // Reduced motion skips blink/spontaneous timers, keeping only sleepy threshold if enabled
+  assert.equal(
+    computeNextIdleEyeEventDelayMs({
+      config: { ...DEFAULT_NOTCH_EYE_CONFIG, idleSleepSec: 25 },
+      prefersReducedMotion: true,
+      blinkCountdownSec: 1.0,
+      spontaneousCountdownSec: 1.0,
+      idleMs: 5_000,
+      hasActivityTracker: true,
+      silentFocusActive: false,
+      hasActiveManualPreview: false,
+    }),
+    20_000
+  );
+
+  // Reduced motion with sleepy disabled returns null (no timer needed)
+  assert.equal(
+    computeNextIdleEyeEventDelayMs({
+      config: {
+        ...DEFAULT_NOTCH_EYE_CONFIG,
+        gestures: { ...DEFAULT_NOTCH_EYE_CONFIG.gestures, sleepy: false },
+      },
+      prefersReducedMotion: true,
+      blinkCountdownSec: 1.0,
+      spontaneousCountdownSec: 1.0,
+      idleMs: 5_000,
+      hasActivityTracker: true,
+      silentFocusActive: false,
+      hasActiveManualPreview: false,
+    }),
+    null
+  );
+});
+
+test('all six animation loops pause on document.hidden and clean up visibilitychange listeners', async () => {
+  const { readFileSync } = await import('node:fs');
+  const { resolve } = await import('node:path');
+
+  const componentFiles = [
+    'src/components/GlowLayer.tsx',
+    'src/components/ExpressiveEyes.tsx',
+    'src/components/RimGlow.tsx',
+    'src/components/Backdrop.tsx',
+    'src/components/SideNotch.tsx',
+    'src/components/settings/EyesPreviewWebGLAura.tsx',
+  ];
+
+  for (const relPath of componentFiles) {
+    const src = readFileSync(resolve(process.cwd(), relPath), 'utf8');
+    assert.ok(
+      src.includes("addEventListener('visibilitychange'"),
+      `${relPath} must register a visibilitychange listener`
+    );
+    assert.ok(
+      src.includes("removeEventListener('visibilitychange'"),
+      `${relPath} must remove its visibilitychange listener on cleanup`
+    );
+    assert.ok(
+      src.includes('document.hidden'),
+      `${relPath} must check document.hidden`
+    );
+  }
+
+  // ExpressiveEyes must no longer poll every 250ms while hidden or every 80ms in idle
+  const eyesSrc = readFileSync(resolve(process.cwd(), 'src/components/ExpressiveEyes.tsx'), 'utf8');
+  assert.ok(!eyesSrc.includes(', 250);'), 'ExpressiveEyes must not poll every 250ms while hidden');
+  assert.ok(!eyesSrc.includes(', 80);'), 'ExpressiveEyes must not poll every 80ms in resting idle');
+});
+
+
 

@@ -7,6 +7,7 @@ import type {
   NotchEyePreviewRequest,
 } from '../config/types';
 import {
+  computeNextIdleEyeEventDelayMs,
   evaluateNotchEyePose,
   getGestureDurationMs,
   pickNextSpontaneousEyeMood,
@@ -77,6 +78,7 @@ export const ExpressiveNotchEyes = memo(function ExpressiveNotchEyes({
   const pendingContextRef = useRef<NotchEyeContextSignal | null>(null);
   const lastHandledPreviewIdRef = useRef<number>(0);
   const lastHandledContextIdRef = useRef<number>(0);
+  const wakeLoopRef = useRef<(() => void) | null>(null);
 
   if (previewRequest && previewRequest.id !== lastHandledPreviewIdRef.current) {
     lastHandledPreviewIdRef.current = previewRequest.id;
@@ -149,8 +151,9 @@ export const ExpressiveNotchEyes = memo(function ExpressiveNotchEyes({
     let wasCursorFar = true;
     let seedCounter = 0;
     let lastReportedMood: NotchEyeMoodState | null = null;
+    let wasIdleSleeping = false;
+    let isDormant = false;
 
-    let lastCommitTs = 0;
     let lastClusterTransform = '';
     let lastEyeX = '';
     let lastEyeY = '';
@@ -196,26 +199,24 @@ export const ExpressiveNotchEyes = memo(function ExpressiveNotchEyes({
 
     const tick = (now: number) => {
       rafId = 0;
+      isDormant = false;
       if (cancelled) return;
       if (typeof document !== 'undefined' && document.hidden) {
-        lastTs = now;
-        idleTimerId = window.setTimeout(() => {
-          idleTimerId = null;
-          if (!cancelled) {
-            rafId = requestAnimationFrame(tick);
-          }
-        }, 250);
+        cancelScheduledTick();
+        wasIdleSleeping = false;
         return;
       }
       const rawDt = Math.max(0.001, (now - lastTs) / 1000);
       const dt = Math.min(0.25, rawDt);
+      const countdownDt = wasIdleSleeping ? Math.min(60, rawDt) : dt;
       const followDt = Math.min(0.05, rawDt);
+      wasIdleSleeping = false;
       lastTs = now;
       const cfg = configRef.current;
       const profile = resolveNotchEyePersonalityProfile(cfg.personality);
 
       if (curiousCooldownSec > 0) {
-        curiousCooldownSec = Math.max(0, curiousCooldownSec - dt);
+        curiousCooldownSec = Math.max(0, curiousCooldownSec - countdownDt);
       }
 
       // 1. Consume explicit manual preview requests immediately
@@ -352,7 +353,7 @@ export const ExpressiveNotchEyes = memo(function ExpressiveNotchEyes({
           isManualPreview = false;
         }
       } else if (!prefersReducedMotion) {
-        blinkCountdownSec -= dt;
+        blinkCountdownSec -= countdownDt;
         if (blinkCountdownSec <= 0) {
           seedCounter += 1;
           const blinkSeed = (Math.sin(now * 0.0031 + seedCounter * 1.7) + 1) * 0.5;
@@ -364,7 +365,7 @@ export const ExpressiveNotchEyes = memo(function ExpressiveNotchEyes({
             ((Math.sin(now * 0.0017 + seedCounter) + 1) * 0.5) *
               (profile.blinkIntervalMaxSec - profile.blinkIntervalMinSec);
         } else if (cfg.enabled) {
-          spontaneousCountdownSec -= dt;
+          spontaneousCountdownSec -= countdownDt;
           if (spontaneousCountdownSec <= 0) {
             seedCounter += 1;
             const gestureSeed = (Math.sin(now * 0.0023 + seedCounter * 2.13) + 1) * 0.5;
@@ -415,8 +416,8 @@ export const ExpressiveNotchEyes = memo(function ExpressiveNotchEyes({
         onMoodChangeRef.current?.(pose.mood);
       }
 
-      // Throttle resting idle eye DOM commits (~12 FPS) when gaze is settled and no blink/gesture is active;
-      // snap back to full 60 FPS immediately during blinks, gestures, or active cursor movement.
+      // Event-driven resting idle: commit settled pose once, then sleep until the next
+      // blink, spontaneous gesture, sleepy threshold, or external wake trigger.
       const gazeDelta =
         Math.abs(cursorTarget.x - curX) + Math.abs(cursorTarget.y - curY);
       const isIdleSettled =
@@ -425,77 +426,145 @@ export const ExpressiveNotchEyes = memo(function ExpressiveNotchEyes({
         gazeDelta < 0.03 &&
         !isManualPreview;
 
-      if (!isIdleSettled || now - lastCommitTs >= 80) {
-        lastCommitTs = now;
-
-        if (clusterRef.current) {
-          const nextClusterTf = `translate3d(${pose.clusterX.toFixed(2)}px, ${pose.clusterY.toFixed(2)}px, 0) rotate(${pose.clusterRotateDeg.toFixed(2)}deg) scale(${pose.clusterScale.toFixed(3)})`;
-          if (nextClusterTf !== lastClusterTransform) {
-            clusterRef.current.style.transform = nextClusterTf;
-            lastClusterTransform = nextClusterTf;
-          }
-          const nextEyeX = pose.clusterX.toFixed(2);
-          if (nextEyeX !== lastEyeX) {
-            clusterRef.current.dataset.eyeX = nextEyeX;
-            lastEyeX = nextEyeX;
-          }
-          const nextEyeY = pose.clusterY.toFixed(2);
-          if (nextEyeY !== lastEyeY) {
-            clusterRef.current.dataset.eyeY = nextEyeY;
-            lastEyeY = nextEyeY;
-          }
-          if (clusterRef.current.dataset.eyeMood !== pose.mood) {
-            clusterRef.current.dataset.eyeMood = pose.mood;
-          }
+      if (clusterRef.current) {
+        const nextClusterTf = `translate3d(${pose.clusterX.toFixed(2)}px, ${pose.clusterY.toFixed(2)}px, 0) rotate(${pose.clusterRotateDeg.toFixed(2)}deg) scale(${pose.clusterScale.toFixed(3)})`;
+        if (nextClusterTf !== lastClusterTransform) {
+          clusterRef.current.style.transform = nextClusterTf;
+          lastClusterTransform = nextClusterTf;
         }
-
-        setElTransformOpacity(
-          leftPillRef.current,
-          pose.leftPillOpacity,
-          `scale(${pose.leftScaleX.toFixed(3)}, ${pose.leftScaleY.toFixed(3)})`
-        );
-        setElTransformOpacity(
-          rightPillRef.current,
-          pose.rightPillOpacity,
-          `scale(${pose.rightScaleX.toFixed(3)}, ${pose.rightScaleY.toFixed(3)})`
-        );
-        const happyTransform = `scale(${pose.happyScale.toFixed(3)})`;
-        setElTransformOpacity(leftHappyRef.current, pose.happyOpacity, happyTransform);
-        setElTransformOpacity(rightHappyRef.current, pose.happyOpacity, happyTransform);
-
-        setElTransformOpacity(
-          rightWinkRef.current,
-          pose.winkArcOpacity,
-          `scale(${(0.92 + 0.08 * pose.winkArcOpacity).toFixed(3)})`
-        );
-        setElTransformOpacity(leftSleepyRef.current, pose.sleepyOpacity, 'scale(1)');
-        setElTransformOpacity(rightSleepyRef.current, pose.sleepyOpacity, 'scale(1)');
-
-        const starTransform = `scale(${pose.starryScale.toFixed(3)}) rotate(${pose.starryRotateDeg.toFixed(2)}deg)`;
-        setElTransformOpacity(leftStarRef.current, pose.starryOpacity, starTransform);
-        setElTransformOpacity(rightStarRef.current, pose.starryOpacity, starTransform);
+        const nextEyeX = pose.clusterX.toFixed(2);
+        if (nextEyeX !== lastEyeX) {
+          clusterRef.current.dataset.eyeX = nextEyeX;
+          lastEyeX = nextEyeX;
+        }
+        const nextEyeY = pose.clusterY.toFixed(2);
+        if (nextEyeY !== lastEyeY) {
+          clusterRef.current.dataset.eyeY = nextEyeY;
+          lastEyeY = nextEyeY;
+        }
+        if (clusterRef.current.dataset.eyeMood !== pose.mood) {
+          clusterRef.current.dataset.eyeMood = pose.mood;
+        }
       }
+
+      setElTransformOpacity(
+        leftPillRef.current,
+        pose.leftPillOpacity,
+        `scale(${pose.leftScaleX.toFixed(3)}, ${pose.leftScaleY.toFixed(3)})`
+      );
+      setElTransformOpacity(
+        rightPillRef.current,
+        pose.rightPillOpacity,
+        `scale(${pose.rightScaleX.toFixed(3)}, ${pose.rightScaleY.toFixed(3)})`
+      );
+      const happyTransform = `scale(${pose.happyScale.toFixed(3)})`;
+      setElTransformOpacity(leftHappyRef.current, pose.happyOpacity, happyTransform);
+      setElTransformOpacity(rightHappyRef.current, pose.happyOpacity, happyTransform);
+
+      setElTransformOpacity(
+        rightWinkRef.current,
+        pose.winkArcOpacity,
+        `scale(${(0.92 + 0.08 * pose.winkArcOpacity).toFixed(3)})`
+      );
+      setElTransformOpacity(leftSleepyRef.current, pose.sleepyOpacity, 'scale(1)');
+      setElTransformOpacity(rightSleepyRef.current, pose.sleepyOpacity, 'scale(1)');
+
+      const starTransform = `scale(${pose.starryScale.toFixed(3)}) rotate(${pose.starryRotateDeg.toFixed(2)}deg)`;
+      setElTransformOpacity(leftStarRef.current, pose.starryOpacity, starTransform);
+      setElTransformOpacity(rightStarRef.current, pose.starryOpacity, starTransform);
 
       if (!cancelled) {
         if (isIdleSettled) {
-          idleTimerId = window.setTimeout(() => {
-            idleTimerId = null;
-            if (!cancelled) {
-              rafId = requestAnimationFrame(tick);
-            }
-          }, 80);
+          const nextDelayMs = computeNextIdleEyeEventDelayMs({
+            config: cfg,
+            prefersReducedMotion,
+            blinkCountdownSec,
+            spontaneousCountdownSec,
+            idleMs,
+            hasActivityTracker: Boolean(lastActivityMsRef),
+            silentFocusActive: silentFocusRef.current,
+            hasActiveManualPreview: isManualPreview,
+          });
+          isDormant = true;
+          if (nextDelayMs !== null) {
+            wasIdleSleeping = true;
+            idleTimerId = window.setTimeout(() => {
+              idleTimerId = null;
+              if (!cancelled && (typeof document === 'undefined' || !document.hidden)) {
+                rafId = requestAnimationFrame(tick);
+              }
+            }, nextDelayMs);
+          }
         } else {
           rafId = requestAnimationFrame(tick);
         }
       }
     };
 
-    rafId = requestAnimationFrame(tick);
+    const wakeLoop = (resetTimestamp = false) => {
+      if (cancelled || rafId !== 0) return;
+      if (typeof document !== 'undefined' && document.hidden) return;
+      if (idleTimerId !== null) {
+        window.clearTimeout(idleTimerId);
+        idleTimerId = null;
+      }
+      isDormant = false;
+      if (resetTimestamp) {
+        lastTs = performance.now();
+        wasIdleSleeping = false;
+      }
+      rafId = requestAnimationFrame(tick);
+    };
+    wakeLoopRef.current = () => wakeLoop(false);
+
+    const handlePointerWake = () => {
+      if (isDormant || idleTimerId !== null) {
+        wakeLoop(false);
+      }
+    };
+
+    const handleVisibilityChange = () => {
+      if (typeof document === 'undefined') return;
+      if (document.hidden) {
+        cancelScheduledTick();
+        wasIdleSleeping = false;
+      } else {
+        wakeLoop(true);
+      }
+    };
+
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', handleVisibilityChange);
+      document.addEventListener('mouseleave', handlePointerWake);
+    }
+    if (typeof window !== 'undefined') {
+      window.addEventListener('pointermove', handlePointerWake, { passive: true });
+      window.addEventListener('notch:pointer-move', handlePointerWake);
+      window.addEventListener('blur', handlePointerWake);
+    }
+
+    if (typeof document === 'undefined' || !document.hidden) {
+      rafId = requestAnimationFrame(tick);
+    }
     return () => {
       cancelled = true;
+      wakeLoopRef.current = null;
       cancelScheduledTick();
+      if (typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', handleVisibilityChange);
+        document.removeEventListener('mouseleave', handlePointerWake);
+      }
+      if (typeof window !== 'undefined') {
+        window.removeEventListener('pointermove', handlePointerWake);
+        window.removeEventListener('notch:pointer-move', handlePointerWake);
+        window.removeEventListener('blur', handlePointerWake);
+      }
     };
   }, [lastActivityMsRef, pointerPosRef, prefersReducedMotion]);
+
+  useEffect(() => {
+    wakeLoopRef.current?.();
+  }, [eyeConfig, silentFocusActive, previewRequest, contextSignal]);
 
   return (
     <div
