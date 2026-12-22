@@ -1,4 +1,126 @@
 use super::*;
+use std::collections::HashMap;
+use std::time::{Duration, Instant};
+
+pub const PID_EXE_CACHE_TTL: Duration = Duration::from_secs(30);
+
+/// Short-lived PID-to-executable-name cache to avoid opening Win32 process handles every poll.
+#[derive(Debug, Clone)]
+pub struct PidExeCache {
+    entries: HashMap<u32, (String, Instant)>,
+    ttl: Duration,
+}
+
+impl Default for PidExeCache {
+    fn default() -> Self {
+        Self::new(PID_EXE_CACHE_TTL)
+    }
+}
+
+impl PidExeCache {
+    pub fn new(ttl: Duration) -> Self {
+        Self {
+            entries: HashMap::new(),
+            ttl,
+        }
+    }
+
+    pub fn get_or_resolve<F>(&mut self, pid: u32, now: Instant, resolver: F) -> String
+    where
+        F: FnOnce(u32) -> Option<String>,
+    {
+        if let Some((cached, inserted_at)) = self.entries.get(&pid) {
+            if now.saturating_duration_since(*inserted_at) < self.ttl {
+                return cached.clone();
+            }
+        }
+
+        if self.entries.len() > 128 {
+            self.prune_expired(now);
+        }
+
+        let resolved = resolver(pid).unwrap_or_else(|| format!("PID {pid}"));
+        self.entries.insert(pid, (resolved.clone(), now));
+        resolved
+    }
+
+    pub fn prune_expired(&mut self, now: Instant) {
+        let ttl = self.ttl;
+        self.entries
+            .retain(|_, (_, inserted_at)| now.saturating_duration_since(*inserted_at) < ttl);
+    }
+
+    pub fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+}
+
+/// Persistent WASAPI session poller that lives on a single MTA worker thread and reuses
+/// its COM `IMMDeviceEnumerator` and PID-to-executable cache across polls.
+pub struct WasapiSessionPoller {
+    #[cfg(windows)]
+    enumerator: Option<windows::Win32::Media::Audio::IMMDeviceEnumerator>,
+    pid_cache: PidExeCache,
+}
+
+impl Default for WasapiSessionPoller {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl WasapiSessionPoller {
+    pub fn new() -> Self {
+        Self {
+            #[cfg(windows)]
+            enumerator: None,
+            pid_cache: PidExeCache::default(),
+        }
+    }
+
+    /// Lists WASAPI sessions and returns `(sessions, has_active_app_session)` while reusing
+    /// the COM `IMMDeviceEnumerator` and PID executable cache.
+    pub fn list_sessions_with_activity(&mut self) -> Result<(Vec<WasapiSessionDto>, bool), String> {
+        #[cfg(windows)]
+        {
+            use windows::Win32::Media::Audio::{IMMDeviceEnumerator, MMDeviceEnumerator};
+            use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_ALL};
+
+            let _com = ComApartmentGuard::init_mta();
+            if self.enumerator.is_none() {
+                let enumerator: IMMDeviceEnumerator =
+                    unsafe { CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL) }
+                        .map_err(|e| format!("MMDeviceEnumerator failed: {e}"))?;
+                self.enumerator = Some(enumerator);
+            }
+
+            let enumerator = self
+                .enumerator
+                .as_ref()
+                .ok_or_else(|| "MMDeviceEnumerator unavailable".to_string())?;
+
+            let res = list_wasapi_sessions_with_enumerator(enumerator, &mut self.pid_cache);
+            if res.is_err() {
+                // Drop cached COM enumerator so the next poll self-heals (e.g. audio service restart).
+                self.enumerator = None;
+            }
+            res
+        }
+
+        #[cfg(not(windows))]
+        {
+            Ok((Vec::new(), false))
+        }
+    }
+
+    pub fn list_sessions(&mut self) -> Result<Vec<WasapiSessionDto>, String> {
+        self.list_sessions_with_activity().map(|(sessions, _)| sessions)
+    }
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -167,161 +289,188 @@ fn apply_endpoint_volume(
     }
 }
 
+#[cfg(windows)]
+static SHARED_PID_EXE_CACHE: std::sync::OnceLock<std::sync::Mutex<PidExeCache>> =
+    std::sync::OnceLock::new();
+
+#[cfg(windows)]
+fn shared_pid_cache() -> &'static std::sync::Mutex<PidExeCache> {
+    SHARED_PID_EXE_CACHE.get_or_init(|| std::sync::Mutex::new(PidExeCache::default()))
+}
+
+#[cfg(windows)]
+fn list_wasapi_sessions_with_enumerator(
+    enumerator: &windows::Win32::Media::Audio::IMMDeviceEnumerator,
+    pid_cache: &mut PidExeCache,
+) -> Result<(Vec<WasapiSessionDto>, bool), String> {
+    use windows::core::Interface;
+    use windows::Win32::Media::Audio::Endpoints::IAudioEndpointVolume;
+    use windows::Win32::Media::Audio::{
+        eCapture, eConsole, eRender, AudioSessionStateActive, AudioSessionStateExpired,
+        AudioSessionStateInactive, IAudioSessionControl2, IAudioSessionManager2,
+        ISimpleAudioVolume, DEVICE_STATE_ACTIVE,
+    };
+    use windows::Win32::System::Com::CLSCTX_ALL;
+
+    let now = Instant::now();
+    unsafe {
+        let mut out = Vec::new();
+        let mut has_active_app_session = false;
+
+        let render_device = enumerator.GetDefaultAudioEndpoint(eRender, eConsole).ok();
+        if let Some(ref device) = render_device {
+            if let Ok(endpoint_vol) = device.Activate::<IAudioEndpointVolume>(CLSCTX_ALL, None) {
+                let level = endpoint_vol.GetMasterVolumeLevelScalar().unwrap_or(1.0);
+                let muted = endpoint_vol.GetMute().map(|b| b.as_bool()).unwrap_or(false);
+                out.push(WasapiSessionDto {
+                    id: "master".to_string(),
+                    pid: 0,
+                    name: "Master Output".to_string(),
+                    channel: "output".to_string(),
+                    volume: (level * 100.0).round().clamp(0.0, 100.0) as u8,
+                    muted,
+                    accent: "#38BDF8".to_string(),
+                    glyph: "podcast".to_string(),
+                });
+            }
+        }
+
+        let mut default_mic_id: Option<String> = None;
+        if let Ok(mic_device) = enumerator.GetDefaultAudioEndpoint(eCapture, eConsole) {
+            default_mic_id = read_device_id(&mic_device);
+            if let Ok(mic_vol) = mic_device.Activate::<IAudioEndpointVolume>(CLSCTX_ALL, None) {
+                let level = mic_vol.GetMasterVolumeLevelScalar().unwrap_or(1.0);
+                let muted = mic_vol.GetMute().map(|b| b.as_bool()).unwrap_or(false);
+                out.push(WasapiSessionDto {
+                    id: "mic".to_string(),
+                    pid: 0,
+                    name: read_device_friendly_name(&mic_device),
+                    channel: "input".to_string(),
+                    volume: (level * 100.0).round().clamp(0.0, 100.0) as u8,
+                    muted,
+                    accent: "#34D399".to_string(),
+                    glyph: "mic".to_string(),
+                });
+            }
+        }
+
+        if let Ok(collection) = enumerator.EnumAudioEndpoints(eCapture, DEVICE_STATE_ACTIVE) {
+            let mic_count = collection.GetCount().unwrap_or(0);
+            let mut extra_mics = Vec::new();
+            for idx in 0..mic_count {
+                let Ok(ep) = collection.Item(idx) else {
+                    continue;
+                };
+                let Some(dev_id) = read_device_id(&ep) else {
+                    continue;
+                };
+                if default_mic_id.as_deref() == Some(dev_id.as_str()) {
+                    continue;
+                }
+                let Ok(mic_vol) = ep.Activate::<IAudioEndpointVolume>(CLSCTX_ALL, None) else {
+                    continue;
+                };
+                let level = mic_vol.GetMasterVolumeLevelScalar().unwrap_or(1.0);
+                let muted = mic_vol.GetMute().map(|b| b.as_bool()).unwrap_or(false);
+                extra_mics.push(WasapiSessionDto {
+                    id: format!("mic-dev:{dev_id}"),
+                    pid: 0,
+                    name: read_device_friendly_name(&ep),
+                    channel: "input".to_string(),
+                    volume: (level * 100.0).round().clamp(0.0, 100.0) as u8,
+                    muted,
+                    accent: "#34D399".to_string(),
+                    glyph: "mic".to_string(),
+                });
+            }
+            extra_mics.sort_by(|a, b| {
+                a.name
+                    .to_ascii_lowercase()
+                    .cmp(&b.name.to_ascii_lowercase())
+                    .then_with(|| a.id.cmp(&b.id))
+            });
+            out.extend(extra_mics);
+        }
+
+        if let Some(device) = render_device {
+            let mgr: IAudioSessionManager2 = device
+                .Activate(CLSCTX_ALL, None)
+                .map_err(|e| format!("Activate IAudioSessionManager2 failed: {e}"))?;
+            let session_enum = mgr
+                .GetSessionEnumerator()
+                .map_err(|e| format!("GetSessionEnumerator failed: {e}"))?;
+            let count = session_enum.GetCount().unwrap_or(0);
+            let mut raw_sessions = Vec::new();
+
+            for idx in 0..count {
+                let Ok(ctrl) = session_enum.GetSession(idx) else {
+                    continue;
+                };
+                let state = ctrl.GetState().unwrap_or(AudioSessionStateInactive);
+                if state == AudioSessionStateExpired {
+                    continue;
+                }
+                let is_active = state == AudioSessionStateActive;
+                let Ok(ctrl2) = ctrl.cast::<IAudioSessionControl2>() else {
+                    continue;
+                };
+                let pid = ctrl2.GetProcessId().unwrap_or(0);
+                if pid == 0 {
+                    continue;
+                }
+                if is_active {
+                    has_active_app_session = true;
+                }
+                let Ok(simple_vol) = ctrl.cast::<ISimpleAudioVolume>() else {
+                    continue;
+                };
+                let vol = simple_vol.GetMasterVolume().unwrap_or(1.0);
+                let muted = simple_vol.GetMute().map(|b| b.as_bool()).unwrap_or(false);
+
+                let exe_name = pid_cache.get_or_resolve(pid, now, resolve_process_exe_name);
+                let exe_lower = exe_name.trim().to_ascii_lowercase();
+                let (friendly, accent, glyph) = classify_audio_session_app(&exe_name);
+                let display_name = if friendly == "Audio App" {
+                    exe_name
+                } else {
+                    friendly.to_string()
+                };
+
+                raw_sessions.push(RawWasapiAppSession {
+                    pid,
+                    exe_lower,
+                    display_name,
+                    accent: accent.to_string(),
+                    glyph: glyph.to_string(),
+                    volume: (vol * 100.0).round().clamp(0.0, 100.0) as u8,
+                    muted,
+                    is_active,
+                });
+            }
+
+            out.extend(aggregate_wasapi_app_sessions(raw_sessions));
+        }
+
+        Ok((out, has_active_app_session))
+    }
+}
+
 /// Lists active WASAPI master endpoint, active capture endpoints with friendly names, and aggregated per-app render sessions.
 pub fn list_wasapi_sessions() -> Result<Vec<WasapiSessionDto>, String> {
     #[cfg(windows)]
     {
-        use windows::core::Interface;
-        use windows::Win32::Media::Audio::Endpoints::IAudioEndpointVolume;
-        use windows::Win32::Media::Audio::{
-            eCapture, eConsole, eRender, AudioSessionStateActive, AudioSessionStateExpired,
-            AudioSessionStateInactive, IAudioSessionControl2, IAudioSessionManager2,
-            IMMDeviceEnumerator, ISimpleAudioVolume, MMDeviceEnumerator, DEVICE_STATE_ACTIVE,
-        };
+        use windows::Win32::Media::Audio::{IMMDeviceEnumerator, MMDeviceEnumerator};
         use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_ALL};
 
         let _com = ComApartmentGuard::init_mta();
-        unsafe {
-            let enumerator: IMMDeviceEnumerator =
-                CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)
-                    .map_err(|e| format!("MMDeviceEnumerator failed: {e}"))?;
-            let mut out = Vec::new();
+        let enumerator: IMMDeviceEnumerator =
+            unsafe { CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL) }
+                .map_err(|e| format!("MMDeviceEnumerator failed: {e}"))?;
 
-            let render_device = enumerator.GetDefaultAudioEndpoint(eRender, eConsole).ok();
-            if let Some(ref device) = render_device {
-                if let Ok(endpoint_vol) = device.Activate::<IAudioEndpointVolume>(CLSCTX_ALL, None)
-                {
-                    let level = endpoint_vol.GetMasterVolumeLevelScalar().unwrap_or(1.0);
-                    let muted = endpoint_vol.GetMute().map(|b| b.as_bool()).unwrap_or(false);
-                    out.push(WasapiSessionDto {
-                        id: "master".to_string(),
-                        pid: 0,
-                        name: "Master Output".to_string(),
-                        channel: "output".to_string(),
-                        volume: (level * 100.0).round().clamp(0.0, 100.0) as u8,
-                        muted,
-                        accent: "#38BDF8".to_string(),
-                        glyph: "podcast".to_string(),
-                    });
-                }
-            }
-
-            let mut default_mic_id: Option<String> = None;
-            if let Ok(mic_device) = enumerator.GetDefaultAudioEndpoint(eCapture, eConsole) {
-                default_mic_id = read_device_id(&mic_device);
-                if let Ok(mic_vol) = mic_device.Activate::<IAudioEndpointVolume>(CLSCTX_ALL, None) {
-                    let level = mic_vol.GetMasterVolumeLevelScalar().unwrap_or(1.0);
-                    let muted = mic_vol.GetMute().map(|b| b.as_bool()).unwrap_or(false);
-                    out.push(WasapiSessionDto {
-                        id: "mic".to_string(),
-                        pid: 0,
-                        name: read_device_friendly_name(&mic_device),
-                        channel: "input".to_string(),
-                        volume: (level * 100.0).round().clamp(0.0, 100.0) as u8,
-                        muted,
-                        accent: "#34D399".to_string(),
-                        glyph: "mic".to_string(),
-                    });
-                }
-            }
-
-            if let Ok(collection) = enumerator.EnumAudioEndpoints(eCapture, DEVICE_STATE_ACTIVE) {
-                let mic_count = collection.GetCount().unwrap_or(0);
-                let mut extra_mics = Vec::new();
-                for idx in 0..mic_count {
-                    let Ok(ep) = collection.Item(idx) else {
-                        continue;
-                    };
-                    let Some(dev_id) = read_device_id(&ep) else {
-                        continue;
-                    };
-                    if default_mic_id.as_deref() == Some(dev_id.as_str()) {
-                        continue;
-                    }
-                    let Ok(mic_vol) = ep.Activate::<IAudioEndpointVolume>(CLSCTX_ALL, None) else {
-                        continue;
-                    };
-                    let level = mic_vol.GetMasterVolumeLevelScalar().unwrap_or(1.0);
-                    let muted = mic_vol.GetMute().map(|b| b.as_bool()).unwrap_or(false);
-                    extra_mics.push(WasapiSessionDto {
-                        id: format!("mic-dev:{dev_id}"),
-                        pid: 0,
-                        name: read_device_friendly_name(&ep),
-                        channel: "input".to_string(),
-                        volume: (level * 100.0).round().clamp(0.0, 100.0) as u8,
-                        muted,
-                        accent: "#34D399".to_string(),
-                        glyph: "mic".to_string(),
-                    });
-                }
-                extra_mics.sort_by(|a, b| {
-                    a.name
-                        .to_ascii_lowercase()
-                        .cmp(&b.name.to_ascii_lowercase())
-                        .then_with(|| a.id.cmp(&b.id))
-                });
-                out.extend(extra_mics);
-            }
-
-            if let Some(device) = render_device {
-                let mgr: IAudioSessionManager2 = device
-                    .Activate(CLSCTX_ALL, None)
-                    .map_err(|e| format!("Activate IAudioSessionManager2 failed: {e}"))?;
-                let session_enum = mgr
-                    .GetSessionEnumerator()
-                    .map_err(|e| format!("GetSessionEnumerator failed: {e}"))?;
-                let count = session_enum.GetCount().unwrap_or(0);
-                let mut raw_sessions = Vec::new();
-
-                for idx in 0..count {
-                    let Ok(ctrl) = session_enum.GetSession(idx) else {
-                        continue;
-                    };
-                    let state = ctrl.GetState().unwrap_or(AudioSessionStateInactive);
-                    if state == AudioSessionStateExpired {
-                        continue;
-                    }
-                    let is_active = state == AudioSessionStateActive;
-                    let Ok(ctrl2) = ctrl.cast::<IAudioSessionControl2>() else {
-                        continue;
-                    };
-                    let pid = ctrl2.GetProcessId().unwrap_or(0);
-                    if pid == 0 {
-                        continue;
-                    }
-                    let Ok(simple_vol) = ctrl.cast::<ISimpleAudioVolume>() else {
-                        continue;
-                    };
-                    let vol = simple_vol.GetMasterVolume().unwrap_or(1.0);
-                    let muted = simple_vol.GetMute().map(|b| b.as_bool()).unwrap_or(false);
-
-                    let exe_name =
-                        resolve_process_exe_name(pid).unwrap_or_else(|| format!("PID {pid}"));
-                    let exe_lower = exe_name.trim().to_ascii_lowercase();
-                    let (friendly, accent, glyph) = classify_audio_session_app(&exe_name);
-                    let display_name = if friendly == "Audio App" {
-                        exe_name
-                    } else {
-                        friendly.to_string()
-                    };
-
-                    raw_sessions.push(RawWasapiAppSession {
-                        pid,
-                        exe_lower,
-                        display_name,
-                        accent: accent.to_string(),
-                        glyph: glyph.to_string(),
-                        volume: (vol * 100.0).round().clamp(0.0, 100.0) as u8,
-                        muted,
-                        is_active,
-                    });
-                }
-
-                out.extend(aggregate_wasapi_app_sessions(raw_sessions));
-            }
-
-            Ok(out)
-        }
+        let mut guard = shared_pid_cache()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        list_wasapi_sessions_with_enumerator(&enumerator, &mut guard).map(|(sessions, _)| sessions)
     }
 
     #[cfg(not(windows))]

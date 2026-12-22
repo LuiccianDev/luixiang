@@ -34,7 +34,7 @@ pub(super) struct WsClientSessionState {
     pub(super) hello_negotiated: bool,
     pub(super) negotiated_caps: HashSet<String>,
     pub(super) metrics_interval_ms: u64,
-    pub(super) last_media_json: Option<String>,
+    pub(super) last_media_snapshot: Option<GsmtcNowPlayingDto>,
     pub(super) last_audio_json: Option<String>,
     pub(super) last_stay_awake: Option<StayAwakeStateSnapshot>,
     pub(super) locally_sent_resolved: HashSet<String>,
@@ -48,7 +48,7 @@ impl WsClientSessionState {
             hello_negotiated: false,
             negotiated_caps: HashSet::new(),
             metrics_interval_ms: 1000,
-            last_media_json: None,
+            last_media_snapshot: None,
             last_audio_json: None,
             last_stay_awake: None,
             locally_sent_resolved: HashSet::new(),
@@ -88,10 +88,19 @@ pub(super) async fn collect_live_tick_frames(
     if session.allows(&cfg, "media_lyrics") {
         let np = deps.media_service.now_playing();
         *deps.last_now_playing.write().await = Some(np.clone());
-        if let Some(media_json) = build_media_ws_json(&np) {
-            if session.last_media_json.as_deref() != Some(&media_json) {
-                session.last_media_json = Some(media_json.clone());
-                frames.push(media_json);
+        match classify_media_change(session.last_media_snapshot.as_ref(), &np) {
+            MediaEmissionKind::None => {}
+            MediaEmissionKind::Full => {
+                if let Some(media_json) = build_media_ws_json(&np) {
+                    session.last_media_snapshot = Some(np);
+                    frames.push(media_json);
+                }
+            }
+            MediaEmissionKind::PositionTick => {
+                if let Some(tick_json) = build_media_position_tick_ws_json(&np) {
+                    session.last_media_snapshot = Some(np);
+                    frames.push(tick_json);
+                }
             }
         }
     }
@@ -222,7 +231,7 @@ async fn handle_ws_connection(socket: WebSocket, deps: BridgeRuntimeDeps) {
                             }
                         }
                         if msg_type == "media" {
-                            session.last_media_json = Some(msg.clone());
+                            session.last_media_snapshot = Some(deps.media_service.now_playing());
                         } else if msg_type == "audio" {
                             session.last_audio_json = Some(msg.clone());
                         }

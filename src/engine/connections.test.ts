@@ -30,6 +30,7 @@ import {
   type AgentPromptRequest,
 } from './connections';
 import {
+  applyMediaPositionTick,
   buildHitRegionSignature,
   collectInteractiveHitRects,
   extractTopNotchHitRects,
@@ -693,6 +694,36 @@ test('hasNowPlayingChanged skips redundant updates and extractTopNotchHitRects f
     ),
     true
   );
+
+  // applyMediaPositionTick updates position/lyric index while preserving artwork & lyrics
+  assert.equal(applyMediaPositionTick(null, { positionSec: 5, durationSec: 180 }), null);
+  assert.equal(applyMediaPositionTick(idle, { positionSec: 5, durationSec: 180 }), idle);
+  const playing = {
+    ...idle,
+    active: true,
+    title: 'Paper Sky',
+    artist: 'Lumen Coast',
+    isPlaying: true,
+    positionSec: 10,
+    durationSec: 210,
+    artworkDataUrl: 'data:image/jpeg;base64,AAAA',
+    artworkHash: 'deadbeef',
+    lyrics: [{ timestampMs: 10_000, text: 'Hello world' }],
+    activeLyricIndex: 0,
+  };
+  assert.equal(
+    applyMediaPositionTick(playing, { positionSec: 10, durationSec: 210, activeLyricIndex: 0 }),
+    playing
+  );
+  const ticked = applyMediaPositionTick(playing, {
+    positionSec: 11,
+    durationSec: 210,
+    activeLyricIndex: 1,
+  });
+  assert.equal(ticked?.positionSec, 11);
+  assert.equal(ticked?.activeLyricIndex, 1);
+  assert.equal(ticked?.artworkDataUrl, 'data:image/jpeg;base64,AAAA');
+  assert.deepEqual(ticked?.lyrics, playing.lyrics);
 
   const mixedRects = [
     { x: 888, y: 0, width: 144, height: 30, role: 'top' as const },

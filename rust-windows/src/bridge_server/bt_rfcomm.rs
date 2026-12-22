@@ -343,7 +343,7 @@ pub(super) async fn run_rfcomm_session(
                             }
                         }
                         if msg_type == "media" {
-                            session.last_media_json = Some(msg.clone());
+                            session.last_media_snapshot = Some(deps.media_service.now_playing());
                         } else if msg_type == "audio" {
                             session.last_audio_json = Some(msg.clone());
                         }

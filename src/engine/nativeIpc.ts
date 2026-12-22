@@ -898,6 +898,12 @@ export interface GsmtcNowPlayingDto {
   activeLyricIndex?: number | null;
 }
 
+export interface MediaPositionTickDto {
+  positionSec: number;
+  durationSec: number;
+  activeLyricIndex?: number | null;
+}
+
 export interface StoredNoteDto {
   noteId: string;
   title: string;
@@ -1226,6 +1232,32 @@ export function hasNowPlayingChanged(
     return false;
   }
   return prev.positionSec !== next.positionSec;
+}
+
+/**
+ * Merges a lightweight `media:position` tick into the last hydrated `GsmtcNowPlayingDto`
+ * snapshot without mutating artwork, lyrics, or metadata fields.
+ */
+export function applyMediaPositionTick(
+  prev: GsmtcNowPlayingDto | null,
+  tick: MediaPositionTickDto
+): GsmtcNowPlayingDto | null {
+  if (!prev || !prev.active) return prev;
+  const nextActiveLyricIndex =
+    tick.activeLyricIndex === undefined ? prev.activeLyricIndex : tick.activeLyricIndex;
+  if (
+    prev.positionSec === tick.positionSec &&
+    prev.durationSec === tick.durationSec &&
+    prev.activeLyricIndex === nextActiveLyricIndex
+  ) {
+    return prev;
+  }
+  return {
+    ...prev,
+    positionSec: tick.positionSec,
+    durationSec: tick.durationSec,
+    activeLyricIndex: nextActiveLyricIndex,
+  };
 }
 
 /**

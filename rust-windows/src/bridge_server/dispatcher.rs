@@ -206,7 +206,7 @@ pub(super) async fn process_inbound_message(
             if session.allows(&cfg, "media_lyrics") {
                 let np = deps.media_service.now_playing();
                 if let Some(media_json) = build_media_ws_json(&np) {
-                    session.last_media_json = Some(media_json.clone());
+                    session.last_media_snapshot = Some(np);
                     outbound_json.push(media_json);
                 }
             }

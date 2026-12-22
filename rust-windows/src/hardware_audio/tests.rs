@@ -112,6 +112,140 @@
     }
 
     #[test]
+    fn caches_brightness_backend_per_topology_and_skips_failed_probes() {
+        let mut cache: Option<CachedBrightnessBackend> = None;
+        let mut wmi_calls = 0usize;
+        let mut ddc_calls = 0usize;
+
+        // 1) Desktop topology where WMI fails and DDC/CI succeeds -> caches DdcCi
+        let dto1 = resolve_cached_brightness_backend(
+            &mut cache,
+            &[101, 202],
+            false,
+            || {
+                wmi_calls += 1;
+                None
+            },
+            || {
+                ddc_calls += 1;
+                Some(65)
+            },
+        );
+        assert_eq!(dto1.backend, "ddc_ci");
+        assert_eq!(dto1.percent, 65);
+        assert!(dto1.supported);
+        assert_eq!((wmi_calls, ddc_calls), (1, 1));
+
+        // 2) Same topology -> skips WMI completely and queries DDC/CI directly
+        let dto2 = resolve_cached_brightness_backend(
+            &mut cache,
+            &[101, 202],
+            false,
+            || {
+                wmi_calls += 1;
+                None
+            },
+            || {
+                ddc_calls += 1;
+                Some(72)
+            },
+        );
+        assert_eq!(dto2.backend, "ddc_ci");
+        assert_eq!(dto2.percent, 72);
+        assert_eq!((wmi_calls, ddc_calls), (1, 2));
+
+        // 3) Topology changes to unsupported monitor -> re-probes once and caches Unsupported
+        let dto3 = resolve_cached_brightness_backend(
+            &mut cache,
+            &[303],
+            false,
+            || {
+                wmi_calls += 1;
+                None
+            },
+            || {
+                ddc_calls += 1;
+                None
+            },
+        );
+        assert_eq!(dto3.backend, "unsupported");
+        assert!(!dto3.supported);
+        assert_eq!((wmi_calls, ddc_calls), (2, 3));
+
+        // 4) Subsequent calls on unsupported topology invoke neither WMI nor DDC/CI
+        let dto4 = resolve_cached_brightness_backend(
+            &mut cache,
+            &[303],
+            false,
+            || {
+                wmi_calls += 1;
+                Some(50)
+            },
+            || {
+                ddc_calls += 1;
+                Some(50)
+            },
+        );
+        assert_eq!(dto4.backend, "unsupported");
+        assert!(!dto4.supported);
+        assert_eq!((wmi_calls, ddc_calls), (2, 3));
+
+        // 5) force_refresh bypasses cached Unsupported and detects WMI
+        let dto5 = resolve_cached_brightness_backend(
+            &mut cache,
+            &[303],
+            true,
+            || {
+                wmi_calls += 1;
+                Some(88)
+            },
+            || {
+                ddc_calls += 1;
+                None
+            },
+        );
+        assert_eq!(dto5.backend, "wmi");
+        assert_eq!(dto5.percent, 88);
+        assert_eq!((wmi_calls, ddc_calls), (3, 3));
+    }
+
+    #[test]
+    fn pid_exe_cache_reuses_entries_until_ttl_expires() {
+        use std::time::{Duration, Instant};
+
+        let mut cache = PidExeCache::new(Duration::from_secs(30));
+        let t0 = Instant::now();
+        let mut resolver_calls = 0usize;
+
+        let name1 = cache.get_or_resolve(4242, t0, |_| {
+            resolver_calls += 1;
+            Some("Spotify".to_string())
+        });
+        assert_eq!(name1, "Spotify");
+        assert_eq!(resolver_calls, 1);
+
+        // Within TTL -> returns cached value without invoking resolver
+        let name2 = cache.get_or_resolve(4242, t0 + Duration::from_secs(10), |_| {
+            resolver_calls += 1;
+            Some("Other".to_string())
+        });
+        assert_eq!(name2, "Spotify");
+        assert_eq!(resolver_calls, 1);
+
+        // Past TTL -> re-resolves
+        let name3 = cache.get_or_resolve(4242, t0 + Duration::from_secs(31), |_| {
+            resolver_calls += 1;
+            Some("SpotifyNew".to_string())
+        });
+        assert_eq!(name3, "SpotifyNew");
+        assert_eq!(resolver_calls, 2);
+
+        // Fallback when process name cannot be resolved
+        let fallback = cache.get_or_resolve(9999, t0 + Duration::from_secs(31), |_| None);
+        assert_eq!(fallback, "PID 9999");
+    }
+
+    #[test]
     fn resolves_brightness_target_selection_respecting_unsupported_monitors() {
         let monitors = vec![
             BrightnessMonitorDto {

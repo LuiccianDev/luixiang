@@ -9,12 +9,14 @@ import {
 import { TRACKS } from '../config/data';
 import { deriveHarmonicPalette, rgbToHex } from '../engine/color';
 import {
+  applyMediaPositionTick,
   hasNowPlayingChanged,
   listenNativeEvent,
   nativeGetNowPlaying,
   nativeMediaCommand,
   nativeSetAudioSession,
   type GsmtcNowPlayingDto,
+  type MediaPositionTickDto,
 } from '../engine/nativeIpc';
 
 export interface UseMediaRuntimeParams {
@@ -71,12 +73,13 @@ export function useMediaRuntime({
     return () => window.clearInterval(id);
   }, [isPlaying, musicEmpty, trackIdx, nativeDesktop, nativeNowPlaying, isExpandedRef, keepLyricsAliveRef, isShellTransitioningRef]);
 
-  /* Live WinRT GSMTC Now Playing push subscription (`media:updated`) + initial cached snapshot hydration */
+  /* Live WinRT GSMTC Now Playing push subscription (`media:updated` + `media:position`) + initial cached snapshot hydration */
   const lastNowPlayingRef = useRef<GsmtcNowPlayingDto | null>(null);
   useEffect(() => {
     if (!nativeDesktop) return;
     let cancelled = false;
-    let unlisten: (() => void) | null = null;
+    let unlistenUpdated: (() => void) | null = null;
+    let unlistenPosition: (() => void) | null = null;
 
     const applySnapshot = (next: GsmtcNowPlayingDto) => {
       if (cancelled) return;
@@ -105,6 +108,23 @@ export function useMediaRuntime({
       }
     };
 
+    const applyPositionTick = (tick: MediaPositionTickDto) => {
+      if (cancelled) return;
+      const merged = applyMediaPositionTick(lastNowPlayingRef.current, tick);
+      if (!merged || merged === lastNowPlayingRef.current) return;
+      lastNowPlayingRef.current = merged;
+      if (
+        (!isExpandedRef.current && !keepLyricsAliveRef?.current) ||
+        isShellTransitioningRef.current
+      ) {
+        return;
+      }
+      setElapsed(tick.positionSec);
+      if (typeof tick.activeLyricIndex === 'number') {
+        setLyricIdx(tick.activeLyricIndex);
+      }
+    };
+
     void nativeGetNowPlaying().then((res) => {
       if (!cancelled && res.ok) {
         applySnapshot(res.data);
@@ -117,14 +137,24 @@ export function useMediaRuntime({
       }
     }).then((fn) => {
       if (cancelled) fn();
-      else unlisten = fn;
+      else unlistenUpdated = fn;
+    });
+
+    void listenNativeEvent<MediaPositionTickDto>('media:position', (payload) => {
+      if (payload) {
+        applyPositionTick(payload);
+      }
+    }).then((fn) => {
+      if (cancelled) fn();
+      else unlistenPosition = fn;
     });
 
     return () => {
       cancelled = true;
-      unlisten?.();
+      unlistenUpdated?.();
+      unlistenPosition?.();
     };
-  }, [nativeDesktop, isExpandedRef, keepLyricsAliveRef]);
+  }, [nativeDesktop, isExpandedRef, keepLyricsAliveRef, isShellTransitioningRef]);
 
   const currentTrack = useMemo(() => {
     const base = TRACKS[trackIdx];
