@@ -3,59 +3,93 @@ name: Release
 on:
   push:
     tags:
-      - 'v*'
+      - "v[0-9]+.[0-9]+.[0-9]+"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to verify and publish (e.g. v0.1.0)"
+        required: true
+        type: string
 
 permissions:
   contents: read
 
+concurrency:
+  group: release-${{ inputs.tag || github.ref }}
+  cancel-in-progress: false
+
 jobs:
-  verify:
-    name: Verify Release Manifests & Contracts
+  verify-tag:
+    name: Verify release tag
     runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      tag: ${{ steps.state.outputs.tag }}
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          node-version: 22
+          ref: ${{ inputs.tag || github.ref_name }}
+          persist-credentials: false
+          fetch-depth: 0
 
-      - name: Verify cross-manifest version parity against release tag
-        run: node scripts/check-manifests.mjs --tag "${GITHUB_REF_NAME}"
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "22"
 
-      - name: Run full contract parity suite
-        run: npm run verify:contracts
+      - name: Verify tag matches project manifests, contracts, and changelog
+        id: state
+        shell: bash
+        env:
+          TAG: ${{ inputs.tag || github.ref_name }}
+        run: |
+          node scripts/release.mjs --check --expect-tag "$TAG"
+          node scripts/check-manifests.mjs --tag "$TAG"
+          npm run verify:contracts
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+
+  verify-ci:
+    name: Verify full CI suite on release tag
+    needs: verify-tag
+    permissions:
+      contents: read
+    uses: ./.github/workflows/ci.yml
+    with:
+      ref: ${{ needs.verify-tag.outputs.tag }}
 
   build-windows:
     name: Build Windows Installers (MSI & NSIS)
-    needs: verify
+    needs: [verify-tag, verify-ci]
     runs-on: windows-latest
+    timeout-minutes: 35
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          node-version: 22
+          ref: ${{ needs.verify-tag.outputs.tag }}
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "22"
           cache: npm
 
-      - name: Install Rust stable toolchain
-        uses: dtolnay/rust-toolchain@stable
-
-      - name: Cache Cargo dependencies
-        uses: Swatinem/rust-cache@v2
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
         with:
-          workspaces: rust-windows -> target
+          toolchain: stable
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: "rust-windows -> target"
 
       - name: Install frontend dependencies
         run: npm ci --legacy-peer-deps
 
+      - name: Build MCP helper binary (release)
+        run: cargo build --manifest-path rust-windows/Cargo.toml --release --bin luixiang-mcp
+
       - name: Build Windows MSI and NSIS installers
         run: npm run build:installer
 
-      - name: Verify binaries and installer artifacts
+      - name: Verify release binaries and installer artifacts
         shell: pwsh
         run: |
           $releaseDir = "rust-windows/target/release"
@@ -79,45 +113,47 @@ jobs:
             exit 1
           }
 
-          Write-Host "Verified release binaries:"
+          Write-Host "Verified binaries:"
           $requiredBins | ForEach-Object { Write-Host "  - $_" }
           Write-Host "Verified installers:"
           ($msiEs + $msiEn + $nsis) | ForEach-Object { Write-Host "  - $($_.FullName)" }
 
       - name: Upload Windows installer artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: windows-installers
           path: |
             rust-windows/target/release/bundle/msi/*.msi
             rust-windows/target/release/bundle/nsis/*-setup.exe
           if-no-files-found: error
+          retention-days: 7
 
   build-android:
     name: Build Android Companion APK
-    needs: verify
+    needs: [verify-tag, verify-ci]
     runs-on: ubuntu-latest
+    timeout-minutes: 25
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          node-version: 22
+          ref: ${{ needs.verify-tag.outputs.tag }}
+          persist-credentials: false
 
-      - name: Setup Java 21
-        uses: actions/setup-java@v5
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "22"
+
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin
-          java-version: '21'
+          java-version: "21"
 
-      - name: Setup Gradle caching
-        uses: gradle/actions/setup-gradle@v4
+      - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
         with:
-          gradle-home-cache-cleanup: true
+          cache-cleanup: on-success
 
       - name: Build Android release or localRelease APK
+        shell: bash
         env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           KEYSTORE_PATH: ${{ secrets.KEYSTORE_PATH }}
@@ -136,15 +172,17 @@ jobs:
             echo "Building signed Android release APK from KEYSTORE_PATH..."
             node scripts/run-android.mjs :app:assembleRelease
           else
-            echo "Android signing secrets not configured; falling back to localRelease APK..."
+            echo "Android release keystore secrets not configured; building localRelease APK..."
             npm run android:build-release
           fi
 
       - name: Clean up decoded keystore
         if: always()
+        shell: bash
         run: rm -f "${RUNNER_TEMP}/luixiang-upload-key.jks"
 
       - name: Verify Android APK output
+        shell: bash
         run: |
           set -euo pipefail
           APK_COUNT=$(find app-android/app/build/outputs/apk -type f -name '*.apk' | wc -l)
@@ -155,48 +193,77 @@ jobs:
           find app-android/app/build/outputs/apk -type f -name '*.apk' -print
 
       - name: Upload Android APK artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: android-apk
           path: app-android/app/build/outputs/apk/**/*.apk
           if-no-files-found: error
+          retention-days: 7
 
-  publish-draft-release:
-    name: Create Draft GitHub Release
-    needs:
-      - build-windows
-      - build-android
+  github-release:
+    name: Publish GitHub Release
+    needs: [verify-tag, build-windows, build-android]
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     permissions:
       contents: write
+      id-token: write
+      attestations: write
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.verify-tag.outputs.tag }}
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "22"
+
       - name: Download Windows installers
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: windows-installers
-          path: release-assets
+          path: release-assets/windows
 
       - name: Download Android APK
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: android-apk
-          path: release-assets
+          path: release-assets/android
 
       - name: Flatten release assets and generate SHA256SUMS.txt
+        shell: bash
         run: |
           set -euo pipefail
           mkdir -p dist-release
           find release-assets -type f \( -name '*.msi' -o -name '*-setup.exe' -o -name '*.apk' \) -exec cp -v {} dist-release/ \;
-          (cd dist-release && sha256sum * > SHA256SUMS.txt)
+          (cd dist-release && LC_ALL=C sha256sum * > SHA256SUMS.txt && sha256sum -c SHA256SUMS.txt)
           cat dist-release/SHA256SUMS.txt
 
-      - name: Create Draft GitHub Release
-        uses: softprops/action-gh-release@v2
+      - name: Extract release notes from CHANGELOG
+        shell: bash
+        env:
+          TAG: ${{ needs.verify-tag.outputs.tag }}
+        run: node scripts/release.mjs --extract-notes "$TAG" --output release_body.md
+
+      - name: Attest build provenance (SLSA)
+        if: ${{ !github.event.repository.private || vars.ENABLE_ATTESTATIONS == 'true' }}
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
-          draft: true
-          generate_release_notes: true
-          files: |
-            dist-release/*.msi
-            dist-release/*-setup.exe
-            dist-release/*.apk
-            dist-release/SHA256SUMS.txt
+          subject-path: dist-release/*
+
+      - name: Create or update GitHub Release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ needs.verify-tag.outputs.tag }}
+        run: |
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "Release $TAG already exists. Updating assets..."
+            gh release upload "$TAG" dist-release/* --clobber
+          else
+            gh release create "$TAG" dist-release/* \
+              --title "Luixiang $TAG" \
+              --notes-file release_body.md \
+              --latest
+          fi

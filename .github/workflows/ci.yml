@@ -1,30 +1,140 @@
 name: CI
 
 on:
-  pull_request:
   push:
-    branches:
-      - master
+    branches: [master]
+  pull_request:
+    branches: [master]
+  workflow_dispatch:
+  workflow_call:
+    inputs:
+      ref:
+        description: "Optional git ref to check out when called from another workflow"
+        required: false
+        type: string
+        default: ""
+  schedule:
+    - cron: "0 6 * * 1"
 
 permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  group: ${{ github.workflow }}-${{ inputs.ref || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  changes:
+    name: Detect changed paths
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    outputs:
+      frontend: ${{ steps.filter.outputs.frontend }}
+      rust: ${{ steps.filter.outputs.rust }}
+      android: ${{ steps.filter.outputs.android }}
+      manifests: ${{ steps.filter.outputs.manifests }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref || github.ref }}
+          persist-credentials: false
+          fetch-depth: 0
+
+      - id: filter
+        shell: bash
+        run: |
+          if [ "${{ github.event_name }}" != "pull_request" ]; then
+            echo "frontend=true" >> "$GITHUB_OUTPUT"
+            echo "rust=true" >> "$GITHUB_OUTPUT"
+            echo "android=true" >> "$GITHUB_OUTPUT"
+            echo "manifests=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          CHANGED=$(git diff --name-only "${{ github.event.pull_request.base.sha }}" "${{ github.sha }}")
+          echo "Changed files:"
+          echo "$CHANGED"
+
+          echo "manifests=true" >> "$GITHUB_OUTPUT"
+
+          if echo "$CHANGED" | grep -qE '^(src/|public/|index\.html$|package\.json$|package-lock\.json$|tsconfig\.json$|vite\.config\.ts$|\.github/workflows/ci\.yml$)'; then
+            echo "frontend=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "frontend=false" >> "$GITHUB_OUTPUT"
+          fi
+
+          if echo "$CHANGED" | grep -qE '^(rust-windows/|package\.json$|scripts/run-tauri\.mjs$|\.github/workflows/ci\.yml$)'; then
+            echo "rust=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "rust=false" >> "$GITHUB_OUTPUT"
+          fi
+
+          if echo "$CHANGED" | grep -qE '^(app-android/|package\.json$|scripts/run-android\.mjs$|\.github/workflows/ci\.yml$)'; then
+            echo "android=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "android=false" >> "$GITHUB_OUTPUT"
+          fi
+
+  manifests:
+    name: Manifests & Script Parity
+    needs: changes
+    if: ${{ needs.changes.outputs.manifests == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref || github.ref }}
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "22"
+
+      - name: Check Node scripts syntax
+        shell: bash
+        run: |
+          for file in scripts/*.mjs; do
+            node --check "$file"
+          done
+
+      - name: Verify release manifest & WiX parity
+        run: npm run check:release
+
+  contracts:
+    name: Contract & Manifest Parity
+    needs: changes
+    if: ${{ needs.changes.outputs.manifests == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref || github.ref }}
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "22"
+
+      - name: Verify manifests, IPC, and Bridge v1.2 contracts
+        run: npm run verify:contracts
+
   typescript:
     name: TypeScript (Lint, Test & Build)
+    needs: changes
+    if: ${{ needs.changes.outputs.frontend == 'true' }}
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          node-version: 22
+          ref: ${{ inputs.ref || github.ref }}
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "22"
           cache: npm
 
       - name: Install dependencies
@@ -33,48 +143,44 @@ jobs:
       - name: Typecheck (lint)
         run: npm run lint
 
+      - name: Strict unused checks
+        run: npx tsc --noEmit --noUnusedLocals --noUnusedParameters
+
       - name: Run TypeScript unit tests
         run: npm run test
 
       - name: Build web frontend
         run: npm run build
 
-  contracts:
-    name: Contract & Manifest Parity
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: 22
-
-      - name: Verify manifests, IPC, and Bridge v1.2 contracts
-        run: npm run verify:contracts
-
   rust:
-    name: Rust (Check & Test on Windows)
+    name: Rust (Windows Host Check & Test)
+    needs: changes
+    if: ${{ needs.changes.outputs.rust == 'true' }}
     runs-on: windows-latest
+    timeout-minutes: 25
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          node-version: 22
+          ref: ${{ inputs.ref || github.ref }}
+          persist-credentials: false
 
-      - name: Install Rust stable toolchain
-        uses: dtolnay/rust-toolchain@stable
-
-      - name: Cache Cargo dependencies
-        uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          workspaces: rust-windows -> target
+          node-version: "22"
 
-      - name: Cargo check
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
+        with:
+          toolchain: stable
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: "rust-windows -> target"
+
+      - name: Ensure frontendDist directory exists for tauri-build
+        shell: pwsh
+        run: New-Item -ItemType Directory -Force -Path dist | Out-Null
+
+      - name: Cargo check (all binaries & lib)
         run: npm run rust:check
 
       - name: Cargo test
@@ -82,26 +188,60 @@ jobs:
 
   android:
     name: Android (JVM & Robolectric Unit Tests)
+    needs: changes
+    if: ${{ needs.changes.outputs.android == 'true' }}
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          node-version: 22
+          ref: ${{ inputs.ref || github.ref }}
+          persist-credentials: false
 
-      - name: Setup Java 21
-        uses: actions/setup-java@v5
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "22"
+
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin
-          java-version: '21'
+          java-version: "21"
 
-      - name: Setup Gradle caching
-        uses: gradle/actions/setup-gradle@v4
+      - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
         with:
-          gradle-home-cache-cleanup: true
+          cache-cleanup: on-success
 
       - name: Run Android unit tests
         run: npm run android:test
+
+  ci-gate:
+    name: CI Gate
+    needs: [changes, manifests, contracts, typescript, rust, android]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Evaluate required job outcomes
+        shell: bash
+        env:
+          CHANGES: ${{ needs.changes.result }}
+          MANIFESTS: ${{ needs.manifests.result }}
+          CONTRACTS: ${{ needs.contracts.result }}
+          TYPESCRIPT: ${{ needs.typescript.result }}
+          RUST: ${{ needs.rust.result }}
+          ANDROID: ${{ needs.android.result }}
+        run: |
+          echo "changes=$CHANGES manifests=$MANIFESTS contracts=$CONTRACTS typescript=$TYPESCRIPT rust=$RUST android=$ANDROID"
+          for res in "$CHANGES" "$MANIFESTS" "$CONTRACTS"; do
+            if [ "$res" != "success" ]; then
+              echo "Required core job did not succeed ($res)"
+              exit 1
+            fi
+          done
+          for res in "$TYPESCRIPT" "$RUST" "$ANDROID"; do
+            if [ "$res" != "success" ] && [ "$res" != "skipped" ]; then
+              echo "Triggered stack job did not succeed ($res)"
+              exit 1
+            fi
+          done
+          echo "CI Gate passed."

@@ -33,6 +33,7 @@
     "android:adb-reverse": "node scripts/run-android.mjs adb-reverse",
     "android:stop": "node scripts/run-android.mjs --stop",
     "preview": "vite preview",
+    "check:release": "node scripts/release.mjs --check",
     "clean": "node -e \"const fs=require('node:fs');fs.rmSync('dist',{recursive:true,force:true});\"",
     "lint": "tsc --noEmit",
     "check:manifests": "node scripts/check-manifests.mjs",
