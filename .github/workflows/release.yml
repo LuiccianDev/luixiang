@@ -15,6 +15,11 @@ on:
         required: false
         type: boolean
         default: false
+      force_full_ci:
+        description: "Force re-running the full CI suite even if the tagged master commit already passed CI"
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -28,9 +33,13 @@ jobs:
     name: Verify release tag
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
     outputs:
       tag: ${{ steps.state.outputs.tag }}
       commit_sha: ${{ steps.state.outputs.commit_sha }}
+      ci_already_passed: ${{ steps.state.outputs.ci_already_passed }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -42,30 +51,79 @@ jobs:
         with:
           node-version: "22"
 
-      - name: Verify tag matches project manifests and changelog
+      - name: Verify tag matches project manifests, changelog, and prior CI
         id: state
         shell: bash
         env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: ${{ inputs.tag || github.ref_name }}
+          FORCE_FULL_CI: ${{ inputs.force_full_ci || false }}
         run: |
           set -euo pipefail
           COMMIT_SHA=$(git rev-parse --verify "refs/tags/${TAG}^{commit}")
           node scripts/release.mjs --check --expect-tag "$TAG"
+
+          CI_PASSED="false"
+          if [[ "${FORCE_FULL_CI}" != "true" ]]; then
+            git fetch --no-tags origin +refs/heads/master:refs/remotes/origin/master
+            if git merge-base --is-ancestor "${COMMIT_SHA}" origin/master; then
+              PASSED_RUN_ID=$(gh api \
+                "repos/${GITHUB_REPOSITORY}/actions/workflows/ci.yml/runs?head_sha=${COMMIT_SHA}&status=completed&per_page=20" \
+                --jq '[.workflow_runs[] | select(.head_sha == "'"${COMMIT_SHA}"'" and .conclusion == "success" and (.event == "push" or .event == "workflow_dispatch" or .event == "workflow_call"))][0].id // ""')
+              if [[ -n "${PASSED_RUN_ID}" ]]; then
+                echo "Verified full CI run #${PASSED_RUN_ID} already succeeded on master commit ${COMMIT_SHA}."
+                CI_PASSED="true"
+              fi
+            fi
+          fi
+
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
           echo "commit_sha=$COMMIT_SHA" >> "$GITHUB_OUTPUT"
+          echo "ci_already_passed=${CI_PASSED}" >> "$GITHUB_OUTPUT"
 
   verify-ci:
     name: Verify full CI suite on release tag
     needs: verify-tag
+    if: ${{ needs.verify-tag.outputs.ci_already_passed != 'true' }}
     permissions:
       contents: read
     uses: ./.github/workflows/ci.yml
     with:
       ref: ${{ needs.verify-tag.outputs.commit_sha }}
 
+  release-gate:
+    name: Verify release CI gate
+    needs: [verify-tag, verify-ci]
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Enforce fail-closed CI verification
+        shell: bash
+        env:
+          TAG_RES: ${{ needs.verify-tag.result }}
+          CI_RES: ${{ needs.verify-ci.result }}
+          CI_ALREADY_PASSED: ${{ needs.verify-tag.outputs.ci_already_passed }}
+        run: |
+          set -euo pipefail
+          if [[ "${TAG_RES}" != "success" ]]; then
+            echo "Error: verify-tag did not succeed (${TAG_RES})." >&2
+            exit 1
+          fi
+          if [[ "${CI_RES}" == "success" ]]; then
+            echo "Fresh CI run succeeded on release commit."
+            exit 0
+          fi
+          if [[ "${CI_RES}" == "skipped" && "${CI_ALREADY_PASSED}" == "true" ]]; then
+            echo "Reusing verified full CI run from master commit."
+            exit 0
+          fi
+          echo "Error: Release CI gate failed (ci=${CI_RES}, ci_already_passed=${CI_ALREADY_PASSED})." >&2
+          exit 1
+
   build-windows:
     name: Build Windows Installers (MSI & NSIS)
-    needs: [verify-tag, verify-ci]
+    needs: [verify-tag, release-gate]
     environment: release
     runs-on: windows-latest
     timeout-minutes: 35
@@ -87,14 +145,14 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: "rust-windows -> target"
+          shared-key: "windows-release"
 
       - name: Install frontend dependencies
         run: npm ci --legacy-peer-deps
 
-      - name: Build MCP helper binary (release)
-        run: cargo build --manifest-path rust-windows/Cargo.toml --release --bin luixiang-mcp
-
       - name: Build Windows MSI and NSIS installers
+        env:
+          CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "4"
         run: npm run build:installer
 
       - name: Verify release binaries and installer artifacts
@@ -134,11 +192,11 @@ jobs:
             rust-windows/target/release/bundle/msi/*.msi
             rust-windows/target/release/bundle/nsis/*-setup.exe
           if-no-files-found: error
-          retention-days: 7
+          retention-days: 3
 
   build-android:
     name: Build Android Companion APK
-    needs: [verify-tag, verify-ci]
+    needs: [verify-tag, release-gate]
     environment: release
     runs-on: ubuntu-latest
     timeout-minutes: 25
@@ -211,7 +269,7 @@ jobs:
           name: android-apk
           path: app-android/app/build/outputs/apk/**/*.apk
           if-no-files-found: error
-          retention-days: 7
+          retention-days: 3
 
   github-release:
     name: Publish GitHub Release
