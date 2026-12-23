@@ -59,7 +59,8 @@ class DeskMacrosAndNotesCoordinatorTest {
         var muteToggled = false
         var micMuteToggled = false
         var settingsOpened = false
-        var allowCapability = true
+        val allowCapability = java.util.concurrent.atomic.AtomicBoolean(true)
+        val deniedCalls = java.util.concurrent.atomic.AtomicInteger(0)
         val client = DeskDeckClient(ioDispatcher = Dispatchers.Default)
 
         try {
@@ -68,7 +69,11 @@ class DeskMacrosAndNotesCoordinatorTest {
                 uiState = uiState,
                 prefsRepo = prefsRepo(),
                 bridgeClient = client,
-                ensureCapability = { _, _ -> allowCapability },
+                ensureCapability = { _, _ ->
+                    val allowed = allowCapability.get()
+                    if (!allowed) deniedCalls.incrementAndGet()
+                    allowed
+                },
                 showFeedback = { feedback.add(it) },
                 toggleMute = { muteToggled = true },
                 toggleMicMute = { micMuteToggled = true }
@@ -81,14 +86,23 @@ class DeskMacrosAndNotesCoordinatorTest {
             // Insert & update macro
             val custom = MacroButton("custom-1", "Build", "code", MacroAccent.BLUE, MacroActionType.SYSTEM, "npm run build")
             coordinator.saveMacro(custom)
-            awaitCondition { uiState.value.macros.any { it.id == "custom-1" && it.label == "Build" } }
+            awaitCondition {
+                uiState.value.macros.any { it.id == "custom-1" && it.label == "Build" } &&
+                    feedback.any { it.contains("Saved \"Build\"") }
+            }
 
             coordinator.saveMacro(custom.copy(label = "Build Release"))
-            awaitCondition { uiState.value.macros.any { it.id == "custom-1" && it.label == "Build Release" } }
+            awaitCondition {
+                uiState.value.macros.any { it.id == "custom-1" && it.label == "Build Release" } &&
+                    feedback.any { it.contains("Saved \"Build Release\"") }
+            }
 
             // Delete macro
             coordinator.deleteMacro("custom-1")
-            awaitCondition { uiState.value.macros.none { it.id == "custom-1" } }
+            awaitCondition {
+                uiState.value.macros.none { it.id == "custom-1" } &&
+                    feedback.any { it.contains("Removed macro") }
+            }
 
             // Reset defaults
             feedback.clear()
@@ -96,23 +110,28 @@ class DeskMacrosAndNotesCoordinatorTest {
             awaitCondition { feedback.any { it.contains("Restored default") } }
             assertTrue(uiState.value.macros.isNotEmpty())
 
-            // Trigger special payloads
+            // Trigger special payloads (wait for each async feedback before clearing)
             coordinator.triggerMacro(custom.copy(payload = "open_settings")) { settingsOpened = true }
             assertTrue(settingsOpened)
 
-            coordinator.triggerMacro(custom.copy(actionType = MacroActionType.MEDIA, payload = "toggle_mute")) {}
+            feedback.clear()
+            coordinator.triggerMacro(
+                custom.copy(label = "Mute Macro", actionType = MacroActionType.MEDIA, payload = "toggle_mute")
+            ) {}
             assertTrue(muteToggled)
+            awaitCondition { feedback.any { it.contains("Mute Macro") } }
 
             feedback.clear()
-            coordinator.triggerMacro(custom.copy(payload = "toggle_mic")) {}
+            coordinator.triggerMacro(custom.copy(label = "Mic Macro", payload = "toggle_mic")) {}
             assertTrue(micMuteToggled)
-            awaitCondition { feedback.isNotEmpty() }
+            awaitCondition { feedback.any { it.contains("Mic Macro") } }
 
             // Capability gating prevents feedback when denied
             feedback.clear()
-            allowCapability = false
-            coordinator.triggerMacro(custom) {}
-            delay(100L)
+            allowCapability.set(false)
+            coordinator.triggerMacro(custom.copy(label = "Denied Macro")) {}
+            awaitCondition { deniedCalls.get() == 1 }
+            delay(50L)
             assertTrue(feedback.isEmpty())
 
             // Focus session
