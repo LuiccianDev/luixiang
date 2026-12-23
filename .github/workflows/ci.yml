@@ -57,7 +57,7 @@ jobs:
 
           echo "manifests=true" >> "$GITHUB_OUTPUT"
 
-          if echo "$CHANGED" | grep -qE '^(src/|public/|index\.html$|package\.json$|package-lock\.json$|tsconfig\.json$|vite\.config\.ts$|\.github/workflows/ci\.yml$)'; then
+          if echo "$CHANGED" | grep -qE '^(src/|public/|index\.html$|package\.json$|package-lock\.json$|tsconfig\.json$|vite\.config\.ts$|vitest\.config\.ts$|\.github/workflows/ci\.yml$)'; then
             echo "frontend=true" >> "$GITHUB_OUTPUT"
           else
             echo "frontend=false" >> "$GITHUB_OUTPUT"
@@ -75,8 +75,8 @@ jobs:
             echo "android=false" >> "$GITHUB_OUTPUT"
           fi
 
-  manifests:
-    name: Manifests & Script Parity
+  contracts:
+    name: Manifests, Scripts & Contracts
     needs: changes
     if: ${{ needs.changes.outputs.manifests == 'true' }}
     runs-on: ubuntu-latest
@@ -98,24 +98,8 @@ jobs:
             node --check "$file"
           done
 
-      - name: Verify release manifest & WiX parity
-        run: npm run check:release
-
-  contracts:
-    name: Contract & Manifest Parity
-    needs: changes
-    if: ${{ needs.changes.outputs.manifests == 'true' }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ inputs.ref || github.ref }}
-          persist-credentials: false
-
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: "22"
+      - name: Run Node runner script tests
+        run: node --test scripts/*.test.mjs
 
       - name: Verify manifests, IPC, and Bridge v1.2 contracts
         run: npm run verify:contracts
@@ -140,10 +124,7 @@ jobs:
       - name: Install dependencies
         run: npm ci --legacy-peer-deps
 
-      - name: Typecheck (lint)
-        run: npm run lint
-
-      - name: Strict unused checks
+      - name: Strict TypeScript check
         run: npx tsc --noEmit --noUnusedLocals --noUnusedParameters
 
       - name: Run TypeScript unit tests
@@ -175,13 +156,11 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: "rust-windows -> target"
+          shared-key: "windows-ci"
 
       - name: Ensure frontendDist directory exists for tauri-build
         shell: pwsh
         run: New-Item -ItemType Directory -Force -Path dist | Out-Null
-
-      - name: Cargo check (all binaries & lib)
-        run: npm run rust:check
 
       - name: Cargo test
         run: npm run rust:test
@@ -216,7 +195,7 @@ jobs:
 
   ci-gate:
     name: CI Gate
-    needs: [changes, manifests, contracts, typescript, rust, android]
+    needs: [changes, contracts, typescript, rust, android]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 2
@@ -225,14 +204,13 @@ jobs:
         shell: bash
         env:
           CHANGES: ${{ needs.changes.result }}
-          MANIFESTS: ${{ needs.manifests.result }}
           CONTRACTS: ${{ needs.contracts.result }}
           TYPESCRIPT: ${{ needs.typescript.result }}
           RUST: ${{ needs.rust.result }}
           ANDROID: ${{ needs.android.result }}
         run: |
-          echo "changes=$CHANGES manifests=$MANIFESTS contracts=$CONTRACTS typescript=$TYPESCRIPT rust=$RUST android=$ANDROID"
-          for res in "$CHANGES" "$MANIFESTS" "$CONTRACTS"; do
+          echo "changes=$CHANGES contracts=$CONTRACTS typescript=$TYPESCRIPT rust=$RUST android=$ANDROID"
+          for res in "$CHANGES" "$CONTRACTS"; do
             if [ "$res" != "success" ]; then
               echo "Required core job did not succeed ($res)"
               exit 1

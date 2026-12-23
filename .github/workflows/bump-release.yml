@@ -56,7 +56,8 @@ jobs:
           node-version: "22"
           cache: npm
 
-      - name: Install dependencies
+      - name: Install dependencies (dry-run validation)
+        if: ${{ inputs.dry_run }}
         run: npm ci --legacy-peer-deps
 
       - name: Compute target version
@@ -87,16 +88,20 @@ jobs:
           echo "target=$TARGET" >> "$GITHUB_OUTPUT"
           echo "branch=release/v$TARGET" >> "$GITHUB_OUTPUT"
 
-      - name: Bump version files & verify
+      - name: Bump version files & verify contracts
         shell: bash
         env:
           TARGET: ${{ steps.version.outputs.target }}
         run: |
           node scripts/release.mjs --set-version "$TARGET"
           npm install --package-lock-only --ignore-scripts --legacy-peer-deps
-          node scripts/release.mjs --check
+          npm run verify:contracts
           node scripts/release.mjs --extract-notes "v$TARGET" --output pr_body.md
-          npm run lint
+
+      - name: Run TypeScript checks (dry-run only)
+        if: ${{ inputs.dry_run }}
+        shell: bash
+        run: |
           npx tsc --noEmit --noUnusedLocals --noUnusedParameters
           npm run test
           npm run build
