@@ -64,7 +64,13 @@ pub use policies::{default_plugins, McpPluginEntry};
 pub(crate) use policies::{is_allowed_http_url, is_blocked_windows_unc_or_device_path};
 pub use security::{
     build_pending_approval_from_peer, build_user_sid_sddl, current_user_sid,
-    default_user_pipe_path, inspect_pipe_peer, PeerProcessInfo,
+    default_user_pipe_path, expected_luixiang_server_paths, inspect_pipe_peer,
+    normalize_windows_path_for_compare, PeerProcessInfo,
+};
+#[cfg(windows)]
+pub use security::{
+    anonymous_pipe_client_qos_flags, verify_pipe_server_identity,
+    verify_pipe_server_identity_for_helper,
 };
 
 use gate::{handle_hook_approve, handle_tools_call};

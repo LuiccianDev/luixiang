@@ -5,7 +5,10 @@ pub(super) fn resolve_always_allow_policy(
     base_allow_always: bool,
 ) -> (String, bool) {
     let verified_exe = peer.client_executable.trim();
-    let can_cache = base_allow_always && !peer.is_script_runner && !verified_exe.is_empty();
+    let can_cache = base_allow_always
+        && peer.signer_verified
+        && !peer.is_script_runner
+        && !verified_exe.is_empty();
     let client_key = if verified_exe.is_empty() {
         format!("unverified-pid:{}", peer.client_pid)
     } else {

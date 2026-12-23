@@ -641,6 +641,103 @@ import {
   hasGlowReadoutListeners,
   subscribeGlowReadout,
 } from './telemetry';
+import {
+  STORAGE_CUSTOM_WALLPAPER_KEY,
+  STORAGE_ENGINE_KEY,
+  STORAGE_EYE_CONFIG_KEY,
+  STORAGE_SIDE_NOTCH_KEY,
+  STORAGE_SPRING_PARAMS_KEY,
+  STORAGE_WALLPAPER_PREFS_KEY,
+} from '../app/persistence/storageKeys';
+import {
+  loadInitialEngine,
+  loadInitialEyeConfig,
+  loadInitialSideNotch,
+  loadInitialSpringParams,
+  loadInitialWallpaperStudio,
+} from '../app/persistence/studioLoaders';
+
+const FORBIDDEN_SECRET_PATTERNS: ReadonlyArray<{ label: string; pattern: RegExp }> = [
+  { label: 'Google API key (AIza...)', pattern: /AIza[A-Za-z0-9_-]+/ },
+  { label: 'Bearer token', pattern: /\bbearer\b/i },
+  { label: 'api_key / apiKey', pattern: /api[_-]?key/i },
+  { label: 'secret', pattern: /secret/i },
+  { label: 'password', pattern: /password/i },
+  { label: 'query token (?token=)', pattern: /\?token=/i },
+];
+
+function assertZeroSecretsSerialized(serialized: string, label = 'payload'): void {
+  for (const { label: patternLabel, pattern } of FORBIDDEN_SECRET_PATTERNS) {
+    assert.equal(
+      pattern.test(serialized),
+      false,
+      `${label} must never contain forbidden secret pattern (${patternLabel})`
+    );
+  }
+}
+
+function createInMemoryLocalStorage(): { storage: Storage; backingMap: Map<string, string> } {
+  const backingMap = new Map<string, string>();
+  const storage: Storage = {
+    get length() {
+      return backingMap.size;
+    },
+    clear() {
+      backingMap.clear();
+    },
+    getItem(key: string) {
+      return backingMap.has(key) ? (backingMap.get(key) ?? null) : null;
+    },
+    key(index: number) {
+      return Array.from(backingMap.keys())[index] ?? null;
+    },
+    removeItem(key: string) {
+      backingMap.delete(key);
+    },
+    setItem(key: string, value: string) {
+      backingMap.set(key, String(value));
+    },
+  };
+  return { storage, backingMap };
+}
+
+function withStubbedLocalStorage(run: (backingMap: Map<string, string>) => void): void {
+  const originalDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+  const { storage, backingMap } = createInMemoryLocalStorage();
+  Object.defineProperty(globalThis, 'localStorage', {
+    configurable: true,
+    writable: true,
+    value: storage,
+  });
+  try {
+    run(backingMap);
+  } finally {
+    if (originalDescriptor) {
+      Object.defineProperty(globalThis, 'localStorage', originalDescriptor);
+    } else {
+      delete (globalThis as { localStorage?: Storage }).localStorage;
+    }
+  }
+}
+
+test('assertZeroSecretsSerialized blocks API keys, Bearer tokens, and secret fields while allowing vaultSlot', () => {
+  assertZeroSecretsSerialized(
+    JSON.stringify({ vaultSlot: 'luixiang/gemini_api', vaultPolicy: { requireWindowsHello: true } }),
+    'vault metadata'
+  );
+
+  for (const sample of [
+    '{"key":"AIzaSyDummyTestKey1234567890"}',
+    '{"auth":"Bearer bridge-token-value"}',
+    '{"api_key":"abc"}',
+    '{"apiKey":"abc"}',
+    '{"secret":"abc"}',
+    '{"password":"abc"}',
+    '{"url":"wss://127.0.0.1:8765/ws?token=abc"}',
+  ]) {
+    assert.throws(() => assertZeroSecretsSerialized(sample, 'injected secret'));
+  }
+});
 
 test('createEphemeralQrPairingSession never serializes Bearer tokens or raw secrets', () => {
   const session = createEphemeralQrPairingSession('192.168.1.42', 8765, 7);
@@ -657,12 +754,174 @@ test('createEphemeralQrPairingSession never serializes Bearer tokens or raw secr
     'vaultSlot',
   ]);
 
-  const serialized = JSON.stringify(session);
-  assert.equal(/bearer/i.test(serialized), false);
-  assert.equal(/secret/i.test(serialized), false);
-  assert.equal(/password/i.test(serialized), false);
-  assert.equal(/api[_-]?key/i.test(serialized), false);
-  assert.equal(/\?token=/i.test(serialized), false);
+  assertZeroSecretsSerialized(JSON.stringify(session), 'ephemeral QR pairing session');
+});
+
+test('localStorage persistence keys and studioLoaders never serialize or expose secrets', () => {
+  const allCanonicalStorageKeys = [
+    STORAGE_ENGINE_KEY,
+    STORAGE_SIDE_NOTCH_KEY,
+    STORAGE_EYE_CONFIG_KEY,
+    STORAGE_SPRING_PARAMS_KEY,
+    STORAGE_WALLPAPER_PREFS_KEY,
+    STORAGE_CUSTOM_WALLPAPER_KEY,
+  ];
+
+  withStubbedLocalStorage((backingMap) => {
+    // 1. Default loads from empty localStorage contain zero secrets
+    const defaultEngine = loadInitialEngine();
+    const defaultSideNotch = loadInitialSideNotch();
+    const defaultEyeConfig = loadInitialEyeConfig();
+    const defaultSpringParams = loadInitialSpringParams();
+    const defaultWallpaperStudio = loadInitialWallpaperStudio();
+
+    assertZeroSecretsSerialized(JSON.stringify(defaultEngine), 'default engine');
+    assertZeroSecretsSerialized(JSON.stringify(defaultSideNotch), 'default side notch');
+    assertZeroSecretsSerialized(JSON.stringify(defaultEyeConfig), 'default eye config');
+    assertZeroSecretsSerialized(JSON.stringify(defaultSpringParams), 'default spring params');
+    assertZeroSecretsSerialized(JSON.stringify(defaultWallpaperStudio), 'default wallpaper studio');
+
+    // 2. Persist canonical payloads across every key in storageKeys.ts and verify serialized entries
+    localStorage.setItem(STORAGE_ENGINE_KEY, 'canvas');
+    localStorage.setItem(
+      STORAGE_SIDE_NOTCH_KEY,
+      JSON.stringify({
+        ...defaultSideNotch,
+        edge: 'left',
+        mode: 'focus',
+        focusMode: 'silent',
+        shellStyle: 'island',
+        floatingDockVisibility: 'always',
+        dockHoverDefaultV2: true,
+      })
+    );
+    localStorage.setItem(
+      STORAGE_EYE_CONFIG_KEY,
+      JSON.stringify({
+        ...defaultEyeConfig,
+        enabled: true,
+        personality: 'playful',
+      })
+    );
+    localStorage.setItem(
+      STORAGE_SPRING_PARAMS_KEY,
+      JSON.stringify({
+        stiffness: 340,
+        damping: 26,
+        mass: 0.9,
+      })
+    );
+    localStorage.setItem(
+      STORAGE_CUSTOM_WALLPAPER_KEY,
+      JSON.stringify({
+        url: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAAB',
+        name: 'studio-backdrop.png',
+        width: 1920,
+        height: 1080,
+        sizeBytes: 2048,
+        isObjectUrl: false,
+      })
+    );
+    localStorage.setItem(
+      STORAGE_WALLPAPER_PREFS_KEY,
+      JSON.stringify({
+        presetId: 'custom',
+        dimmingPct: 22,
+        notchOpacityPct: 92,
+        harmonyMode: 'adaptive',
+        source: 'custom_file',
+        auroraPreset: 'iridescent',
+        customAuroraHex: '#E879F9',
+      })
+    );
+
+    assert.deepEqual(Array.from(backingMap.keys()).sort(), [...allCanonicalStorageKeys].sort());
+    for (const [key, value] of backingMap.entries()) {
+      assertZeroSecretsSerialized(key, `localStorage key ${key}`);
+      assertZeroSecretsSerialized(value, `localStorage value for ${key}`);
+    }
+
+    // 3. Reload every key through studioLoaders and assert zero secrets in loaded payloads
+    const loadedEngine = loadInitialEngine();
+    const loadedSideNotch = loadInitialSideNotch();
+    const loadedEyeConfig = loadInitialEyeConfig();
+    const loadedSpringParams = loadInitialSpringParams();
+    const loadedWallpaperStudio = loadInitialWallpaperStudio();
+
+    assert.equal(loadedEngine, 'canvas');
+    assert.equal(loadedSideNotch.edge, 'left');
+    assert.equal(loadedSideNotch.shellStyle, 'island');
+    assert.equal(loadedWallpaperStudio.presetId, 'custom');
+    assert.equal(loadedWallpaperStudio.customWallpaper?.name, 'studio-backdrop.png');
+
+    for (const [name, payload] of [
+      ['loaded engine', loadedEngine],
+      ['loaded side notch', loadedSideNotch],
+      ['loaded eye config', loadedEyeConfig],
+      ['loaded spring params', loadedSpringParams],
+      ['loaded wallpaper studio', loadedWallpaperStudio],
+    ] as const) {
+      assertZeroSecretsSerialized(JSON.stringify(payload), name);
+    }
+
+    // 4. Even if raw localStorage JSON contains injected secret keys, studioLoaders strip them
+    const injectedSecrets = {
+      apiKey: 'AIzaSyInjectedSecretKey999999',
+      api_key: 'AIzaSyInjectedSnakeKey999999',
+      secret: 'top-secret-value',
+      password: 'hunter2-password',
+      authorization: 'Bearer injected-bridge-token',
+      endpoint: 'wss://127.0.0.1:8765/ws?token=injected',
+    };
+
+    localStorage.setItem(STORAGE_ENGINE_KEY, 'Bearer injected-token');
+    localStorage.setItem(
+      STORAGE_SIDE_NOTCH_KEY,
+      JSON.stringify({ ...defaultSideNotch, ...injectedSecrets })
+    );
+    localStorage.setItem(
+      STORAGE_EYE_CONFIG_KEY,
+      JSON.stringify({ ...defaultEyeConfig, ...injectedSecrets })
+    );
+    localStorage.setItem(
+      STORAGE_SPRING_PARAMS_KEY,
+      JSON.stringify({ ...defaultSpringParams, ...injectedSecrets })
+    );
+    localStorage.setItem(
+      STORAGE_CUSTOM_WALLPAPER_KEY,
+      JSON.stringify({
+        url: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAAB',
+        name: 'clean-wallpaper.png',
+        width: 1280,
+        height: 720,
+        sizeBytes: 1024,
+        ...injectedSecrets,
+      })
+    );
+    localStorage.setItem(
+      STORAGE_WALLPAPER_PREFS_KEY,
+      JSON.stringify({
+        presetId: 'crimson',
+        dimmingPct: 18,
+        notchOpacityPct: 95,
+        harmonyMode: 'neutral',
+        source: 'preset',
+        auroraPreset: 'iridescent',
+        customAuroraHex: '#E879F9',
+        ...injectedSecrets,
+      })
+    );
+
+    assert.equal(loadInitialEngine(), 'webgl');
+    assertZeroSecretsSerialized(JSON.stringify(loadInitialEngine()), 'sanitized engine');
+    assertZeroSecretsSerialized(JSON.stringify(loadInitialSideNotch()), 'sanitized side notch');
+    assertZeroSecretsSerialized(JSON.stringify(loadInitialEyeConfig()), 'sanitized eye config');
+    assertZeroSecretsSerialized(JSON.stringify(loadInitialSpringParams()), 'sanitized spring params');
+    assertZeroSecretsSerialized(
+      JSON.stringify(loadInitialWallpaperStudio()),
+      'sanitized wallpaper studio'
+    );
+  });
 });
 
 test('hasNowPlayingChanged skips redundant updates and extractTopNotchHitRects filters top/dock rects', () => {

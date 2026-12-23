@@ -9,7 +9,7 @@
 //! - Routes `system_power` and `process_kill` through `command_bus.rs` 120s Notch gate when guarded.
 
 use std::collections::{HashMap, HashSet};
-use std::net::Ipv4Addr;
+use std::net::{IpAddr, Ipv4Addr};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
@@ -69,12 +69,12 @@ mod ws;
 #[cfg(test)]
 mod tests;
 
-pub use auth::AuthRejectAuditLimiter;
+pub use auth::{AuthRateLimiter, AuthRejectAuditLimiter};
 pub use bt_rfcomm::{query_local_bluetooth_adapter, BtRfcommListenerHandle};
-pub use deps::{BridgeRuntimeDeps, PomodoroStateSnapshot, TlsConnectionTag};
+pub use deps::{BridgeRuntimeDeps, PeerIpTag, PomodoroStateSnapshot, TlsConnectionTag};
 pub use manager::BridgeServerManager;
 
-use auth::{authorize_http_request, guard_error_response, BridgeErrorBody};
+use auth::{authorize_http_request, guard_error_response, retry_after_secs, BridgeErrorBody};
 use dispatcher::process_inbound_message;
 use gate::{push_ack, queue_critical_notch_gate};
 use http_routes::{
@@ -84,9 +84,17 @@ use http_routes::{
 use ws::{handle_ws_upgrade, InboundProcessResult, WsClientSessionState};
 
 #[cfg(test)]
-use auth::{AUTH_REJECT_AUDIT_BURST, AUTH_REJECT_AUDIT_WINDOW};
+use auth::{
+    AUTH_RATE_LIMIT_BASE_BACKOFF, AUTH_RATE_LIMIT_FAILURE_THRESHOLD, AUTH_RATE_LIMIT_IDLE_TTL,
+    AUTH_RATE_LIMIT_MAX_BACKOFF, AUTH_RATE_LIMIT_MAX_PEERS, AUTH_REJECT_AUDIT_BURST,
+    AUTH_REJECT_AUDIT_WINDOW,
+};
 #[cfg(test)]
 use dispatcher::inbound_request_meta;
+#[cfg(test)]
+use manager::{
+    PerIpConnectionTracker, HTTP_HEADER_READ_TIMEOUT, MAX_CONCURRENT_LAN_CONNECTIONS_PER_IP,
+};
 
 pub fn build_bridge_router(deps: BridgeRuntimeDeps) -> Router {
     Router::new()

@@ -15,6 +15,37 @@ impl<'a> Drop for GateCancelGuard<'a> {
 }
 
 #[cfg(windows)]
+fn map_resolution_outcome(
+    outcome: crate::command_bus::ApprovalResolutionOutcome,
+) -> Result<(ApprovalState, Option<String>), (i64, String, AuditOutcome)> {
+    match outcome.state {
+        ApprovalState::Allowed
+        | ApprovalState::AlwaysAllowed
+        | ApprovalState::ChoiceSelected => Ok((outcome.state, outcome.choice_label)),
+        ApprovalState::Denied => Err((
+            -32001,
+            "Action denied by user on Notch/Android".to_string(),
+            AuditOutcome::Denied,
+        )),
+        ApprovalState::Expired => Err((
+            -32001,
+            "Approval timed out after 120s".to_string(),
+            AuditOutcome::Expired,
+        )),
+        ApprovalState::LockedOut => Err((
+            -32001,
+            "Workstation locked (WTS_SESSION_LOCK)".to_string(),
+            AuditOutcome::Blocked,
+        )),
+        ApprovalState::Pending => Err((
+            -32001,
+            "Approval did not complete".to_string(),
+            AuditOutcome::Denied,
+        )),
+    }
+}
+
+#[cfg(windows)]
 async fn wait_for_gate_decision(
     deps: &McpRuntimeDeps,
     prompt: PendingApproval,
@@ -30,12 +61,20 @@ async fn wait_for_gate_decision(
         }
     };
 
+    if deps.read_config().auto_deny_on_session_lock && deps.approval.is_workstation_locked() {
+        return Err((
+            -32001,
+            "Workstation locked (WTS_SESSION_LOCK)".to_string(),
+            AuditOutcome::Blocked,
+        ));
+    }
+
     if allow_always_cache && deps.approval.is_always_allowed(client_key, action_name) {
         return Ok((ApprovalState::AlwaysAllowed, None));
     }
 
     let req_id = prompt.request_id.clone();
-    let rx = deps
+    let mut rx = deps
         .approval
         .open_gate(prompt.clone(), client_key, action_name, allow_always_cache);
     let mut guard = GateCancelGuard {
@@ -43,6 +82,11 @@ async fn wait_for_gate_decision(
         request_id: req_id.clone(),
         active: true,
     };
+
+    if let Ok(outcome) = rx.try_recv() {
+        guard.active = false;
+        return map_resolution_outcome(outcome);
+    }
 
     emit_prompt_opened(
         &*deps.events,
@@ -62,35 +106,7 @@ async fn wait_for_gate_decision(
             res = &mut rx => {
                 guard.active = false;
                 match res {
-                    Ok(outcome) => {
-                        return match outcome.state {
-                            ApprovalState::Allowed
-                            | ApprovalState::AlwaysAllowed
-                            | ApprovalState::ChoiceSelected => {
-                                Ok((outcome.state, outcome.choice_label))
-                            }
-                            ApprovalState::Denied => Err((
-                                -32001,
-                                "Action denied by user on Notch/Android".to_string(),
-                                AuditOutcome::Denied,
-                            )),
-                            ApprovalState::Expired => Err((
-                                -32001,
-                                "Approval timed out after 120s".to_string(),
-                                AuditOutcome::Expired,
-                            )),
-                            ApprovalState::LockedOut => Err((
-                                -32001,
-                                "Workstation locked (WTS_SESSION_LOCK)".to_string(),
-                                AuditOutcome::Blocked,
-                            )),
-                            ApprovalState::Pending => Err((
-                                -32001,
-                                "Approval did not complete".to_string(),
-                                AuditOutcome::Denied,
-                            )),
-                        };
-                    }
+                    Ok(outcome) => return map_resolution_outcome(outcome),
                     Err(_) => {
                         return Err((
                             -32001,

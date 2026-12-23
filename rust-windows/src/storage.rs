@@ -336,6 +336,72 @@ impl Default for AppPersistedSettings {
     }
 }
 
+fn is_forbidden_secret_key(key: &str) -> bool {
+    if key.contains("AIza") {
+        return true;
+    }
+    let lower = key.to_ascii_lowercase();
+    lower.contains("apikey")
+        || lower.contains("api_key")
+        || lower.contains("api-key")
+        || lower.contains("token")
+        || lower.contains("secret")
+        || lower.contains("password")
+        || lower.contains("bearer")
+}
+
+fn is_forbidden_secret_value(value: &str) -> bool {
+    if value.contains("AIza") {
+        return true;
+    }
+    let lower = value.to_ascii_lowercase();
+    lower.contains("bearer ")
+        || lower.contains("?token=")
+        || lower.contains("api_key")
+        || lower.contains("apikey")
+        || lower.contains("api-key")
+        || lower.contains("secret")
+        || lower.contains("password")
+}
+
+fn reject_secret_json_value(value: &serde_json::Value, path: &str) -> Result<(), String> {
+    match value {
+        serde_json::Value::Object(map) => {
+            for (key, child) in map {
+                let child_path = if path.is_empty() {
+                    key.clone()
+                } else {
+                    format!("{path}.{key}")
+                };
+                if is_forbidden_secret_key(key) {
+                    return Err(format!(
+                        "Refusing to load config.json: forbidden secret key detected at '{child_path}'"
+                    ));
+                }
+                reject_secret_json_value(child, &child_path)?;
+            }
+            Ok(())
+        }
+        serde_json::Value::Array(items) => {
+            for (idx, item) in items.iter().enumerate() {
+                let child_path = format!("{path}[{idx}]");
+                reject_secret_json_value(item, &child_path)?;
+            }
+            Ok(())
+        }
+        serde_json::Value::String(s) => {
+            if is_forbidden_secret_value(s) {
+                let location = if path.is_empty() { "<root>" } else { path };
+                return Err(format!(
+                    "Refusing to load config.json: forbidden secret credential pattern detected at '{location}'"
+                ));
+            }
+            Ok(())
+        }
+        _ => Ok(()),
+    }
+}
+
 impl AppPersistedSettings {
     pub fn enforce_invariants(&mut self) {
         self.schema_version = CONFIG_SCHEMA_VERSION;
@@ -372,7 +438,10 @@ impl AppPersistedSettings {
 
         let raw = fs::read_to_string(path)
             .map_err(|e| format!("Failed to read config.json: {e}"))?;
-        let mut parsed: Self = serde_json::from_str(&raw)
+        let raw_value: serde_json::Value = serde_json::from_str(&raw)
+            .map_err(|e| format!("Failed to parse config.json: {e}"))?;
+        reject_secret_json_value(&raw_value, "")?;
+        let mut parsed: Self = serde_json::from_value(raw_value)
             .map_err(|e| format!("Failed to parse config.json: {e}"))?;
         parsed.enforce_invariants();
         Ok(parsed)
@@ -1759,6 +1828,104 @@ mod tests {
         cfg_invalid.language = Some("fr-FR".to_string());
         cfg_invalid.enforce_invariants();
         assert_eq!(cfg_invalid.language, None);
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn config_json_save_atomic_serializes_zero_secrets() {
+        let dir = temp_test_dir("zero-secrets-save");
+        let paths = StoragePaths::in_directory(&dir);
+
+        let mut cfg = AppPersistedSettings::default();
+        cfg.language = Some("en".to_string());
+        cfg.shell.style = "island".to_string();
+        cfg.vault_policy.require_windows_hello = true;
+        cfg.vault_policy.ask_ai_profile = "balanced".to_string();
+        cfg.android_bridge.paired_devices.push(PairedAndroidDeviceRecord {
+            id: "dev-pixel-9".to_string(),
+            name: "Pixel 9".to_string(),
+            model: "Pixel 9 Pro".to_string(),
+            transport: AndroidTransportMode::WifiLanWss,
+            protocol_version: "1.2".to_string(),
+            last_seen_iso: "2026-12-21T18:00:00Z".to_string(),
+            fingerprint_prefix: Some("ab12cd34".to_string()),
+        });
+        cfg.save_atomic(&paths.config_file).expect("save_atomic");
+
+        let raw_bytes = fs::read(&paths.config_file).expect("read raw config.json bytes");
+        let raw_text = String::from_utf8(raw_bytes).expect("config.json must be valid UTF-8");
+        let raw_lower = raw_text.to_ascii_lowercase();
+
+        // Legitimate vault metadata is present and allowed
+        assert!(raw_text.contains("\"vaultPolicy\""));
+
+        // Zero secrets invariant: no API keys, Bearer tokens, or secret field names
+        assert!(!raw_text.contains("AIza"), "config.json must never contain AIza... API keys");
+        assert!(!raw_lower.contains("bearer "), "config.json must never contain Bearer tokens");
+        assert!(!raw_lower.contains("?token="), "config.json must never contain query tokens");
+        assert!(!raw_lower.contains("apikey"), "config.json must never contain apiKey fields");
+        assert!(!raw_lower.contains("api_key"), "config.json must never contain api_key fields");
+        assert!(!raw_lower.contains("secret"), "config.json must never contain secret fields");
+        assert!(!raw_lower.contains("password"), "config.json must never contain password fields");
+        assert!(!raw_lower.contains("\"token\""), "config.json must never contain token fields");
+
+        let parsed_val: serde_json::Value =
+            serde_json::from_str(&raw_text).expect("parse saved config.json");
+        reject_secret_json_value(&parsed_val, "").expect("saved config.json passes zero-secrets guard");
+
+        let reloaded = AppPersistedSettings::load_or_default(&paths.config_file)
+            .expect("reload clean config.json");
+        assert_eq!(reloaded.vault_policy.ask_ai_profile, "balanced");
+        assert_eq!(reloaded.android_bridge.paired_devices.len(), 1);
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn config_json_load_rejects_injected_secrets_but_ignores_benign_unknown_fields() {
+        let dir = temp_test_dir("zero-secrets-load");
+        let paths = StoragePaths::in_directory(&dir);
+
+        let forbidden_payloads = [
+            r#"{"schemaVersion":2,"apiKey":"AIzaSyDummyKey1234567890"}"#,
+            r#"{"schemaVersion":2,"api_key":"plain-key"}"#,
+            r#"{"schemaVersion":2,"token":"bridge-raw-token"}"#,
+            r#"{"schemaVersion":2,"secret":"shared-secret"}"#,
+            r#"{"schemaVersion":2,"password":"super-password"}"#,
+            r#"{"schemaVersion":2,"vaultPolicy":{"requireWindowsHello":true,"geminiApiKey":"abc"}}"#,
+            r#"{"schemaVersion":2,"shell":{"style":"notch","customHeader":"Bearer live-token-123"}}"#,
+            r#"{"schemaVersion":2,"androidBridge":{"lanHostHint":"AIzaSyLeakedInValue987654"}}"#,
+            r#"{"schemaVersion":2,"shell":{"theme":"oled","bridgeUrl":"wss://127.0.0.1:8765/ws?token=abc"}}"#,
+        ];
+
+        for (idx, payload) in forbidden_payloads.iter().enumerate() {
+            fs::write(&paths.config_file, payload).expect("write injected config");
+            let err = AppPersistedSettings::load_or_default(&paths.config_file)
+                .expect_err(&format!("payload #{idx} must be rejected"));
+            assert!(
+                err.contains("forbidden secret"),
+                "unexpected error for payload #{idx}: {err}"
+            );
+            assert!(
+                !err.contains("AIzaSy") && !err.contains("live-token-123"),
+                "error message must not echo raw secret values: {err}"
+            );
+        }
+
+        // Benign unknown future fields (and legitimate vaultPolicy) must remain accepted
+        let future_payload = r#"{
+            "schemaVersion": 3,
+            "futureUiFlag": true,
+            "vaultPolicy": { "requireWindowsHello": true, "askAiProfile": "balanced" },
+            "shell": { "style": "island", "futureExperimentalMode": "aurora-v2" }
+        }"#;
+        fs::write(&paths.config_file, future_payload).expect("write future config");
+        let loaded = AppPersistedSettings::load_or_default(&paths.config_file)
+            .expect("benign unknown fields must be ignored");
+        assert_eq!(loaded.shell.style, "island");
+        assert_eq!(loaded.vault_policy.ask_ai_profile, "balanced");
+        assert_eq!(loaded.schema_version, CONFIG_SCHEMA_VERSION);
 
         let _ = fs::remove_dir_all(&dir);
     }

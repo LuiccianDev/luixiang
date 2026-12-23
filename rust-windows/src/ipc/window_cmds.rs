@@ -139,6 +139,8 @@ pub async fn notch_get_settings(
 
 pub(super) fn apply_settings_patch_with_hello_gate<F>(
     settings: &Mutex<AppPersistedSettings>,
+    policy_write_lock: &Mutex<()>,
+    hello_unlock_lease: &HelloUnlockLease,
     paths: &StoragePaths,
     patch: serde_json::Value,
     hello_verifier: F,
@@ -146,7 +148,11 @@ pub(super) fn apply_settings_patch_with_hello_gate<F>(
 where
     F: FnOnce(&str) -> Result<HelloVerifyData, VaultError>,
 {
-    let needs_hello_verification = {
+    let Ok(_policy_guard) = policy_write_lock.lock() else {
+        return IpcEnvelope::err("STORAGE_IO_ERROR", "Settings policy lock poisoned", false);
+    };
+
+    let (needs_vault_downgrade, needs_clipboard_downgrade) = {
         let Ok(cfg) = settings.lock() else {
             return IpcEnvelope::err("STORAGE_IO_ERROR", "Settings lock poisoned", false);
         };
@@ -158,12 +164,30 @@ where
             return IpcEnvelope::err("INVALID_PAYLOAD", "Invalid AppPersistedSettings patch", true);
         };
         preview_next.enforce_invariants();
-        cfg.vault_policy.require_windows_hello && !preview_next.vault_policy.require_windows_hello
+        (
+            cfg.vault_policy.require_windows_hello
+                && !preview_next.vault_policy.require_windows_hello,
+            cfg.face_id_hello_config.protect_clipboard
+                && !preview_next.face_id_hello_config.protect_clipboard,
+        )
     };
 
-    if needs_hello_verification {
-        match hello_verifier("Desactivar protección Windows Hello para la bóveda DPAPI") {
-            Ok(res) if res.verified => {}
+    let mut verified_vault_downgrade = false;
+    let mut verified_clipboard_downgrade = false;
+    if needs_vault_downgrade || needs_clipboard_downgrade {
+        let reason = match (needs_vault_downgrade, needs_clipboard_downgrade) {
+            (true, true) => {
+                "Desactivar protección Windows Hello para la bóveda DPAPI y el portapapeles"
+            }
+            (true, false) => "Desactivar protección Windows Hello para la bóveda DPAPI",
+            (false, true) => "Desactivar protección Windows Hello para el portapapeles",
+            (false, false) => unreachable!(),
+        };
+        match hello_verifier(reason) {
+            Ok(res) if res.verified => {
+                verified_vault_downgrade = needs_vault_downgrade;
+                verified_clipboard_downgrade = needs_clipboard_downgrade;
+            }
             Ok(_) => {
                 return IpcEnvelope::err(
                     "VAULT_HELLO_CANCELLED",
@@ -188,10 +212,33 @@ where
         return IpcEnvelope::err("INVALID_PAYLOAD", "Invalid AppPersistedSettings patch", true);
     };
     next.enforce_invariants();
+
+    let rechecked_vault_downgrade =
+        cfg.vault_policy.require_windows_hello && !next.vault_policy.require_windows_hello;
+    let rechecked_clipboard_downgrade = cfg.face_id_hello_config.protect_clipboard
+        && !next.face_id_hello_config.protect_clipboard;
+    if (rechecked_vault_downgrade && !verified_vault_downgrade)
+        || (rechecked_clipboard_downgrade && !verified_clipboard_downgrade)
+    {
+        return IpcEnvelope::err(
+            "VAULT_HELLO_CANCELLED",
+            "La política de seguridad cambió antes de guardar; se requiere verificación de Windows Hello.",
+            true,
+        );
+    }
+
     if let Err(e) = save_settings_to(paths, &next) {
         return IpcEnvelope::err("STORAGE_IO_ERROR", e, true);
     }
+    let protect_clipboard_toggled =
+        cfg.face_id_hello_config.protect_clipboard != next.face_id_hello_config.protect_clipboard;
     *cfg = next;
+    drop(cfg);
+
+    if protect_clipboard_toggled {
+        hello_unlock_lease.revoke();
+    }
+
     IpcEnvelope::ok(SavedData { saved: true })
 }
 
@@ -203,10 +250,14 @@ pub async fn notch_patch_settings(
 ) -> Result<IpcEnvelope<SavedData>, String> {
     let should_refresh_tray = patch.get("language").is_some();
     let settings = Arc::clone(&state.settings);
+    let policy_write_lock = Arc::clone(&state.settings_policy_write_lock);
+    let hello_unlock_lease = Arc::clone(&state.hello_unlock_lease);
     let paths = state.paths.clone();
     let envelope = run_blocking_ipc(move || {
         apply_settings_patch_with_hello_gate(
             &settings,
+            &policy_write_lock,
+            &hello_unlock_lease,
             &paths,
             patch,
             vault::request_windows_hello_verification,
@@ -646,4 +697,226 @@ pub async fn window_settings_relay(
 // ============================================================================
 // Domain 6 — Live Windows Hardware (Telemetry, Stay Awake, WASAPI, GSMTC, Clipboard)
 // ============================================================================
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::AtomicUsize;
+    use std::sync::Barrier;
+
+    fn temp_storage_paths(tag: &str) -> (std::path::PathBuf, StoragePaths) {
+        let dir = std::env::temp_dir().join(format!(
+            "luixiang-window-cmds-{tag}-{}",
+            crate::storage::unix_timestamp_ms()
+        ));
+        let paths = StoragePaths::in_directory(&dir);
+        (dir, paths)
+    }
+
+    #[test]
+    fn patch_settings_requires_windows_hello_when_disabling_protect_clipboard_and_revokes_lease() {
+        let (dir, paths) = temp_storage_paths("protect-clipboard");
+        let settings = Mutex::new(AppPersistedSettings::default());
+        let policy_lock = Mutex::new(());
+        let lease = HelloUnlockLease::new();
+        lease.grant_for_minutes(5);
+        assert!(settings.lock().unwrap().face_id_hello_config.protect_clipboard);
+        assert!(lease.is_unlocked());
+
+        let disable_patch = serde_json::json!({
+            "faceIdHelloConfig": { "protectClipboard": false }
+        });
+
+        let rejected = apply_settings_patch_with_hello_gate(
+            &settings,
+            &policy_lock,
+            &lease,
+            &paths,
+            disable_patch.clone(),
+            |_| Err(VaultError::hello_cancelled("User cancelled")),
+        );
+        assert!(!rejected.ok);
+        assert_eq!(
+            rejected.error.as_ref().map(|e| e.code.as_str()),
+            Some("VAULT_HELLO_CANCELLED")
+        );
+        assert!(settings.lock().unwrap().face_id_hello_config.protect_clipboard);
+        assert!(lease.is_unlocked(), "Rejected patch should not mutate state");
+
+        let allowed = apply_settings_patch_with_hello_gate(
+            &settings,
+            &policy_lock,
+            &lease,
+            &paths,
+            disable_patch,
+            |_| {
+                Ok(HelloVerifyData {
+                    verified: true,
+                    message: "Verified".to_string(),
+                })
+            },
+        );
+        assert!(allowed.ok);
+        assert!(!settings.lock().unwrap().face_id_hello_config.protect_clipboard);
+        assert!(
+            !lease.is_unlocked(),
+            "Toggling protect_clipboard off must immediately revoke the unlock lease"
+        );
+
+        // Re-enabling protect_clipboard must also clear any existing lease
+        lease.grant_for_minutes(5);
+        assert!(lease.is_unlocked());
+        let re_enabled = apply_settings_patch_with_hello_gate(
+            &settings,
+            &policy_lock,
+            &lease,
+            &paths,
+            serde_json::json!({ "faceIdHelloConfig": { "protectClipboard": true } }),
+            |_| panic!("Enabling protect_clipboard should not require Windows Hello"),
+        );
+        assert!(re_enabled.ok);
+        assert!(settings.lock().unwrap().face_id_hello_config.protect_clipboard);
+        assert!(
+            !lease.is_unlocked(),
+            "Toggling protect_clipboard on must immediately revoke the unlock lease"
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn recheck_under_second_lock_rejects_unverified_downgrade_if_policy_changed_mid_prompt() {
+        let (dir, paths) = temp_storage_paths("mid-prompt-recheck");
+        let mut initial = AppPersistedSettings::default();
+        initial.vault_policy.require_windows_hello = true;
+        initial.face_id_hello_config.protect_clipboard = false;
+        let settings = Arc::new(Mutex::new(initial));
+        let policy_lock = Mutex::new(());
+        let lease = HelloUnlockLease::new();
+
+        // Patch attempts to disable both, but initially only require_windows_hello is true.
+        // While the Windows Hello prompt is open (settings lock is NOT held), another writer
+        // enables protect_clipboard = true. The second lock re-check must reject the patch
+        // because protect_clipboard downgrade was never verified.
+        let settings_for_mutator = Arc::clone(&settings);
+        let res = apply_settings_patch_with_hello_gate(
+            &settings,
+            &policy_lock,
+            &lease,
+            &paths,
+            serde_json::json!({
+                "vaultPolicy": { "requireWindowsHello": false },
+                "faceIdHelloConfig": { "protectClipboard": false }
+            }),
+            |_| {
+                let mut guard = settings_for_mutator
+                    .lock()
+                    .expect("settings lock must not be held during Windows Hello prompt");
+                guard.face_id_hello_config.protect_clipboard = true;
+                Ok(HelloVerifyData {
+                    verified: true,
+                    message: "Verified vault only".to_string(),
+                })
+            },
+        );
+
+        assert!(!res.ok);
+        assert_eq!(
+            res.error.as_ref().map(|e| e.code.as_str()),
+            Some("VAULT_HELLO_CANCELLED")
+        );
+        let final_cfg = settings.lock().unwrap();
+        assert!(final_cfg.vault_policy.require_windows_hello);
+        assert!(final_cfg.face_id_hello_config.protect_clipboard);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn concurrent_enable_and_disable_patches_never_persist_unverified_downgrade() {
+        let (dir, paths) = temp_storage_paths("concurrent-race");
+        let mut initial = AppPersistedSettings::default();
+        initial.vault_policy.require_windows_hello = false;
+        initial.face_id_hello_config.protect_clipboard = false;
+        let settings = Arc::new(Mutex::new(initial));
+        let policy_lock = Arc::new(Mutex::new(()));
+        let lease = Arc::new(HelloUnlockLease::new());
+
+        for _ in 0..25 {
+            {
+                let mut cfg = settings.lock().unwrap();
+                cfg.vault_policy.require_windows_hello = false;
+                cfg.face_id_hello_config.protect_clipboard = false;
+            }
+
+            let barrier = Arc::new(Barrier::new(2));
+            let hello_calls = Arc::new(AtomicUsize::new(0));
+
+            let s1 = Arc::clone(&settings);
+            let p1 = Arc::clone(&policy_lock);
+            let l1 = Arc::clone(&lease);
+            let paths1 = paths.clone();
+            let b1 = Arc::clone(&barrier);
+            let t_enable = std::thread::spawn(move || {
+                b1.wait();
+                apply_settings_patch_with_hello_gate(
+                    &s1,
+                    &p1,
+                    &l1,
+                    &paths1,
+                    serde_json::json!({
+                        "vaultPolicy": { "requireWindowsHello": true },
+                        "faceIdHelloConfig": { "protectClipboard": true }
+                    }),
+                    |_| panic!("enabling protection must not prompt"),
+                )
+            });
+
+            let s2 = Arc::clone(&settings);
+            let p2 = Arc::clone(&policy_lock);
+            let l2 = Arc::clone(&lease);
+            let paths2 = paths.clone();
+            let b2 = Arc::clone(&barrier);
+            let hc2 = Arc::clone(&hello_calls);
+            let t_disable = std::thread::spawn(move || {
+                b2.wait();
+                apply_settings_patch_with_hello_gate(
+                    &s2,
+                    &p2,
+                    &l2,
+                    &paths2,
+                    serde_json::json!({
+                        "vaultPolicy": { "requireWindowsHello": false },
+                        "faceIdHelloConfig": { "protectClipboard": false }
+                    }),
+                    |_| {
+                        hc2.fetch_add(1, Ordering::SeqCst);
+                        Err(VaultError::hello_cancelled("Cancelled"))
+                    },
+                )
+            });
+
+            let enable_res = t_enable.join().unwrap();
+            let disable_res = t_disable.join().unwrap();
+            assert!(enable_res.ok);
+
+            let final_cfg = settings.lock().unwrap();
+            // Because enable always succeeds and disable's verifier always rejects,
+            // final state MUST ALWAYS have both protections enabled regardless of scheduling order!
+            assert!(
+                final_cfg.vault_policy.require_windows_hello,
+                "Concurrent race bypassed require_windows_hello gate (disable_res={disable_res:?})"
+            );
+            assert!(
+                final_cfg.face_id_hello_config.protect_clipboard,
+                "Concurrent race bypassed protect_clipboard gate (disable_res={disable_res:?})"
+            );
+            if !disable_res.ok {
+                assert_eq!(hello_calls.load(Ordering::SeqCst), 1);
+            }
+        }
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
 

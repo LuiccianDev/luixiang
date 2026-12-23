@@ -30,6 +30,7 @@
             shell_style: Arc::new(RwLock::new("notch".to_string())),
             db,
             approval: Arc::new(ApprovalCoordinator::new()),
+            auto_deny_on_session_lock: Arc::new(AtomicBool::new(true)),
             outbound_tx,
             stay_awake_active: Arc::clone(&stay_awake_active),
             stay_awake_manager: StayAwakeManager::mock_for_tests(stay_awake_active),
@@ -44,6 +45,7 @@
             certs_dir: dir.join("certs"),
             qr_session: Arc::new(Mutex::new(None)),
             auth_reject_limiter: Arc::new(Mutex::new(AuthRejectAuditLimiter::new())),
+            auth_rate_limiter: Arc::new(Mutex::new(AuthRateLimiter::new())),
         };
         (deps, events)
     }
@@ -214,6 +216,9 @@
         emit_prompt_resolved(&*deps.events, Some(&deps.outbound_tx), &locked_pwr);
         let locked_pwr_ws = next_txt(&mut ws_stream).await;
         assert!(locked_pwr_ws.contains("agent_prompt_resolved") && locked_pwr_ws.contains("locked_out"));
+
+        // Simulate WTS_SESSION_UNLOCK before opening a new MCP prompt
+        deps.approval.on_workstation_unlocked();
 
         let mcp_prompt = PendingApproval::new_permission(
             "mcp-mirror-77",
@@ -1394,5 +1399,445 @@
                 .any(|r| r.action == "auth_rejected:Unauthorized (+597 suppressed)"),
             "Coalesced count should be reported on next window"
         );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn locked_workstation_rejects_android_critical_gates_without_prompt_or_mirror_and_audits_blocked() {
+        let dir = std::env::temp_dir().join(format!(
+            "luixiang-bridge-locked-{}",
+            unix_timestamp_ms()
+        ));
+        let _ = std::fs::create_dir_all(&dir);
+        let (deps, events) = make_test_deps(&dir, "locked-bridge-token");
+        let mut outbound_rx = deps.outbound_tx.subscribe();
+        let mut session = WsClientSessionState::new();
+        session.hello_negotiated = true;
+        session.client_name = "Pixel-9".to_string();
+
+        // Lock the workstation with auto_deny_on_session_lock = true
+        deps.approval.on_workstation_locked();
+        assert!(deps.approval.is_workstation_locked());
+
+        // 1. system_power while locked must fail closed
+        let res_power = process_inbound_message(
+            &deps,
+            &mut session,
+            BridgeInboundMessage::SystemPower {
+                request_id: "req-lock-pwr-1".to_string(),
+                action: "shutdown".to_string(),
+            },
+        )
+        .await;
+        assert!(
+            res_power
+                .outbound_json
+                .iter()
+                .any(|m| m.contains("\"ok\":false") && m.contains("WTS_SESSION_LOCK")),
+            "Expected locked failure ack for system_power, got {:?}",
+            res_power.outbound_json
+        );
+
+        // 2. process_kill while locked must fail closed
+        let res_kill = process_inbound_message(
+            &deps,
+            &mut session,
+            BridgeInboundMessage::ProcessKill {
+                request_id: "req-lock-kill-1".to_string(),
+                pid: 4242,
+                name: "notepad.exe".to_string(),
+            },
+        )
+        .await;
+        assert!(
+            res_kill
+                .outbound_json
+                .iter()
+                .any(|m| m.contains("\"ok\":false") && m.contains("WTS_SESSION_LOCK")),
+            "Expected locked failure ack for process_kill, got {:?}",
+            res_kill.outbound_json
+        );
+
+        // No ActiveGate stored, no agent:prompt_opened emitted, nothing mirrored on outbound_tx
+        assert!(deps.approval.current_prompt().is_none());
+        let emitted = events.0.lock().unwrap().clone();
+        assert!(
+            !emitted.iter().any(|(e, _)| e == "agent:prompt_opened"),
+            "Locked workstation must never emit agent:prompt_opened"
+        );
+        assert!(
+            outbound_rx.try_recv().is_err(),
+            "Locked workstation must mirror nothing to android outbound_tx"
+        );
+
+        // Zero-payload Blocked audit entries recorded for both actions
+        let blocked = deps
+            .db
+            .lock()
+            .unwrap()
+            .list_audit("android", "blocked", 10)
+            .unwrap();
+        assert!(blocked.iter().any(|r| r.action == "system_power"));
+        assert!(blocked.iter().any(|r| r.action == "process_kill"));
+
+        // Unlocking restores normal gate opening
+        deps.approval.on_workstation_unlocked();
+        let res_unlocked = process_inbound_message(
+            &deps,
+            &mut session,
+            BridgeInboundMessage::SystemPower {
+                request_id: "req-unlock-pwr-1".to_string(),
+                action: "shutdown".to_string(),
+            },
+        )
+        .await;
+        assert!(
+            res_unlocked
+                .outbound_json
+                .iter()
+                .any(|m| m.contains("\"ok\":true") && m.contains("120s gate")),
+            "Expected normal gate ack after unlock, got {:?}",
+            res_unlocked.outbound_json
+        );
+        assert!(deps.approval.current_prompt().is_some());
+        deps.approval.cancel_if_active("ab-req-unlock-pwr-1");
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn auth_rate_limiter_enforces_exponential_backoff_reset_and_bounded_eviction() {
+        let mut limiter = AuthRateLimiter::with_config(
+            AUTH_RATE_LIMIT_MAX_PEERS,
+            AUTH_RATE_LIMIT_IDLE_TTL,
+            AUTH_RATE_LIMIT_FAILURE_THRESHOLD,
+            AUTH_RATE_LIMIT_BASE_BACKOFF,
+            AUTH_RATE_LIMIT_MAX_BACKOFF,
+        );
+        let t0 = Instant::now();
+
+        for _ in 0..(AUTH_RATE_LIMIT_FAILURE_THRESHOLD - 1) {
+            assert!(limiter.check_allowed("http:192.168.1.50", t0).is_ok());
+            assert!(limiter.record_failure("http:192.168.1.50", t0).is_none());
+        }
+
+        let b0 = limiter
+            .record_failure("http:192.168.1.50", t0)
+            .expect("lockout at threshold");
+        assert_eq!(b0, AUTH_RATE_LIMIT_BASE_BACKOFF);
+        assert!(limiter.check_allowed("http:192.168.1.50", t0 + Duration::from_secs(1)).is_err());
+        assert!(limiter.check_allowed("http:192.168.1.51", t0 + Duration::from_secs(1)).is_ok());
+
+        let t1 = t0 + b0;
+        assert!(limiter.check_allowed("http:192.168.1.50", t1).is_ok());
+        let b1 = limiter
+            .record_failure("http:192.168.1.50", t1)
+            .expect("second lockout");
+        assert_eq!(b1, AUTH_RATE_LIMIT_BASE_BACKOFF * 2);
+
+        let t2 = t1 + b1;
+        let b2 = limiter
+            .record_failure("http:192.168.1.50", t2)
+            .expect("third lockout");
+        assert_eq!(b2, AUTH_RATE_LIMIT_BASE_BACKOFF * 4);
+
+        limiter.record_success("http:192.168.1.50");
+        assert!(limiter.check_allowed("http:192.168.1.50", t2).is_ok());
+        assert!(limiter.record_failure("http:192.168.1.50", t2).is_none());
+
+        let mut small = AuthRateLimiter::with_config(
+            4,
+            Duration::from_secs(10),
+            3,
+            Duration::from_secs(2),
+            Duration::from_secs(30),
+        );
+        for i in 0..10 {
+            small.record_failure(&format!("http:10.0.0.{i}"), t0);
+        }
+        assert!(small.tracked_peers() <= 4, "tracked peers must never exceed max_peers");
+        let t_expired = t0 + Duration::from_secs(11);
+        small.record_failure("http:10.0.0.99", t_expired);
+        assert_eq!(small.tracked_peers(), 1);
+    }
+
+    #[tokio::test]
+    async fn http_auth_rate_limit_returns_429_with_retry_after_per_ip_without_blocking_other_ips() {
+        let dir = std::env::temp_dir().join(format!("luixiang-http-rl-{}", unix_timestamp_ms()));
+        let _ = std::fs::create_dir_all(&dir);
+        let (deps, _) = make_test_deps(&dir, "valid-secret-token");
+        let router = build_bridge_router(deps.clone());
+
+        let ip_attacker: IpAddr = "192.168.1.100".parse().unwrap();
+        let ip_legit: IpAddr = "192.168.1.200".parse().unwrap();
+
+        let make_req = |ip: IpAddr, token: &str| {
+            let mut req = axum::http::Request::builder()
+                .method("GET")
+                .uri("/api/health")
+                .header("host", "127.0.0.1:8765")
+                .header("authorization", format!("Bearer {token}"))
+                .body(axum::body::Body::empty())
+                .unwrap();
+            req.extensions_mut().insert(PeerIpTag(ip));
+            req
+        };
+
+        for _ in 0..AUTH_RATE_LIMIT_FAILURE_THRESHOLD {
+            let resp = router.clone().oneshot(make_req(ip_attacker, "wrong-token")).await.unwrap();
+            assert_eq!(resp.status(), StatusCode::UNAUTHORIZED);
+        }
+
+        let rate_limited = router
+            .clone()
+            .oneshot(make_req(ip_attacker, "wrong-token"))
+            .await
+            .unwrap();
+        assert_eq!(rate_limited.status(), StatusCode::TOO_MANY_REQUESTS);
+        let retry_after = rate_limited
+            .headers()
+            .get(axum::http::header::RETRY_AFTER)
+            .and_then(|v| v.to_str().ok())
+            .and_then(|s| s.parse::<u64>().ok())
+            .unwrap_or(0);
+        assert!(retry_after >= 1, "429 response must include positive Retry-After header");
+
+        let legit_resp = router
+            .clone()
+            .oneshot(make_req(ip_legit, "valid-secret-token"))
+            .await
+            .unwrap();
+        assert_eq!(legit_resp.status(), StatusCode::OK);
+
+        let ip_recover: IpAddr = "192.168.1.201".parse().unwrap();
+        for _ in 0..(AUTH_RATE_LIMIT_FAILURE_THRESHOLD - 1) {
+            let resp = router.clone().oneshot(make_req(ip_recover, "wrong-token")).await.unwrap();
+            assert_eq!(resp.status(), StatusCode::UNAUTHORIZED);
+        }
+        let ok_resp = router
+            .clone()
+            .oneshot(make_req(ip_recover, "valid-secret-token"))
+            .await
+            .unwrap();
+        assert_eq!(ok_resp.status(), StatusCode::OK);
+        let post_reset = router
+            .clone()
+            .oneshot(make_req(ip_recover, "wrong-token"))
+            .await
+            .unwrap();
+        assert_eq!(post_reset.status(), StatusCode::UNAUTHORIZED);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn per_ip_connection_tracker_enforces_cap_and_releases_on_drop() {
+        let tracker = PerIpConnectionTracker::new(MAX_CONCURRENT_LAN_CONNECTIONS_PER_IP);
+        let ip_a: IpAddr = "192.168.1.10".parse().unwrap();
+        let ip_b: IpAddr = "192.168.1.11".parse().unwrap();
+
+        let mut guards_a = Vec::new();
+        for _ in 0..MAX_CONCURRENT_LAN_CONNECTIONS_PER_IP {
+            guards_a.push(tracker.try_acquire(ip_a).expect("slot within cap"));
+        }
+        assert_eq!(tracker.active_for(ip_a), MAX_CONCURRENT_LAN_CONNECTIONS_PER_IP);
+        assert!(tracker.try_acquire(ip_a).is_none(), "exceeding per-IP cap must fail");
+
+        let guard_b = tracker.try_acquire(ip_b).expect("ip_b unaffected by ip_a cap");
+        assert_eq!(tracker.active_for(ip_b), 1);
+
+        guards_a.pop();
+        assert_eq!(tracker.active_for(ip_a), MAX_CONCURRENT_LAN_CONNECTIONS_PER_IP - 1);
+        let reacquired = tracker.try_acquire(ip_a).expect("slot freed after drop");
+        drop(reacquired);
+        drop(guards_a);
+        drop(guard_b);
+        assert_eq!(tracker.active_for(ip_a), 0);
+        assert_eq!(tracker.active_for(ip_b), 0);
+    }
+
+    #[test]
+    fn wifi_lan_wss_disconnects_idle_and_partial_header_tls_clients_after_timeout() {
+        let dir: PathBuf =
+            std::env::temp_dir().join(format!("luixiang-wss-timeout-{}", unix_timestamp_ms()));
+        let _ = std::fs::create_dir_all(&dir);
+        let (deps, _) = make_test_deps(&dir, "timeout-token");
+        let mgr = BridgeServerManager::new(deps).expect("manager");
+
+        let mut cfg = PersistedAndroidBridgeConfig::default();
+        cfg.enabled = true;
+        cfg.transport = AndroidTransportMode::WifiLanWss;
+        cfg.port = 0;
+        mgr.reconcile(&cfg, "notch").expect("reconcile wifi_wss");
+
+        let port = mgr.bound_port().expect("bound port");
+        let fp = mgr.tls_fingerprint().expect("tls fingerprint");
+        let addr: std::net::SocketAddr = format!("127.0.0.1:{port}").parse().unwrap();
+
+        let client_rt = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .enable_all()
+            .build()
+            .expect("client runtime");
+
+        client_rt.block_on(async {
+            let connector = build_pinned_tls13_connector(&fp);
+
+            let idle_fut = async {
+                let tcp = tokio::net::TcpStream::connect(addr).await.expect("tcp idle");
+                let sn = rustls_pki_types::ServerName::try_from("127.0.0.1").unwrap().to_owned();
+                let mut tls = connector.connect(sn, tcp).await.expect("tls idle");
+                let mut buf = [0u8; 64];
+                let res = tokio::time::timeout(
+                    HTTP_HEADER_READ_TIMEOUT + Duration::from_secs(3),
+                    tls.read(&mut buf),
+                )
+                .await
+                .expect("idle TLS client must be closed by header_read_timeout");
+                match res {
+                    Ok(0) | Err(_) => {}
+                    Ok(n) => panic!("expected EOF/close for idle TLS client, got {n} bytes"),
+                }
+            };
+
+            let partial_fut = async {
+                let tcp = tokio::net::TcpStream::connect(addr).await.expect("tcp partial");
+                let sn = rustls_pki_types::ServerName::try_from("127.0.0.1").unwrap().to_owned();
+                let mut tls = connector.connect(sn, tcp).await.expect("tls partial");
+                tls.write_all(b"GET /api/health HTTP/1.1\r\nHost: 127.0.0.1\r\n")
+                    .await
+                    .expect("write partial");
+                tls.flush().await.expect("flush partial");
+                let mut buf = [0u8; 256];
+                let res = tokio::time::timeout(
+                    HTTP_HEADER_READ_TIMEOUT + Duration::from_secs(3),
+                    tls.read(&mut buf),
+                )
+                .await
+                .expect("partial-header TLS client must be closed by header_read_timeout");
+                match res {
+                    Ok(0) | Err(_) => {}
+                    Ok(n) => {
+                        let text = String::from_utf8_lossy(&buf[..n]);
+                        assert!(
+                            text.contains("408") || text.is_empty(),
+                            "unexpected response for partial header: {text}"
+                        );
+                    }
+                }
+            };
+
+            tokio::join!(idle_fut, partial_fut);
+
+            let ok_health = send_pinned_https_request(
+                addr,
+                &format!("127.0.0.1:{port}"),
+                &fp,
+                &format!("GET /api/health HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nAuthorization: Bearer timeout-token\r\nConnection: close\r\n\r\n"),
+            )
+            .await
+            .expect("health after timeouts");
+            assert!(ok_health.contains("200"));
+        });
+
+        mgr.shutdown();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn wifi_lan_wss_enforces_per_ip_connection_cap_and_allows_second_ip_ws_upgrade() {
+        let dir: PathBuf =
+            std::env::temp_dir().join(format!("luixiang-wss-ipcap-{}", unix_timestamp_ms()));
+        let _ = std::fs::create_dir_all(&dir);
+        let (deps, _) = make_test_deps(&dir, "ipcap-token");
+        let mgr = BridgeServerManager::new(deps).expect("manager");
+
+        let mut cfg = PersistedAndroidBridgeConfig::default();
+        cfg.enabled = true;
+        cfg.transport = AndroidTransportMode::WifiLanWss;
+        cfg.port = 0;
+        mgr.reconcile(&cfg, "notch").expect("reconcile wifi_wss");
+
+        let port = mgr.bound_port().expect("bound port");
+        let fp = mgr.tls_fingerprint().expect("tls fingerprint");
+        let addr: std::net::SocketAddr = format!("127.0.0.1:{port}").parse().unwrap();
+
+        let client_rt = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .enable_all()
+            .build()
+            .expect("client runtime");
+
+        client_rt.block_on(async {
+            let connector = build_pinned_tls13_connector(&fp);
+
+            let mut held_streams = Vec::new();
+            for _ in 0..MAX_CONCURRENT_LAN_CONNECTIONS_PER_IP {
+                let sock = tokio::net::TcpSocket::new_v4().expect("socket");
+                sock.bind("127.0.0.1:0".parse().unwrap()).expect("bind 127.0.0.1");
+                let tcp = sock.connect(addr).await.expect("connect held");
+                let sn = rustls_pki_types::ServerName::try_from("127.0.0.1").unwrap().to_owned();
+                let tls = connector.connect(sn, tcp).await.expect("tls held");
+                held_streams.push(tls);
+            }
+
+            let extra_sock = tokio::net::TcpSocket::new_v4().expect("extra socket");
+            extra_sock.bind("127.0.0.1:0".parse().unwrap()).expect("bind extra");
+            let extra_tcp = extra_sock.connect(addr).await.expect("connect extra");
+            let extra_sn = rustls_pki_types::ServerName::try_from("127.0.0.1").unwrap().to_owned();
+            let extra_res = tokio::time::timeout(
+                Duration::from_secs(2),
+                connector.connect(extra_sn, extra_tcp),
+            )
+            .await
+            .expect("extra connect should fail promptly");
+            assert!(
+                extra_res.is_err(),
+                "Connection exceeding per-IP cap from 127.0.0.1 must be rejected"
+            );
+
+            let sock2 = tokio::net::TcpSocket::new_v4().expect("socket2");
+            sock2
+                .bind("127.0.0.2:0".parse().unwrap())
+                .expect("bind 127.0.0.2");
+            let tcp2 = sock2.connect(addr).await.expect("connect from 127.0.0.2");
+            let sn2 = rustls_pki_types::ServerName::try_from("127.0.0.1").unwrap().to_owned();
+            let tls2 = connector.connect(sn2, tcp2).await.expect("tls from 127.0.0.2");
+            let ws_req = tokio_tungstenite::tungstenite::http::Request::builder()
+                .uri(format!("wss://127.0.0.1:{port}/ws"))
+                .header("Host", format!("127.0.0.1:{port}"))
+                .header("Authorization", "Bearer ipcap-token")
+                .header("Connection", "Upgrade")
+                .header("Upgrade", "websocket")
+                .header("Sec-WebSocket-Version", "13")
+                .header(
+                    "Sec-WebSocket-Key",
+                    tokio_tungstenite::tungstenite::handshake::client::generate_key(),
+                )
+                .body(())
+                .expect("ws req");
+            let (mut ws_stream, _) = tokio::time::timeout(
+                Duration::from_secs(3),
+                tokio_tungstenite::client_async(ws_req, tls2),
+            )
+            .await
+            .expect("ws upgrade timeout")
+            .expect("second IP must upgrade to WebSocket while first IP is at cap");
+            let _ = ws_stream.close(None).await;
+
+            drop(held_streams);
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            let ok_health = send_pinned_https_request(
+                addr,
+                &format!("127.0.0.1:{port}"),
+                &fp,
+                &format!("GET /api/health HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nAuthorization: Bearer ipcap-token\r\nConnection: close\r\n\r\n"),
+            )
+            .await
+            .expect("health after releasing slots");
+            assert!(ok_health.contains("200"));
+        });
+
+        mgr.shutdown();
         let _ = std::fs::remove_dir_all(&dir);
     }
