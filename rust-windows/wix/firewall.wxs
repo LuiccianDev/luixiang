@@ -7,6 +7,10 @@
       removes it cleanly on full uninstall without touching user data in
       %APPDATA%\Luixiang\, %LOCALAPPDATA%\Luixiang\, or Credential Manager.
     -->
+    <DirectoryRef Id="TARGETDIR">
+      <Directory Id="SystemFolder" />
+    </DirectoryRef>
+
     <ComponentGroup Id="LuixiangFirewallGroup" Directory="INSTALLDIR">
       <Component Id="LuixiangFirewallMarker" Guid="A1F2C3D4-5E6F-4789-A0B1-C2D3E4F56789">
         <RegistryValue
