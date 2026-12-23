@@ -89,8 +89,8 @@ Todo comando IPC responde con un resultado uniforme:
 - `bridge:power_profile_set` → `{ "profile": "gaming" \| "silent" \| "performance" }`
 
 **Eventos Push internos / reservados (`Rust → UI`, sin listener activo en TypeScript):**
-- `bridge:system_power` → `{ "action": "lock" \| "display_off" \| "sleep" \| "restart" \| "shutdown" }` *(interno/reservado; sujeto a puerta de confirmación de 120 s si está habilitada)*
-- `bridge:process_kill` → `{ "pid": number, "name": string }` *(interno/reservado; sujeto a puerta de confirmación de 120 s si está habilitada)*
+- `bridge:system_power` → `{ "action": "lock" \| "display_off" \| "sleep" \| "restart" \| "shutdown" }` *(interno/reservado; requiere `notch_controls`, verifica `WTS_SESSION_LOCK` y usa puerta de confirmación de 120 s con cola `MAX_PENDING_ANDROID_GATES = 1`)*
+- `bridge:process_kill` → `{ "pid": number, "name": string }` *(interno/reservado; requiere `notch_controls`, verifica `WTS_SESSION_LOCK` y usa puerta de confirmación de 120 s con cola `MAX_PENDING_ANDROID_GATES = 1`)*
 
 ---
 
@@ -140,8 +140,8 @@ Todo comando IPC responde con un resultado uniforme:
 | `audit_list` | `{ "channel"?: "all" \| "mcp" \| "android", "outcome"?: "all" \| "ok" \| "denied" \| "expired" \| "blocked", "limit"?: number }` *(por defecto `"all"`, `"all"`, `200`)* | `{ "entries": StoredAuditEntry[] }` (siempre `payloadStored: false`) |
 | `audit_record` | `{ "channel": "mcp" \| "android", "client": string, "action": string, "outcome": "ok" \| "denied" \| "expired" \| "blocked" }` | `{ "id": string, "timestampUtcMs": number, "channel": string, "client": string, "action": string, "outcome": string, "payloadStored": false }` (`StoredAuditEntry`, emite `audit:entry_appended`) |
 | `audit_clear` | `{}` | `{ "cleared": true }` |
-| `notch_get_settings` | `{}` | Objeto `AppPersistedSettings` completo (sin secretos, `schemaVersion: 2`, `language?: "en" \| "es" \| null`) |
-| `notch_patch_settings` | `{ "patch": Partial<AppPersistedSettings> }` | `{ "saved": true }` (exige Windows Hello al desactivar `vaultPolicy.requireWindowsHello` y actualiza menú del System Tray si cambia `language`) |
+| `notch_get_settings` | `{}` | Objeto `AppPersistedSettings` sanitizado vía `sanitized_for_ipc()` (sin secretos ni hashes de dispositivo, `schemaVersion: 2`, `language?: "en" \| "es" \| null`) |
+| `notch_patch_settings` | `{ "patch": Partial<AppPersistedSettings> }` | `{ "saved": true }` (rechaza parches directos a `androidBridge`/`mcpServer`, exige Windows Hello al desactivar `vaultPolicy.requireWindowsHello` o `protectClipboard` y actualiza menú del System Tray si cambia `language`) |
 | `notch_sync_hotkeys` | `{ "shortcuts": Record<NotchQuickActionId, string> }` | `{ "registered": string[], "failed": string[] }` (`SyncHotkeysData`) |
 
 **Eventos Push (`Rust → UI`):**
@@ -233,7 +233,7 @@ Todo comando IPC responde con un resultado uniforme:
 - `brightness:updated` → `DisplayBrightnessDto`
 - `media:updated` → `GsmtcNowPlayingDto`
 - `media:position` → `{ "positionSec": number, "durationSec": number, "activeLyricIndex"?: number }` (`MediaPositionTickDto`, ticker ligero consumido en `src/hooks/useMediaRuntime.ts`)
-- `clipboard:entry_added` → `{ "entryId": string, "kind": "text" \| "link" \| "color" \| "code", "title": string, "preview": string, "sourceApp": "Windows", "capturedAtMs": number }`
+- `clipboard:entry_added` → `{ "entryId": string, "kind": "text" \| "link" \| "color" \| "code", "title": string, "preview": string, "sourceApp": "Windows", "capturedAtMs": number }` *(omite vista previa en texto plano mientras `protectClipboard` está bloqueado)*
 
 ### 7.4 Gemini IA Nativa en Rust (`ai_*`)
 

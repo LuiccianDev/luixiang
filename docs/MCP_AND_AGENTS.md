@@ -18,7 +18,8 @@ luixiang.exe      (evalúa 13 permisos → puerta Notch 120 s → ejecuta → au
 ```
 
 - **Apagado por defecto (`enabled: false`):** no se crea el Named Pipe hasta que el usuario enciende **Activar servidor MCP local** en **Configuración › Conexiones › MCP y Agentes**.
-- **Descubrimiento dinámico (`tools/list`):** solo las herramientas cuyos interruptores están activos aparecen ante la IA. Cada cambio de interruptor emite `notifications/tools/list_changed` sin requerir reinicio del cliente.
+- **Concurrencia acotada y cancelación por sesión:** el servidor Named Pipe (`pipe_transport.rs`) limita conexiones concurrentes mediante `Semaphore(16)` y propaga cancelación inmediata por sesión (`disconnect_tx`/`disconnect_rx`).
+- **Descubrimiento dinámico (`tools/list`):** solo las herramientas cuyos interruptores están activos aparecen ante la IA. Cada cambio de interruptor emite `notifications/tools/list_changed` sin requerir reinicio del cliente. Al desactivar un permiso se limpia además la caché `AlwaysAllow` (`clear_always_allowed()`).
 
 ---
 
@@ -29,7 +30,7 @@ Todos los interruptores comienzan desactivados (`OFF`) por mínimo privilegio.
 ### Categoría 1 — Lectura e Inspección (4 permisos)
 | ID del permiso | Título en UI | Herramientas MCP expuestas | Puerta Notch 120 s |
 | :--- | :--- | :--- | :--- |
-| `read_clipboard` | Leer historial del portapapeles | `clipboard_search`, `clipboard_recent` | No (excluye contraseñas) |
+| `read_clipboard` | Leer historial del portapapeles | `clipboard_search`, `clipboard_recent` | No (excluye contraseñas; exige `HelloUnlockLease` y sesión desbloqueada) |
 | `read_files_shelf` | Leer archivos en Bandeja (Shelf) | `shelf_list`, `shelf_inspect` | **Sí** |
 | `read_calendar_todo_notes` | Leer agenda, tareas y notas | `agenda_list`, `todo_list`, `notes_read` | No |
 | `dev_ports_telemetry` | Consultar telemetría del sistema | `telemetry_snapshot`, `ai_quotas_read` | No |
@@ -85,7 +86,8 @@ La sección **Conexión rápida de clientes (Connect)** genera la configuración
 
 Cuando un agente solicita una acción sensible o plantea una pregunta de opción múltiple:
 
-1. **Modo Permiso (`kind: "permission"`):** muestra cliente, estado de firma Authenticode (o aviso ámbar si el padre es un *script runner*), vista previa del comando, cuenta regresiva tabular de **120 s** y acciones **Deny** / **Allow** / **Always allow**.
+1. **Modo Permiso (`kind: "permission"`):** muestra cliente, estado de firma Authenticode (o aviso ámbar si el padre es un *script runner* — detecta intérpretes como `node`, `python3.*`, `java`, `sh`, `zsh`, `pwsh`, `powershell_ise`, `ruby`, `perl`, `php`, `uvx`, `npx`, `wt`, `conhost`, etc.), vista previa del comando, cuenta regresiva tabular de **120 s** y acciones **Deny** / **Allow** / **Always allow**. Tras completarse la espera de aprobación, el runtime re-verifica que el permiso siga activo antes de ejecutar la herramienta.
 2. **Modo Decisión Múltiple (`kind: "choice"`):** muestra botones de selección directa (estilo Codex) que devuelven `choiceLabel` al agente.
 3. **Espejo en DeskDeck Android:** si **Espejar aprobaciones en DeskDeck Android** y **Android Bridge** están activos, la tarjeta aparece en ambos dispositivos. Responder en cualquiera de los dos cierra automáticamente el otro mediante `agent_prompt_resolved`.
 4. **Bloqueo automático:** al detectar `WTS_SESSION_LOCK`, toda solicitud pendiente pasa a `locked_out` y se registra en la tabla **Actividad (Auditoría sin payloads)** filtrable por canal (`Todos`, `MCP`, `Android`) y por resultado (`Permitido`, `Denegado`, `Expirado`, `Bloqueado`).
+5. **Validaciones en herramientas de UI y ajustes:** `notch_notify` rechaza esquemas no permitidos distintos a rutas de unidad (`has_explicit_non_drive_scheme`), y `settings_patch` valida listas cerradas para `shell.style`, `theme` y `side_notch_edge`.

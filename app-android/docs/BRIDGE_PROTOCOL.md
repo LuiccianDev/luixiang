@@ -12,7 +12,7 @@ Esta especificación define el contrato exacto de comunicación entre **DeskDeck
 | :--- | :--- | :--- | :--- |
 | **Hosts / Identificador** | `127.0.0.1`, `localhost` (`adb reverse`) | Privados RFC 1918 (`10.*`, `172.16–31.*`, `192.168.*`), `169.254.*` o `*.local` | MAC Bluetooth emparejada (`AA:BB:CC:DD:EE:FF`) + UUID `94f39d29-7d6d-437d-973b-fba39e49d4ee` |
 | **Puerto / Servicio** | `8765` (`adb reverse tcp:8765 tcp:8765`) | `8765` (mDNS `_luixiang._tcp.local`) | SDP `"Luixiang DeskDeck Bridge v1.2"` (`AF_BTH` / `BTHPROTO_RFCOMM`) |
-| **Canal en vivo** | `ws://127.0.0.1:8765/ws` | **TLS 1.3 obligatorio:** `wss://<host>:8765/ws` | NDJSON delimitado por `\n` (máx. `64 KiB`/línea) |
+| **Canal en vivo** | `ws://127.0.0.1:8765/ws` | **TLS 1.3 obligatorio:** `wss://<host>:8765/ws` (`max_message_size = 512 KiB`, `max_frame_size = 128 KiB`) | NDJSON delimitado por `\n` (máx. **`512 KiB`/línea** en `readBoundedLine`) |
 | **URL base REST** | `http://127.0.0.1:8765/api/*` | **TLS 1.3 obligatorio:** `https://<host>:8765/api/*` | No aplica (todo fluye por el stream RFCOMM) |
 | **Autenticación** | `Authorization: Bearer <token>` | `Authorization: Bearer <token>` + **Pin `SHA-256` del certificado** | Primer frame `{"type":"auth","token":"..."}` → `auth_ack` (`5 s` timeout) |
 | **Almacenamiento Android** | Android Keystore `AES-256-GCM` (`SecureTokenVault`) | Android Keystore `AES-256-GCM` (`SecureTokenVault`) | Android Keystore `AES-256-GCM` (`SecureTokenVault`) |
@@ -36,8 +36,8 @@ Implementado de forma simétrica en `BluetoothRfcommConnector.kt` y `../../rust-
 
 1. **Sin encabezado `Origin`:** Las peticiones Ktor/OkHttp de Android (tanto en `DeskDeckClient` como en `HostMonitorService`) nunca envían `Origin` (`BrowserOriginBlocked`), previniendo ataques CSWSH.
 2. **Sin credenciales en URL:** Los tokens jamás viajan en parámetros de consulta (`?token=...` → `QueryTokenForbidden`). Se autentica exclusivamente mediante `Authorization: Bearer <token>`.
-3. **TLS Pinning estricto en Wi-Fi LAN:** Todo tráfico LAN sin cifrar o sin huella `SHA-256` válida de 64 caracteres hexadecimales queda bloqueado en `BridgeEndpointValidator` y `BridgeOkHttpFactory`.
-4. **Auditoría sin payload y portapapeles seguro:** Elementos sensibles marcados por gestores de contraseñas no se reenvían a Android y los registros del host almacenan únicamente metadatos (`0` bytes de carga).
+3. **TLS Pinning estricto en Wi-Fi LAN:** Todo tráfico LAN sin cifrar o sin huella `SHA-256` válida de 64 caracteres hexadecimales queda bloqueado en `BridgeEndpointValidator` y `BridgeOkHttpFactory` (sin redirecciones, con interceptor de red, filtro `Dns` local-only y verificación `leaf.checkValidity()`). El emparejamiento `WifiLanWss` exige y consume de forma atómica una sesión QR efímera de un solo uso (`60 s`), con tope de `16` dispositivos emparejados. En modo `BLUETOOTH_RFCOMM` se bloquea todo fallback HTTP/REST y la vista previa de `DeskDeckClient` desactiva REST (`allowRestWhenPreview = false`).
+4. **Auditoría sin payload, carátulas y portapapeles seguro:** Elementos sensibles marcados por gestores de contraseñas no se reenvían a Android y los registros del host almacenan únicamente metadatos (`0` bytes de carga). `ArtworkModelResolver.kt` acepta solo URIs `data:image/(png|jpeg|jpg|webp);base64,...` de hasta `256 KiB` decodificados (rechazando `https://`, `http://`, `file://` y `content://`), alineado con el tope de portada del host (`192 KiB` / `~256 KiB` Base64). La excepción de emulador `10.0.2.2` está limitada a `src/debug/res/xml/network_security_config.xml`.
 
 ### Esquema del Código QR Temporal (60 segundos · Wi-Fi LAN)
 
@@ -132,7 +132,7 @@ Rutas reales expuestas por el servidor Axum en `:8765`:
 | `GET` | `/api/health` | Base v1.2 | Comprobación de estado, versión y latencia (*Test Ping*) |
 | `GET` | `/api/metrics` | `system_stats` | Respaldo HTTP de telemetría 1 s (mismo payload que el evento `system`) |
 | `POST` | `/api/pair` | Wi-Fi LAN | Validación del `sessionId` efímero (60 s) del código QR |
-| `POST` | `/api/shelf/push` | `notch_controls` | Respaldo HTTP para enviar enlace o texto al Estante (*Shelf*) del Notch (`REST_FALLBACK_ENDPOINTS`) |
+| `POST` | `/api/shelf/push` | `notch_controls` | Respaldo HTTP (`DefaultBodyLimit(64 KiB)`, lectura `Bytes` tras auth) para enviar enlace o texto al Estante (*Shelf*) del Notch (`REST_FALLBACK_ENDPOINTS`). En Android, `ACTION_SEND` solo precarga el borrador en `ShelfQuickSendCard` (sin envío automático). |
 | `GET` | `/ws` | Canal principal | WebSocket bidireccional JSON para saludo `hello`, eventos en vivo y todos los comandos de la Sección 4 |
 
 > **Nota de implementación:** En `DeskDeckClient.kt`, solo `/api/shelf/push` posee respaldo REST; el resto de mutaciones (`action`, `media`, `obs`, `rule`, `audio`, `system_brightness`, `system_power`, `power_profile`, `process_kill`, `agent_reply`, `note_upsert`, `stay_awake_set`, `pomodoro_control`, `notch_control`, `phone_status`) operan únicamente sobre la sesión activa de WebSocket `/ws` o Bluetooth Classic RFCOMM.

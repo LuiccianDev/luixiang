@@ -82,7 +82,8 @@ Firmar tanto `luixiang.exe`, `luixiang-mcp.exe` como los instaladores `.msi` y `
 ```powershell
 # Firma automática durante `npm run build:installer` vía `bundle.windows.signCommand`
 # (`scripts/sign-windows.mjs`). Si las variables no están definidas, la firma se omite
-# limpiamente para permitir compilaciones locales sin certificado.
+# limpiamente en local; en CI/release se exige con `REQUIRE_WINDOWS_SIGNING=1`
+# (fallo cerrado con `resolveExitCode` estricto).
 $env:WINDOWS_CERT_THUMBPRINT = "<THUMBPRINT_CERTIFICADO>"
 # Alternativa con archivo PFX:
 # $env:WINDOWS_CERT_PFX_PATH = "C:\ruta\certificado.pfx"
@@ -128,7 +129,7 @@ npm run android:bundle-release  # :app:bundleRelease (AAB firmado para Google Pl
 
 - **Modo USB (`adb reverse`, predeterminado):** **No requiere ninguna regla de Firewall**, ya que escucha exclusivamente en loopback (`127.0.0.1:8765`).
 - **Modo Bluetooth RFCOMM (SPP):** **No requiere reglas de Firewall ni puertos TCP** (`AF_BTH`/`BTHPROTO_RFCOMM`).
-- **Modo Wi-Fi LAN (`wss://`, opt-in):** Crear una regla de entrada restringida **únicamente al perfil de Red Privada (`Private`)** para el binario instalado `luixiang.exe` en TCP `8765`. **Nunca abrir el perfil `Public`.** (`bridge_firewall_status` en `ipc/bridge_cmds.rs` audita automáticamente que la regla no incluya `Public`). El instalador WiX MSI (`rust-windows/wix/firewall.wxs`) y los hooks NSIS (`rust-windows/nsis/hooks.nsh`, con degradación segura en instalaciones `currentUser` sin privilegios de administrador) registran automáticamente la regla `Luixiang Android Bridge (LAN Privada TLS)` al instalar y la eliminan al desinstalar sin tocar los datos de usuario. Ver [`ANDROID_CONNECTION_GUIDE.md`](./ANDROID_CONNECTION_GUIDE.md) para diagnóstico y reglas de desarrollo.
+- **Modo Wi-Fi LAN (`wss://`, opt-in):** Crear una regla de entrada restringida **únicamente al perfil de Red Privada (`Private`)** para el binario instalado `luixiang.exe` en TCP `8765`. **Nunca abrir el perfil `Public`.** (`bridge_firewall_status` en `ipc/bridge_cmds.rs` audita automáticamente que la regla no incluya `Public` y formatea el comando PowerShell con comillas simples seguras). El instalador WiX MSI (`rust-windows/wix/firewall.wxs`, con `Directory="SystemFolder"`) gestiona automáticamente la regla `Luixiang Android Bridge (LAN Privada TLS)` al instalar y desinstalar; el hook NSIS `currentUser` (`rust-windows/nsis/hooks.nsh`) no invoca `netsh add rule` sin privilegios elevados y conserva intactos los datos de usuario. Ver [`ANDROID_CONNECTION_GUIDE.md`](./ANDROID_CONNECTION_GUIDE.md) para diagnóstico y reglas de desarrollo.
 
 ```powershell
 # Regla segura para instalación NSIS currentUser (ajustar ruta a $env:ProgramFiles si se instaló vía MSI)
@@ -175,8 +176,8 @@ El repositorio centraliza la verificación multi-stack y la publicación de tags
 | [`.github/workflows/pr-governance.yml`](../.github/workflows/pr-governance.yml) | `pull_request` | Valida títulos semánticos (*Conventional Commits*) mediante `Semantic PR Title`. |
 | [`.github/workflows/ci.yml`](../.github/workflows/ci.yml) | `push` (`master`), `pull_request`, `workflow_call`, `schedule` | Filtra rutas afectadas y ejecuta paridad de manifiestos (`npm run check:release`), contratos (`npm run verify:contracts`), TypeScript (`lint`, `tsc` estricto, `test`, `build`), Rust (`windows-latest`) y Android (`testDebugUnitTest`), consolidando en `CI Gate`. |
 | [`.github/workflows/codeql.yml`](../.github/workflows/codeql.yml) | `push`/`pull_request` (`master`), `schedule` | Análisis estático CodeQL sobre `javascript-typescript` y `actions` en repositorio público. |
-| [`.github/workflows/bump-release.yml`](../.github/workflows/bump-release.yml) | `workflow_dispatch` | Sincroniza versión y `CHANGELOG.md` vía `scripts/release.mjs --set-version`, abre PR `release/vX.Y.Z` y ejecuta `ci.yml`. |
-| [`.github/workflows/release.yml`](../.github/workflows/release.yml) | `push` tag `vX.Y.Z`, `workflow_dispatch` | Verifica paridad tag/manifiestos/changelog (`--expect-tag`), ejecuta `ci.yml`, compila MSI/NSIS y APK (`release` o `localRelease`), genera `SHA256SUMS.txt`, atesta procedencia SLSA y publica la GitHub Release. |
+| [`.github/workflows/bump-release.yml`](../.github/workflows/bump-release.yml) | `workflow_dispatch` | Sincroniza versión y `CHANGELOG.md` vía `scripts/release.mjs --set-version` (restringido a `refs/heads/master`), abre PR `release/vX.Y.Z` y ejecuta `ci.yml`. |
+| [`.github/workflows/release.yml`](../.github/workflows/release.yml) | `push` tag `vX.Y.Z`, `workflow_dispatch` | Verifica paridad tag/manifiestos/changelog sobre `refs/tags/` y `commit_sha` inmutable (`--expect-tag`), ejecuta `ci.yml`, opera en `environment: release`, compila MSI/NSIS y APK (falla cerrado si faltan secretos de firma Android salvo `allow_unsigned_prerelease: true`), genera `SHA256SUMS.txt` (sin `--clobber`), atesta procedencia SLSA y publica la GitHub Release. |
 
 ### Validación Local de Manifiestos y Notas de Release
 
