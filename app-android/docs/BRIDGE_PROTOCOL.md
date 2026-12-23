@@ -226,7 +226,7 @@ Valores válidos para `decision`: `allow`, `always_allow`, `deny`, `choice`.
 | `devops` | Base v1.2 | `buildStatus`, `buildBranch`, `deployStatus`, `deployEnv`, `roomTempC`, `progressPercent` |
 | `notify` / `notification` | Base v1.2 | `title`, `body`, `accent` |
 | `agent_prompt` | `agents_mirror` | `promptId`, `clientName`, `title`, `detail`, `commandPreview`, `kind`, `signerVerified`, `isScriptRunner`, `choices[]`, `remainingSec` |
-| `agent_prompt_resolved` | `agents_mirror` | `promptId`, `resolution` (`approved`, `denied`, `locked_out`, `expired`) — cierra automáticamente la tarjeta en Android |
+| `agent_prompt_resolved` | `agents_mirror` | `promptId`, `resolution` (`allowed`, `always_allowed`, `choice_selected`, `denied`, `expired`, `locked_out`) — cierra automáticamente la tarjeta en Android |
 | `notes_sync` | `notes_sync` | `notes[]` (`noteId`, `title`, `body`, `pinned`, `updatedAtMs`) |
 | `stay_awake` / `stay_awake_state` | `stay_awake_pomodoro` | `enabled`, `durationMinutes`, `remainingSeconds` |
 | `pomodoro` / `pomodoro_state` | `stay_awake_pomodoro` | `modeLabel`, `isRunning`, `remainingSeconds`, `totalSeconds` |

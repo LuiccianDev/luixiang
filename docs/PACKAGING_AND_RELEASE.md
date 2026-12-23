@@ -80,7 +80,19 @@ Firmar tanto `luixiang.exe`, `luixiang-mcp.exe` como los instaladores `.msi` y `
 2. **Habilita verificación Authenticode completa en MCP:** `luixiang.exe` comprueba con `WinVerifyTrust` la firma digital del proceso cliente que conecta al Named Pipe y advierte explícitamente ante binarios sin firma o *script runners* (`node.exe`, `python.exe`).
 
 ```powershell
-# Ejemplo de firma con signtool.exe y sello de tiempo RFC 3161
+# Firma automática durante `npm run build:installer` vía `bundle.windows.signCommand`
+# (`scripts/sign-windows.mjs`). Si las variables no están definidas, la firma se omite
+# limpiamente para permitir compilaciones locales sin certificado.
+$env:WINDOWS_CERT_THUMBPRINT = "<THUMBPRINT_CERTIFICADO>"
+# Alternativa con archivo PFX:
+# $env:WINDOWS_CERT_PFX_PATH = "C:\ruta\certificado.pfx"
+# $env:WINDOWS_CERT_PFX_PASSWORD = "<PASSWORD_PFX>"
+# Opcionales:
+# $env:WINDOWS_SIGN_TIMESTAMP_URL = "http://timestamp.digicert.com"
+# $env:WINDOWS_SIGNTOOL_PATH = "signtool.exe"
+npm run build:installer
+
+# Ejemplo de firma manual con signtool.exe y sello de tiempo RFC 3161
 signtool sign /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 `
   /sha1 <THUMBPRINT_CERTIFICADO> `
   rust-windows\target\release\luixiang.exe `
@@ -88,6 +100,26 @@ signtool sign /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 `
   "rust-windows\target\release\bundle\msi\Luixiang Notch_0.1.0_x64_es-ES.msi" `
   "rust-windows\target\release\bundle\msi\Luixiang Notch_0.1.0_x64_en-US.msi" `
   "rust-windows\target\release\bundle\nsis\Luixiang Notch_0.1.0_x64-setup.exe"
+```
+
+### Firma y Empaquetado de Producción en Android (DeskDeck)
+
+Las compilaciones locales rápidas firmadas con `debugConfig` usan los scripts `local-release`:
+
+```powershell
+npm run android:build-local-release    # :app:assembleLocalRelease (firmado con debug.keystore)
+npm run android:install-local-release  # :app:installLocalRelease (pruebas locales en dispositivo)
+```
+
+Para generar artefactos de producción firmados (`release`), configura las variables de entorno del keystore (`app-android/app/build.gradle.kts`, alias `upload`):
+
+```powershell
+$env:KEYSTORE_PATH = "C:\ruta\my-upload-key.jks"
+$env:STORE_PASSWORD = "<STORE_PASSWORD>"
+$env:KEY_PASSWORD = "<KEY_PASSWORD>"
+
+npm run android:build-release   # :app:assembleRelease (APK firmado de producción)
+npm run android:bundle-release  # :app:bundleRelease (AAB firmado para Google Play)
 ```
 
 ---
@@ -124,7 +156,7 @@ New-NetFirewallRule `
 
 ## 6. Checklist Pre-Release en Windows
 
-- [ ] `npm run check:release`, `npm run lint`, `npx tsc --noEmit --noUnusedLocals --noUnusedParameters`, `npm run test`, `npm run rust:test` y `npm run android:test` aprobados en verde.
+- [ ] `npm run check:release`, `npm run verify:contracts`, `npm run lint`, `npx tsc --noEmit --noUnusedLocals --noUnusedParameters`, `npm run test`, `npm run rust:test` y `npm run android:test` aprobados en verde (o todos los jobs de [`.github/workflows/ci.yml`](../.github/workflows/ci.yml) en verde).
 - [ ] `npm run build:installer` genera `.msi` (`es-ES` y `en-US`) y `-setup.exe` (NSIS) sin errores.
 - [ ] Instalador NSIS probado en cuenta estándar sin elevación UAC, verificando presencia conjunta de `luixiang.exe` y `luixiang-mcp.exe` y desinstalación limpia desde Configuración de Windows.
 - [ ] Binarios e instaladores firmados y verificados con `signtool verify /pa` (para distribución externa).
@@ -141,7 +173,7 @@ El repositorio centraliza la verificación multi-stack y la publicación de tags
 | Workflow / Script | Disparador | Propósito |
 | :--- | :--- | :--- |
 | [`.github/workflows/pr-governance.yml`](../.github/workflows/pr-governance.yml) | `pull_request` | Valida títulos semánticos (*Conventional Commits*) mediante `Semantic PR Title`. |
-| [`.github/workflows/ci.yml`](../.github/workflows/ci.yml) | `push` (`master`), `pull_request`, `workflow_call`, `schedule` | Filtra rutas afectadas y ejecuta paridad de manifiestos (`npm run check:release`), TypeScript (`lint`, `tsc` estricto, `test`, `build`), Rust (`windows-latest`) y Android (`testDebugUnitTest`), consolidando en `CI Gate`. |
+| [`.github/workflows/ci.yml`](../.github/workflows/ci.yml) | `push` (`master`), `pull_request`, `workflow_call`, `schedule` | Filtra rutas afectadas y ejecuta paridad de manifiestos (`npm run check:release`), contratos (`npm run verify:contracts`), TypeScript (`lint`, `tsc` estricto, `test`, `build`), Rust (`windows-latest`) y Android (`testDebugUnitTest`), consolidando en `CI Gate`. |
 | [`.github/workflows/codeql.yml`](../.github/workflows/codeql.yml) | `push`/`pull_request` (`master`), `schedule` | Análisis estático CodeQL sobre `javascript-typescript` y `actions` en repositorio público. |
 | [`.github/workflows/bump-release.yml`](../.github/workflows/bump-release.yml) | `workflow_dispatch` | Sincroniza versión y `CHANGELOG.md` vía `scripts/release.mjs --set-version`, abre PR `release/vX.Y.Z` y ejecuta `ci.yml`. |
 | [`.github/workflows/release.yml`](../.github/workflows/release.yml) | `push` tag `vX.Y.Z`, `workflow_dispatch` | Verifica paridad tag/manifiestos/changelog (`--expect-tag`), ejecuta `ci.yml`, compila MSI/NSIS y APK (`release` o `localRelease`), genera `SHA256SUMS.txt`, atesta procedencia SLSA y publica la GitHub Release. |

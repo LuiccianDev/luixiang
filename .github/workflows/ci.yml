@@ -101,6 +101,25 @@ jobs:
       - name: Verify release manifest & WiX parity
         run: npm run check:release
 
+  contracts:
+    name: Contract & Manifest Parity
+    needs: changes
+    if: ${{ needs.changes.outputs.manifests == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref || github.ref }}
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "22"
+
+      - name: Verify manifests, IPC, and Bridge v1.2 contracts
+        run: npm run verify:contracts
+
   typescript:
     name: TypeScript (Lint, Test & Build)
     needs: changes
@@ -197,7 +216,7 @@ jobs:
 
   ci-gate:
     name: CI Gate
-    needs: [changes, manifests, typescript, rust, android]
+    needs: [changes, manifests, contracts, typescript, rust, android]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 2
@@ -207,12 +226,13 @@ jobs:
         env:
           CHANGES: ${{ needs.changes.result }}
           MANIFESTS: ${{ needs.manifests.result }}
+          CONTRACTS: ${{ needs.contracts.result }}
           TYPESCRIPT: ${{ needs.typescript.result }}
           RUST: ${{ needs.rust.result }}
           ANDROID: ${{ needs.android.result }}
         run: |
-          echo "changes=$CHANGES manifests=$MANIFESTS typescript=$TYPESCRIPT rust=$RUST android=$ANDROID"
-          for res in "$CHANGES" "$MANIFESTS"; do
+          echo "changes=$CHANGES manifests=$MANIFESTS contracts=$CONTRACTS typescript=$TYPESCRIPT rust=$RUST android=$ANDROID"
+          for res in "$CHANGES" "$MANIFESTS" "$CONTRACTS"; do
             if [ "$res" != "success" ]; then
               echo "Required core job did not succeed ($res)"
               exit 1

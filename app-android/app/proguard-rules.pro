@@ -1,8 +1,8 @@
 # Luixiang Android R8 / ProGuard rules
 
 # Preserve data models, enums, and Moshi KSP-generated JsonAdapters
--keep class com.example.data.model.** { *; }
--keep class com.example.data.bridge.** { *; }
+-keep class com.luixiang.deskdeck.data.model.** { *; }
+-keep class com.luixiang.deskdeck.data.bridge.** { *; }
 -keepclassmembers class * extends com.squareup.moshi.JsonAdapter {
     public <init>(com.squareup.moshi.Moshi);
     public <init>(com.squareup.moshi.Moshi, java.lang.reflect.Type[]);

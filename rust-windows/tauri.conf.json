@@ -51,6 +51,10 @@
       "icons/icon.ico"
     ],
     "windows": {
+      "signCommand": {
+        "cmd": "node",
+        "args": ["../scripts/sign-windows.mjs", "%1"]
+      },
       "webviewInstallMode": {
         "type": "downloadBootstrapper"
       },
