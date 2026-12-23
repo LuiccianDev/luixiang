@@ -267,13 +267,64 @@ pub(super) fn rate_limited_response(retry_after: Duration) -> Response {
     resp
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum BridgeAuthContext {
+    Device { device_id: String },
+    BootstrapToken,
+}
+
+impl BridgeAuthContext {
+    pub(super) fn device_id(&self) -> Option<&str> {
+        match self {
+            Self::Device { device_id } => Some(device_id.as_str()),
+            Self::BootstrapToken => None,
+        }
+    }
+
+    pub(super) fn is_bootstrap(&self) -> bool {
+        matches!(self, Self::BootstrapToken)
+    }
+}
+
+pub(super) struct AuthorizedBridgeRequest {
+    pub(super) persisted: PersistedAndroidBridgeConfig,
+    pub(super) auth: BridgeAuthContext,
+}
+
+pub(super) fn authenticate_bearer_token(
+    deps: &BridgeRuntimeDeps,
+    persisted: &PersistedAndroidBridgeConfig,
+    provided_token: &str,
+) -> Result<BridgeAuthContext, BridgeGuardError> {
+    let candidate = provided_token.trim();
+    if candidate.is_empty() {
+        return Err(BridgeGuardError::Unauthorized);
+    }
+
+    if let Some(hmac_key) = deps.resolve_hmac_key() {
+        if let Some(device_id) = verify_device_token(&hmac_key, &persisted.paired_devices, candidate)
+        {
+            return Ok(BridgeAuthContext::Device { device_id });
+        }
+    }
+
+    let expected_bootstrap = (deps.token_reader)().unwrap_or_else(|| Zeroizing::new(String::new()));
+    if !expected_bootstrap.is_empty()
+        && crate::command_bus::constant_time_eq(candidate.as_bytes(), expected_bootstrap.as_bytes())
+    {
+        return Ok(BridgeAuthContext::BootstrapToken);
+    }
+
+    Err(BridgeGuardError::Unauthorized)
+}
+
 pub(super) async fn authorize_http_request(
     deps: &BridgeRuntimeDeps,
     headers: &HeaderMap,
     uri: &Uri,
     is_tls: bool,
     peer_ip: Option<IpAddr>,
-) -> Result<PersistedAndroidBridgeConfig, Response> {
+) -> Result<AuthorizedBridgeRequest, Response> {
     let persisted = deps.config.read().await.clone();
     let cfg = deps.current_android_config(&persisted);
     let now = Instant::now();
@@ -301,25 +352,43 @@ pub(super) async fn authorize_http_request(
     let auth = headers.get("authorization").and_then(|v| v.to_str().ok());
     let query_has_token = query_contains_token_param(uri.query());
 
-    let expected_token = (deps.token_reader)().unwrap_or_else(|| Zeroizing::new(String::new()));
-
-    if let Err(err) = validate_bridge_request(
+    let provided_token = match validate_bridge_transport_and_extract_bearer(
         &cfg,
         host,
         origin,
         query_has_token,
         is_tls,
         auth,
-        expected_token.as_bytes(),
     ) {
-        if err == BridgeGuardError::Unauthorized {
-            deps.record_auth_failure(&peer_key, now);
+        Ok(tok) => tok,
+        Err(err) => {
+            if err == BridgeGuardError::Unauthorized {
+                deps.record_auth_failure(&peer_key, now);
+            }
+            let (_, code) = err.http_status_and_code();
+            deps.record_auth_rejected_audit("DeskDeck-HTTP", code, now);
+            return Err(guard_error_response(err));
         }
-        let (_, code) = err.http_status_and_code();
-        deps.record_auth_rejected_audit("DeskDeck-HTTP", code, now);
-        return Err(guard_error_response(err));
-    }
+    };
 
-    deps.record_auth_success(&peer_key);
-    Ok(persisted)
+    match authenticate_bearer_token(deps, &persisted, provided_token) {
+        Ok(auth_ctx) => {
+            deps.record_auth_success(&peer_key);
+            Ok(AuthorizedBridgeRequest {
+                persisted,
+                auth: auth_ctx,
+            })
+        }
+        Err(err) => {
+            deps.record_auth_failure(&peer_key, now);
+            let (_, code) = err.http_status_and_code();
+            let audit_code = if provided_token.starts_with(DEVICE_TOKEN_PREFIX) {
+                "RevokedOrUnknownDeviceToken"
+            } else {
+                code
+            };
+            deps.record_auth_rejected_audit("DeskDeck-HTTP", audit_code, now);
+            Err(guard_error_response(err))
+        }
+    }
 }

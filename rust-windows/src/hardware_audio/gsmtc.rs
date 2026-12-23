@@ -28,6 +28,10 @@ pub struct GsmtcNowPlayingDto {
     pub lyrics_status: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub active_lyric_index: Option<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub output_device: Option<String>,
+    #[serde(default)]
+    pub available_output_devices: Vec<String>,
 }
 
 fn default_media_volume() -> u8 {
@@ -57,6 +61,8 @@ impl Default for GsmtcNowPlayingDto {
             lyrics: Vec::new(),
             lyrics_status: default_lyrics_status(),
             active_lyric_index: None,
+            output_device: None,
+            available_output_devices: Vec::new(),
         }
     }
 }

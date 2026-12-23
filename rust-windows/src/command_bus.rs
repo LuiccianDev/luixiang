@@ -101,6 +101,7 @@ fn default_timeout_secs() -> u32 {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct PendingApproval {
     pub request_id: String,
     pub channel: CommandChannel,
@@ -921,5 +922,77 @@ mod tests {
             .expect("resolve after unlock");
         assert_eq!(resolved.state, ApprovalState::Allowed);
         assert_eq!(rx_normal.await.expect("rx_normal").state, ApprovalState::Allowed);
+    }
+
+    #[test]
+    fn pending_approval_serializes_camel_case_keys_and_round_trips() {
+        let mut prompt = PendingApproval::new_permission(
+            "mcp-1734120000000-1",
+            "Claude Desktop",
+            "List items currently stored in the Notch File Tray (Shelf).",
+            true,
+            false,
+            true,
+        );
+        prompt.client_executable = "C:\\Users\\Dev\\AppData\\Local\\Claude\\claude.exe".to_string();
+        prompt.signer_label = "Authenticode verificado (claude.exe)".to_string();
+        prompt.title = "Herramienta MCP: shelf_list".to_string();
+        prompt.command_preview = Some("shelf_list(limit)".to_string());
+        prompt.remaining_secs = 118;
+
+        let val = serde_json::to_value(&prompt).expect("serialize PendingApproval");
+        let obj = val.as_object().expect("JSON object");
+
+        for expected_key in [
+            "requestId",
+            "channel",
+            "clientName",
+            "signerVerified",
+            "isScriptRunner",
+            "kind",
+            "summary",
+            "choices",
+            "selectedChoice",
+            "remainingSecs",
+            "mirroredToAndroid",
+            "state",
+            "clientExecutable",
+            "signerLabel",
+            "title",
+            "commandPreview",
+            "timeoutSecs",
+        ] {
+            assert!(
+                obj.contains_key(expected_key),
+                "Missing expected camelCase key `{expected_key}` in serialized PendingApproval"
+            );
+        }
+
+        for forbidden_snake_key in [
+            "request_id",
+            "client_name",
+            "signer_verified",
+            "is_script_runner",
+            "selected_choice",
+            "remaining_secs",
+            "mirrored_to_android",
+            "client_executable",
+            "signer_label",
+            "command_preview",
+            "timeout_secs",
+        ] {
+            assert!(
+                !obj.contains_key(forbidden_snake_key),
+                "Unexpected snake_case key `{forbidden_snake_key}` in serialized PendingApproval"
+            );
+        }
+
+        let round_tripped: PendingApproval =
+            serde_json::from_value(val).expect("deserialize camelCase PendingApproval");
+        assert_eq!(round_tripped.request_id, prompt.request_id);
+        assert_eq!(round_tripped.client_name, prompt.client_name);
+        assert_eq!(round_tripped.remaining_secs, 118);
+        assert_eq!(round_tripped.timeout_secs, APPROVAL_TIMEOUT_SECS);
+        assert_eq!(round_tripped.command_preview.as_deref(), Some("shelf_list(limit)"));
     }
 }

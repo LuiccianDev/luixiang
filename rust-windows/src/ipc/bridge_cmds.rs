@@ -90,7 +90,7 @@ pub async fn bridge_get_state(
             return IpcEnvelope::err("STORAGE_IO_ERROR", "Settings lock poisoned", false);
         };
         IpcEnvelope::ok(BridgeStateData {
-            config: cfg.android_bridge.clone(),
+            config: cfg.android_bridge.sanitized_for_ipc(),
             listening: bridge_manager.is_listening(),
             active_clients: bridge_manager.active_clients(),
             qr_session: bridge_manager.current_qr_session(),
@@ -118,11 +118,25 @@ pub async fn bridge_update_config(
                 return IpcEnvelope::err("INVALID_PAYLOAD", "Failed to serialize bridge config", true);
             };
             merge_json_object(&mut current_val, patch);
-            let Ok(next_bridge) =
+            let Ok(mut next_bridge) =
                 serde_json::from_value::<PersistedAndroidBridgeConfig>(current_val)
             else {
                 return IpcEnvelope::err("INVALID_PAYLOAD", "Invalid AndroidBridgeConfig patch", true);
             };
+            // Preserve server-owned per-device token hashes across WebView config patches
+            for dev in &mut next_bridge.paired_devices {
+                if dev.token_hash.is_none() {
+                    if let Some(existing) = cfg
+                        .android_bridge
+                        .paired_devices
+                        .iter()
+                        .find(|d| d.id == dev.id)
+                    {
+                        dev.token_hash = existing.token_hash.clone();
+                        dev.token_created_at_iso = existing.token_created_at_iso.clone();
+                    }
+                }
+            }
             cfg.android_bridge = next_bridge;
             if let Err(e) = save_settings_to(&paths, &cfg) {
                 return IpcEnvelope::err("STORAGE_IO_ERROR", e, true);
@@ -142,7 +156,7 @@ pub async fn bridge_update_config(
         }
 
         IpcEnvelope::ok(BridgeStateData {
-            config: bridge_cfg,
+            config: bridge_cfg.sanitized_for_ipc(),
             listening: bridge_manager.is_listening(),
             active_clients: bridge_manager.active_clients(),
             qr_session: bridge_manager.current_qr_session(),
@@ -279,7 +293,8 @@ pub async fn bridge_revoke_device(
             (cfg.android_bridge.clone(), cfg.shell.style.clone())
         };
         let _ = bridge_manager.reconcile(&bridge_cfg, &shell_style);
-        IpcEnvelope::ok(bridge_cfg)
+        let _ = bridge_manager.disconnect_device(&device_id);
+        IpcEnvelope::ok(bridge_cfg.sanitized_for_ipc())
     })
     .await
 }

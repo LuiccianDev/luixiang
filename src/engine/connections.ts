@@ -904,7 +904,9 @@ export function buildPairingQrPayloadJson(session: QrPairingSession): string {
     sessionId: session.sessionId,
     host: session.hostHint,
     port: session.port,
+    service: '_luixiang._tcp.local',
     certSha256: compactSha256 || session.fingerprintSha256,
+    vaultSlot: session.vaultSlot || DESKDECK_VAULT_SLOT,
     expiresInSec: Math.max(1, Math.round(session.remainingSec || QR_PAIRING_TTL_SEC)),
   };
   return JSON.stringify(payload);

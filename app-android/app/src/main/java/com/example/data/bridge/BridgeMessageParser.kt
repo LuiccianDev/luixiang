@@ -34,6 +34,13 @@ internal object BridgeMessageParser {
 
         return when (root.optString("type")) {
             "hello_ack" -> parseHelloAck(root, defaultProtocolVersion)
+            "session_revoked" -> ParsedBridgeMessage(
+                events = listOf(
+                    BridgeIncomingEvent.SessionRevoked(
+                        reason = root.optString("reason", "device_revoked")
+                    )
+                )
+            )
             "ack" -> parseAck(root)
             "system", "telemetry" -> parseSystemTelemetry(root)
             "audio", "audioMixer" -> parseAudioMixer(root)
@@ -66,6 +73,8 @@ internal object BridgeMessageParser {
         val protocolVersion = data.optStringOrNull("protocolVersion") ?: defaultProtocolVersion
         val bindMode = data.optStringOrNull("bindMode")
         val notchStyle = data.optStringOrNull("notchStyle")
+        val deviceId = data.optStringOrNull("deviceId")
+        val deviceToken = data.optStringOrNull("deviceToken")
         val hasExplicitCapabilities = data.has("enabledCapabilities") && !data.isNull("enabledCapabilities")
         val capabilities = data.optJSONArray("enabledCapabilities")?.toStringList().orEmpty()
         val resolvedCapabilities = when {
@@ -82,7 +91,9 @@ internal object BridgeMessageParser {
                     protocolVersion = protocolVersion,
                     bindMode = bindMode,
                     notchStyle = notchStyle,
-                    enabledCapabilities = resolvedCapabilities.toList()
+                    enabledCapabilities = resolvedCapabilities.toList(),
+                    deviceId = deviceId,
+                    deviceToken = deviceToken
                 )
             ),
             negotiatedProtocolVersion = protocolVersion,

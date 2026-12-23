@@ -8,17 +8,20 @@
 //! - Per-action cooldown prevents accidental touch-spam from freezing the host.
 
 use std::collections::HashMap;
+#[cfg(windows)]
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
+#[cfg(windows)]
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYBD_EVENT_FLAGS, KEYEVENTF_KEYUP,
     VIRTUAL_KEY, VK_CONTROL, VK_ESCAPE, VK_F10, VK_LWIN, VK_MENU, VK_SHIFT, VK_SNAPSHOT,
 };
 
+#[cfg(windows)]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 const MACRO_COOLDOWN: Duration = Duration::from_millis(650);
 
@@ -71,6 +74,7 @@ pub(super) fn classify_whitelisted_macro(
             "code" | "vscode" => Ok(WhitelistedMacro::LaunchApp("code")),
             "explorer" | "files" => Ok(WhitelistedMacro::LaunchApp("explorer")),
             "browser" | "edge" | "chrome" => Ok(WhitelistedMacro::LaunchApp("browser")),
+            "chat_dock" => Ok(WhitelistedMacro::EventOnly),
             _ => Err(format!(
                 "Aplicación '{raw}' no está en la lista blanca de seguridad."
             )),
@@ -98,6 +102,15 @@ pub(super) fn classify_whitelisted_macro(
             _ => Err(format!("Acción de sistema '{raw}' no permitida.")),
         },
         "MEDIA" => Ok(WhitelistedMacro::EventOnly),
+        "OBS" | "WEBHOOK" => {
+            if raw.is_empty() {
+                Err(format!(
+                    "La acción '{kind}' requiere un payload no vacío."
+                ))
+            } else {
+                Ok(WhitelistedMacro::EventOnly)
+            }
+        }
         _ => Err(format!("Tipo de macro '{action_type}' no soportado.")),
     }
 }
@@ -200,6 +213,7 @@ fn launch_whitelisted_app(app_key: &str) -> Result<String, String> {
     }
 }
 
+#[cfg(windows)]
 fn make_key_input(vk: VIRTUAL_KEY, key_up: bool) -> INPUT {
     INPUT {
         r#type: INPUT_KEYBOARD,
@@ -219,6 +233,7 @@ fn make_key_input(vk: VIRTUAL_KEY, key_up: bool) -> INPUT {
     }
 }
 
+#[cfg(windows)]
 fn send_key_chord(keys: &[VIRTUAL_KEY]) -> Result<(), String> {
     let mut inputs = Vec::with_capacity(keys.len() * 2);
     for &vk in keys {
@@ -235,6 +250,7 @@ fn send_key_chord(keys: &[VIRTUAL_KEY]) -> Result<(), String> {
     }
 }
 
+#[cfg(windows)]
 fn execute_whitelisted_hotkey(hotkey: &str) -> Result<String, String> {
     match hotkey {
         "SCREENSHOT" => {
@@ -267,6 +283,11 @@ fn execute_whitelisted_hotkey(hotkey: &str) -> Result<String, String> {
         }
         _ => Err("Atajo no permitido.".to_string()),
     }
+}
+
+#[cfg(not(windows))]
+fn execute_whitelisted_hotkey(_hotkey: &str) -> Result<String, String> {
+    Err("Los atajos nativos solo están disponibles en Windows.".to_string())
 }
 
 pub(super) fn parse_powercfg_available_guids(stdout: &str) -> Vec<String> {
@@ -314,9 +335,11 @@ pub(super) fn select_power_guid_for_profile(
 pub(super) fn apply_windows_power_profile(profile: &str) -> Result<String, String> {
     check_and_record_cooldown(&format!("power:{profile}"), Instant::now())?;
 
-    let list_out = Command::new("powercfg")
-        .arg("/list")
-        .creation_flags(CREATE_NO_WINDOW)
+    let mut list_cmd = Command::new("powercfg");
+    list_cmd.arg("/list");
+    #[cfg(windows)]
+    list_cmd.creation_flags(CREATE_NO_WINDOW);
+    let list_out = list_cmd
         .output()
         .map_err(|e| format!("No se pudo consultar planes de energía (powercfg): {e}"))?;
 
@@ -324,9 +347,11 @@ pub(super) fn apply_windows_power_profile(profile: &str) -> Result<String, Strin
     let available = parse_powercfg_available_guids(&stdout);
     let (target_guid, plan_label) = select_power_guid_for_profile(profile, &available);
 
-    let status = Command::new("powercfg")
-        .args(["/setactive", target_guid])
-        .creation_flags(CREATE_NO_WINDOW)
+    let mut set_cmd = Command::new("powercfg");
+    set_cmd.args(["/setactive", target_guid]);
+    #[cfg(windows)]
+    set_cmd.creation_flags(CREATE_NO_WINDOW);
+    let status = set_cmd
         .status()
         .map_err(|e| format!("No se pudo aplicar el plan de energía: {e}"))?;
 
@@ -388,11 +413,31 @@ mod tests {
             WhitelistedMacro::Hotkey("ALT+R")
         );
 
-        // Blocked: Game Bar, arbitrary shell/executables
+        assert_eq!(
+            classify_whitelisted_macro("APP_LAUNCH", "chat_dock").unwrap(),
+            WhitelistedMacro::EventOnly
+        );
+        assert_eq!(
+            classify_whitelisted_macro("OBS", "toggle_stream").unwrap(),
+            WhitelistedMacro::EventOnly
+        );
+        assert_eq!(
+            classify_whitelisted_macro("OBS", "scene:Main").unwrap(),
+            WhitelistedMacro::EventOnly
+        );
+        assert_eq!(
+            classify_whitelisted_macro("WEBHOOK", "https://hooks.local/stream").unwrap(),
+            WhitelistedMacro::EventOnly
+        );
+
+        // Blocked: Game Bar, arbitrary shell/executables, empty OBS/WEBHOOK payloads
         assert!(classify_whitelisted_macro("HOTKEY", "WIN+G").is_err());
         assert!(classify_whitelisted_macro("APP_LAUNCH", "cmd.exe /c whoami").is_err());
         assert!(classify_whitelisted_macro("APP_LAUNCH", "powershell.exe").is_err());
-        assert!(classify_whitelisted_macro("OBS", "toggle_stream").is_err());
+        assert!(classify_whitelisted_macro("OBS", "").is_err());
+        assert!(classify_whitelisted_macro("OBS", "   ").is_err());
+        assert!(classify_whitelisted_macro("WEBHOOK", "").is_err());
+        assert!(classify_whitelisted_macro("WEBHOOK", "   ").is_err());
     }
 
     #[test]

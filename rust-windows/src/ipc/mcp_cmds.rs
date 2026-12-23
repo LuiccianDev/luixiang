@@ -408,3 +408,30 @@ pub async fn agent_resolve_prompt(
     .await
 }
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn mcp_toggle_permission_data_serializes_expected_camel_case_shape() {
+        let data = McpTogglePermissionData {
+            permissions: McpPermissionSet::default(),
+            visible_tools: vec!["shelf_list".to_string()],
+            blocked_reason: None,
+            auto_disabled: vec!["delete_clear_items".to_string()],
+        };
+
+        let val = serde_json::to_value(&data).expect("serialize McpTogglePermissionData");
+        let obj = val.as_object().expect("JSON object");
+        for key in ["permissions", "visibleTools", "blockedReason", "autoDisabled"] {
+            assert!(
+                obj.contains_key(key),
+                "Missing expected camelCase key `{key}` in McpTogglePermissionData"
+            );
+        }
+        assert!(obj["blockedReason"].is_null());
+        assert_eq!(obj["autoDisabled"], serde_json::json!(["delete_clear_items"]));
+        assert_eq!(obj["visibleTools"], serde_json::json!(["shelf_list"]));
+    }
+}
+

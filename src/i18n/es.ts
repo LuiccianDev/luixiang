@@ -1486,4 +1486,12 @@ export const ES_MESSAGES: Record<TranslationKey, string> = {
   'toast.openLink': 'Abriendo enlace: {title}',
   'toast.showInExplorer': 'Mostrando en Explorador: {title}',
   'toast.stayAwakePausedDesc': 'Stay Awake activado (sin suspensión)',
+  'toast.bridgeAudioOutputSelected': 'Salida de audio: {device} (Android)',
+  'toast.bridgeMacroAction': 'Macro ejecutada: {label} (Android)',
+  'toast.bridgeObsOnAir': 'OBS En Vivo activado (Android)',
+  'toast.bridgeObsOffAir': 'OBS En Vivo desactivado (Android)',
+  'toast.bridgeRuleEnabled': 'Regla activada: {ruleId} (Android)',
+  'toast.bridgeRuleDisabled': 'Regla desactivada: {ruleId} (Android)',
+  'toast.bridgePowerProfileSet': 'Perfil de energía: {profile} (Android)',
+  'toast.mcpRingPresetTriggered': 'Preset ejecutado: {label} (MCP)',
 };

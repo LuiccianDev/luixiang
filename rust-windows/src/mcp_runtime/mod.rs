@@ -24,9 +24,11 @@ use crate::command_bus::{
     emit_prompt_opened, emit_prompt_resolved, emit_prompt_tick, ApprovalCoordinator, ApprovalState,
     AuditOutcome, CommandChannel, PendingApproval, RuntimeEventSink,
 };
+#[cfg(windows)]
+use crate::hardware_audio::resolve_process_image_path;
 use crate::hardware_audio::{
     apply_stay_awake, list_wasapi_sessions, query_gsmtc_now_playing,
-    resolve_process_image_path, sample_windows_telemetry, send_gsmtc_command,
+    sample_windows_telemetry, send_gsmtc_command,
     set_wasapi_session_audio, CpuTimesSample, GsmtcNowPlayingDto,
 };
 use crate::mcp_server::{
@@ -55,7 +57,7 @@ mod policies;
 mod security;
 mod tools_exec;
 
-#[cfg(test)]
+#[cfg(all(test, windows))]
 mod tests;
 
 pub use manager::{McpRuntimeDeps, McpServerManager};
@@ -73,8 +75,11 @@ pub use security::{
     verify_pipe_server_identity_for_helper,
 };
 
+#[cfg(windows)]
 use gate::{handle_hook_approve, handle_tools_call};
-use jsonrpc::{handle_async_rpc, handle_fast_rpc, jsonrpc_error, jsonrpc_ok, JsonRpcRequest};
+#[cfg(windows)]
+use jsonrpc::{handle_async_rpc, handle_fast_rpc};
+use jsonrpc::{jsonrpc_error, jsonrpc_ok, JsonRpcRequest};
 #[cfg(windows)]
 use pipe_transport::{create_secure_pipe_instance, run_pipe_accept_loop, SessionClientInfo};
 use policies::{resolve_always_allow_policy, validate_shelf_ref};

@@ -1,6 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
 import {
+  DESKDECK_VAULT_SLOT,
   MCP_APPROVAL_TIMEOUT_SEC,
   MCP_CLIENT_STARTUP_TIMEOUT_SEC,
   MCP_CLIENT_TOOL_TIMEOUT_SEC,
@@ -28,6 +31,7 @@ import {
   tickAgentPromptCountdown,
   toggleMcpPermissionWithDependencies,
   type AgentPromptRequest,
+  type AndroidBridgeConfig,
 } from './connections';
 import {
   buildHitRegionSignature,
@@ -45,6 +49,7 @@ import {
   nativeAuditList,
   nativeBridgeFirewallStatus,
   nativeBridgeGetState,
+  nativeBridgeRevokeDevice,
   nativeBridgeRotateQr,
   nativeBridgeUpdateConfig,
   nativeGetBrightness,
@@ -55,13 +60,18 @@ import {
   nativeListAudioSessions,
   nativeListBrightnessMonitors,
   nativeListClipboard,
+  nativeMcpApplyPreset,
   nativeMcpConnectClient,
   nativeMcpGetState,
   nativeSetAutostart,
   nativeSetBrightness,
   nativeSetStayAwake,
   nativeSetWindowsWallpaper,
+  type IpcEnvelope,
+  type McpTogglePermissionResponse,
+  type NativePersistedSettings,
 } from './nativeIpc';
+import { DEFAULT_QUICK_ACTION_SHORTCUTS } from './shortcuts';
 
 test('Android Bridge and MCP Server start strictly opt-in (OFF) with zero exposed tools', () => {
   const android = createDefaultAndroidBridgeConfig();
@@ -247,12 +257,34 @@ test('Agent Approval Gate enforces 120s expiry, lock-screen auto-deny, choices, 
     fingerprintSha256: '9E:4A:1C:7B:2D:8F:01:23:45:67:89:AB:CD:EF:01:23:45:67:89:AB:CD:EF:01:23:45:67:89:AB:CD:EF:12:34',
   });
   const parsedQr = JSON.parse(realQrJson) as Record<string, unknown>;
+  assert.deepEqual(Object.keys(parsedQr).sort(), [
+    'certSha256',
+    'expiresInSec',
+    'host',
+    'port',
+    'service',
+    'sessionId',
+    'v',
+    'vaultSlot',
+  ]);
   assert.equal(parsedQr.v, '1.2');
+  assert.equal(parsedQr.sessionId, qr.sessionId);
   assert.equal(parsedQr.host, '192.168.1.42');
   assert.equal(parsedQr.port, 8765);
+  assert.equal(parsedQr.service, '_luixiang._tcp.local');
   assert.equal(typeof parsedQr.certSha256, 'string');
   assert.equal((parsedQr.certSha256 as string).length, 64);
+  assert.equal(parsedQr.vaultSlot, DESKDECK_VAULT_SLOT);
+  assert.equal(parsedQr.expiresInSec, 60);
   assert.equal('token' in parsedQr, false);
+
+  const fallbackSlotQr = JSON.parse(
+    buildPairingQrPayloadJson({
+      ...qr,
+      vaultSlot: '',
+    })
+  ) as Record<string, unknown>;
+  assert.equal(fallbackSlotQr.vaultSlot, DESKDECK_VAULT_SLOT);
   const realMatrix = encodeQrMatrix(realQrJson);
   assert.equal(realMatrix.length, realMatrix[0].length);
   assert.ok(realMatrix.length >= 45 && (realMatrix.length - 17) % 4 === 0);
@@ -502,25 +534,25 @@ test('nativeBridgeGetState degrades outside Tauri and mapNativePairedDevice norm
   });
 });
 
-test('mapNativePendingApproval normalizes Rust snake_case permission and choice prompts', () => {
+test('mapNativePendingApproval normalizes Rust camelCase permission and choice prompts', () => {
   const permissionPrompt = mapNativePendingApproval({
-    request_id: 'mcp-1734120000000-1',
+    requestId: 'mcp-1734120000000-1',
     channel: 'mcp',
-    client_name: 'Claude Desktop',
-    signer_verified: true,
-    is_script_runner: false,
+    clientName: 'Claude Desktop',
+    signerVerified: true,
+    isScriptRunner: false,
     kind: 'permission',
     summary: 'List items currently stored in the Notch File Tray (Shelf).',
     choices: [],
-    selected_choice: null,
-    remaining_secs: 118,
-    mirrored_to_android: true,
+    selectedChoice: null,
+    remainingSecs: 118,
+    mirroredToAndroid: true,
     state: 'pending',
-    client_executable: 'C:\\Users\\Dev\\AppData\\Local\\Claude\\claude.exe',
-    signer_label: 'Authenticode verificado (claude.exe)',
+    clientExecutable: 'C:\\Users\\Dev\\AppData\\Local\\Claude\\claude.exe',
+    signerLabel: 'Authenticode verificado (claude.exe)',
     title: 'Herramienta MCP: shelf_list',
-    command_preview: 'shelf_list(limit)',
-    timeout_secs: 120,
+    commandPreview: 'shelf_list(limit)',
+    timeoutSecs: 120,
   });
 
   assert.deepEqual(permissionPrompt, {
@@ -543,23 +575,23 @@ test('mapNativePendingApproval normalizes Rust snake_case permission and choice 
   assert.equal('selectedChoice' in permissionPrompt, false);
 
   const choicePrompt = mapNativePendingApproval({
-    request_id: 'hook-1734120000001-2',
+    requestId: 'hook-1734120000001-2',
     channel: 'mcp',
-    client_name: 'Codex',
-    signer_verified: false,
-    is_script_runner: true,
+    clientName: 'Codex',
+    signerVerified: false,
+    isScriptRunner: true,
     kind: 'choice',
     summary: '¿Qué unidad debe usar el pronóstico?',
     choices: ['Celsius', 'Fahrenheit', 'Seguir región'],
-    selected_choice: 'Celsius',
-    remaining_secs: 95,
-    mirrored_to_android: false,
+    selectedChoice: 'Celsius',
+    remainingSecs: 95,
+    mirroredToAndroid: false,
     state: 'choice_selected',
-    client_executable: 'C:\\Program Files\\nodejs\\node.exe',
-    signer_label: '',
+    clientExecutable: 'C:\\Program Files\\nodejs\\node.exe',
+    signerLabel: '',
     title: '',
-    command_preview: null,
-    timeout_secs: 0,
+    commandPreview: null,
+    timeoutSecs: 0,
   });
 
   assert.equal(choicePrompt.source, 'agent_hook');
@@ -968,5 +1000,88 @@ test('hasNowPlayingChanged skips redundant updates and extractTopNotchHitRects f
   assert.equal(hasGlowReadoutListeners(), true);
   unsub();
   assert.equal(hasGlowReadoutListeners(), false);
+});
+
+test('IPC event parity and DTO contracts stay aligned between Rust and TypeScript', async () => {
+  const repoRoot = path.resolve(import.meta.dirname, '..', '..');
+  const appSource = fs.readFileSync(path.join(repoRoot, 'src', 'App.tsx'), 'utf8');
+  const hotkeysSource = fs.readFileSync(
+    path.join(repoRoot, 'rust-windows', 'src', 'hotkeys.rs'),
+    'utf8'
+  );
+
+  // 1. All six previously unwired Rust events are listened to in App.tsx
+  for (const eventName of [
+    'bridge:audio_output_selected',
+    'bridge:macro_action',
+    'bridge:obs_toggled',
+    'bridge:rule_toggled',
+    'bridge:power_profile_set',
+    'mcp:ring_preset_triggered',
+  ]) {
+    assert.ok(
+      appSource.includes(`'${eventName}'`),
+      `Expected App.tsx to register a listener for '${eventName}'`
+    );
+  }
+
+  // 2. Orphan `notch:open_settings` listener is removed and `notch:settings_window_opened` is typed
+  assert.equal(appSource.includes("'notch:open_settings'"), false);
+  assert.ok(appSource.includes('listenNativeEvent<NotchSettingsWindowOpenedEvent>'));
+  assert.ok(appSource.includes("'notch:settings_window_opened'"));
+
+  // 3. Rust QuickActionShortcutMap fields match TypeScript NotchQuickActionId keys 1:1
+  const structMatch = hotkeysSource.match(/pub struct QuickActionShortcutMap\s*\{([\s\S]*?)\}/);
+  assert.ok(structMatch, 'Expected QuickActionShortcutMap struct in rust-windows/src/hotkeys.rs');
+  const rustShortcutFields = [...structMatch[1].matchAll(/pub\s+([a-z0-9_]+)\s*:\s*String/g)]
+    .map((m) => m[1])
+    .sort();
+  const tsShortcutKeys = Object.keys(DEFAULT_QUICK_ACTION_SHORTCUTS).sort();
+  assert.deepEqual(rustShortcutFields, tsShortcutKeys);
+  assert.equal(rustShortcutFields.includes('open_ring'), false);
+
+  // 4. NativePersistedSettings includes ringConfig, and bridge/MCP return types match Rust DTOs
+  const sampleSettings: NativePersistedSettings = {
+    schemaVersion: 2,
+    language: 'en',
+    shell: {
+      style: 'notch',
+      theme: 'oled',
+      scaleTier: 1,
+      sideNotchEdge: 'right',
+      sideDictationScale: 1,
+      highFrequencyMode: false,
+      musicBeatSync: true,
+    },
+    shortcuts: DEFAULT_QUICK_ACTION_SHORTCUTS,
+    vaultPolicy: {
+      requireWindowsHello: true,
+      askAiProfile: 'fast',
+    },
+    androidBridge: createDefaultAndroidBridgeConfig(),
+    mcpServer: createDefaultMcpServerConfig(),
+    ringConfig: {
+      ringCount: 2,
+      holdToRun: true,
+      openUnderPointer: true,
+      ring2Actions: ['face_camera'],
+      ring3Actions: ['ask_ai'],
+    },
+  };
+  assert.equal(sampleSettings.ringConfig?.ringCount, 2);
+
+  // Browser fallback preserves typed return envelopes
+  const revokeRes: IpcEnvelope<AndroidBridgeConfig> = await nativeBridgeRevokeDevice('dev-1');
+  assert.equal(revokeRes.ok, false);
+  if (!revokeRes.ok) {
+    assert.equal(revokeRes.error.code, 'NATIVE_HOST_UNAVAILABLE');
+  }
+
+  const presetRes: IpcEnvelope<McpTogglePermissionResponse> =
+    await nativeMcpApplyPreset('read_only');
+  assert.equal(presetRes.ok, false);
+  if (!presetRes.ok) {
+    assert.equal(presetRes.error.code, 'NATIVE_HOST_UNAVAILABLE');
+  }
 });
 

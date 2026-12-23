@@ -23,11 +23,13 @@ use crate::android_bridge::{
     BluetoothAdapterStatusDto, BridgeAck, BridgeInboundMessage, DESKDECK_BT_SERVICE_NAME,
     DESKDECK_BT_SERVICE_UUID,
 };
-use crate::command_bus::constant_time_eq;
 use crate::storage::unix_timestamp_ms;
 
+use super::auth::authenticate_bearer_token;
 use super::dispatcher::process_inbound_message;
-use super::ws::{collect_live_tick_frames, WsClientSessionState};
+use super::ws::{
+    collect_live_tick_frames, required_capability_for_outbound_type, WsClientSessionState,
+};
 use super::BridgeRuntimeDeps;
 
 pub const MAX_RFCOMM_LINE_BYTES: usize = 64 * 1024;
@@ -224,10 +226,12 @@ pub fn query_local_bluetooth_adapter(active_channel: Option<u32>) -> BluetoothAd
 
 struct BtClientCountGuard {
     deps: BridgeRuntimeDeps,
+    session_id: u64,
 }
 
 impl Drop for BtClientCountGuard {
     fn drop(&mut self) {
+        self.deps.session_registry.unregister(self.session_id);
         self.deps.active_clients.fetch_sub(1, Ordering::AcqRel);
         if let Ok(cfg) = self.deps.config.try_read() {
             self.deps.emit_status(cfg.transport, cfg.port, None);
@@ -299,14 +303,14 @@ pub(super) async fn run_rfcomm_session(
         .and_then(|v| v.as_str())
         .map(str::trim)
         .unwrap_or("");
-    let expected_token = (deps.token_reader)();
-    let token_valid = is_auth_type
-        && !provided_token.is_empty()
-        && expected_token.as_ref().is_some_and(|exp| {
-            !exp.as_bytes().is_empty() && constant_time_eq(provided_token.as_bytes(), exp.as_bytes())
-        });
+    let persisted = deps.config.read().await.clone();
+    let auth_ctx = if is_auth_type {
+        authenticate_bearer_token(&deps, &persisted, provided_token).ok()
+    } else {
+        None
+    };
 
-    if !token_valid {
+    let Some(auth_ctx) = auth_ctx else {
         let now = Instant::now();
         deps.record_auth_failure(&peer_key, now);
         let _ = outbound_tx
@@ -321,7 +325,7 @@ pub(super) async fn run_rfcomm_session(
             .await;
         deps.record_auth_rejected_audit("DeskDeck-BT", "BT_UNAUTHORIZED", now);
         return;
-    }
+    };
 
     deps.record_auth_success(&peer_key);
 
@@ -342,13 +346,19 @@ pub(super) async fn run_rfcomm_session(
         return;
     }
 
-    // 2. Authenticated session — count active client and run DeskDeck v1.2 dispatcher loop
+    // 2. Authenticated session — register in session registry, count active client, and run loop
+    let (session_id, mut shutdown_rx) = deps
+        .session_registry
+        .register(auth_ctx.device_id().map(str::to_string));
     deps.active_clients.fetch_add(1, Ordering::AcqRel);
     let current_cfg = deps.config.read().await.clone();
     deps.emit_status(current_cfg.transport, current_cfg.port, None);
-    let _guard = BtClientCountGuard { deps: deps.clone() };
+    let _guard = BtClientCountGuard {
+        deps: deps.clone(),
+        session_id,
+    };
 
-    let mut session = WsClientSessionState::new();
+    let mut session = WsClientSessionState::new(session_id, &auth_ctx);
     let mut broadcast_rx = deps.outbound_tx.subscribe();
     let mut broadcast_open = true;
 
@@ -360,6 +370,18 @@ pub(super) async fn run_rfcomm_session(
 
     loop {
         tokio::select! {
+            _ = &mut shutdown_rx => {
+                let _ = outbound_tx
+                    .send(
+                        serde_json::json!({
+                            "type": "session_revoked",
+                            "reason": "device_revoked",
+                        })
+                        .to_string(),
+                    )
+                    .await;
+                break;
+            }
             maybe_line = inbound_rx.recv() => {
                 let Some(text) = maybe_line else {
                     break;
@@ -421,15 +443,7 @@ pub(super) async fn run_rfcomm_session(
                             .and_then(|v| v.as_str())
                             .unwrap_or("");
 
-                        let required_cap = match msg_type {
-                            "agent_prompt" | "agent_prompt_resolved" => Some("agents_mirror"),
-                            "media" => Some("media_lyrics"),
-                            "audio" => Some("audio_mixer"),
-                            "notes_sync" => Some("notes_sync"),
-                            "stay_awake" | "pomodoro" => Some("stay_awake_pomodoro"),
-                            "notch_control" => Some("notch_controls"),
-                            _ => None,
-                        };
+                        let required_cap = required_capability_for_outbound_type(msg_type);
                         if let Some(cap) = required_cap {
                             if !session.allows(&cfg, cap) {
                                 continue;
@@ -915,6 +929,9 @@ mod tests {
             last_now_playing: Arc::new(RwLock::new(None)),
             events: Arc::new(NoopEventSink),
             token_reader: Arc::new(move || Some(Zeroizing::new(tok.clone()))),
+            hmac_key_reader: Arc::new(|| Some(Zeroizing::new(b"bt-test-master-hmac-key-32bytes!".to_vec()))),
+            session_registry: Arc::new(super::super::ActiveSessionRegistry::new()),
+            on_device_paired: None,
             certs_dir: PathBuf::from("."),
             qr_session: Arc::new(Mutex::new(None)),
             auth_reject_limiter: Arc::new(Mutex::new(super::super::AuthRejectAuditLimiter::new())),
@@ -1290,5 +1307,104 @@ mod tests {
             assert_eq!(resp["error"], "UNAUTHORIZED");
             task.await.unwrap();
         }
+    }
+
+    #[tokio::test]
+    async fn rfcomm_revoking_device_terminates_target_session_immediately_and_preserves_sibling() {
+        let deps = make_bt_test_deps("bt-bootstrap-secret");
+
+        let (in_a_tx, in_a_rx) = mpsc::channel(16);
+        let (out_a_tx, mut out_a_rx) = mpsc::channel(16);
+        let task_a = tokio::spawn(run_rfcomm_session(in_a_rx, out_a_tx, deps.clone(), "bt:AA:00:00:00:00:10".to_string()));
+        in_a_tx
+            .send(r#"{"type":"auth","token":"bt-bootstrap-secret"}"#.to_string())
+            .await
+            .unwrap();
+        let _ = out_a_rx.recv().await.unwrap();
+        in_a_tx
+            .send(r#"{"type":"hello","client":"Phone-A","protocolVersion":"1.2","capabilities":["system_stats"]}"#.to_string())
+            .await
+            .unwrap();
+        let hello_a: serde_json::Value = serde_json::from_str(&out_a_rx.recv().await.unwrap()).unwrap();
+        let dev_a_id = hello_a["deviceId"].as_str().expect("dev_a_id").to_string();
+        let dev_a_tok = hello_a["deviceToken"].as_str().expect("dev_a_tok").to_string();
+
+        let (in_b_tx, in_b_rx) = mpsc::channel(16);
+        let (out_b_tx, mut out_b_rx) = mpsc::channel(16);
+        let task_b = tokio::spawn(run_rfcomm_session(in_b_rx, out_b_tx, deps.clone(), "bt:AA:00:00:00:00:20".to_string()));
+        in_b_tx
+            .send(r#"{"type":"auth","token":"bt-bootstrap-secret"}"#.to_string())
+            .await
+            .unwrap();
+        let _ = out_b_rx.recv().await.unwrap();
+        in_b_tx
+            .send(r#"{"type":"hello","client":"Tablet-B","protocolVersion":"1.2","capabilities":["system_stats"]}"#.to_string())
+            .await
+            .unwrap();
+        let hello_b: serde_json::Value = serde_json::from_str(&out_b_rx.recv().await.unwrap()).unwrap();
+        let dev_b_id = hello_b["deviceId"].as_str().expect("dev_b_id").to_string();
+        let dev_b_tok = hello_b["deviceToken"].as_str().expect("dev_b_tok").to_string();
+
+        assert_ne!(dev_a_id, dev_b_id);
+        assert_ne!(dev_a_tok, dev_b_tok);
+        assert_eq!(deps.active_clients.load(Ordering::Acquire), 2);
+
+        {
+            let mut cfg = deps.config.write().await;
+            cfg.paired_devices.retain(|d| d.id != dev_a_id);
+        }
+        let closed = deps.session_registry.disconnect_device(&dev_a_id);
+        assert_eq!(closed, 1);
+
+        let revoked_frame: serde_json::Value = serde_json::from_str(
+            &tokio::time::timeout(Duration::from_secs(1), out_a_rx.recv())
+                .await
+                .expect("revoked frame timeout")
+                .expect("revoked frame"),
+        )
+        .unwrap();
+        assert_eq!(revoked_frame["type"], "session_revoked");
+        assert_eq!(revoked_frame["reason"], "device_revoked");
+        tokio::time::timeout(Duration::from_secs(1), task_a)
+            .await
+            .expect("task A must exit immediately")
+            .unwrap();
+        assert_eq!(deps.active_clients.load(Ordering::Acquire), 1);
+
+        let (re_in_tx, re_in_rx) = mpsc::channel(16);
+        let (re_out_tx, mut re_out_rx) = mpsc::channel(16);
+        let re_task = tokio::spawn(run_rfcomm_session(re_in_rx, re_out_tx, deps.clone(), "bt:AA:00:00:00:00:10".to_string()));
+        re_in_tx
+            .send(format!(r#"{{"type":"auth","token":"{dev_a_tok}"}}"#))
+            .await
+            .unwrap();
+        let re_resp: serde_json::Value = serde_json::from_str(&re_out_rx.recv().await.unwrap()).unwrap();
+        assert_eq!(re_resp["type"], "auth_ack");
+        assert_eq!(re_resp["ok"], false);
+        assert_eq!(re_resp["error"], "UNAUTHORIZED");
+        re_task.await.unwrap();
+
+        let audit_rows = deps.db.lock().unwrap().list_audit("all", "all", 50).unwrap();
+        assert!(audit_rows.iter().any(|r| r.action.contains("BT_UNAUTHORIZED")));
+
+        in_b_tx.send(r#"{"type":"ping"}"#.to_string()).await.unwrap();
+        let pong: serde_json::Value = serde_json::from_str(&out_b_rx.recv().await.unwrap()).unwrap();
+        assert_eq!(pong["type"], "pong");
+
+        let (b2_in_tx, b2_in_rx) = mpsc::channel(16);
+        let (b2_out_tx, mut b2_out_rx) = mpsc::channel(16);
+        let b2_task = tokio::spawn(run_rfcomm_session(b2_in_rx, b2_out_tx, deps.clone(), "bt:AA:00:00:00:00:21".to_string()));
+        b2_in_tx
+            .send(format!(r#"{{"type":"auth","token":"{dev_b_tok}"}}"#))
+            .await
+            .unwrap();
+        let b2_ack: serde_json::Value = serde_json::from_str(&b2_out_rx.recv().await.unwrap()).unwrap();
+        assert_eq!(b2_ack["ok"], true);
+        drop(b2_in_tx);
+        b2_task.await.unwrap();
+
+        drop(in_b_tx);
+        task_b.await.unwrap();
+        assert_eq!(deps.active_clients.load(Ordering::Acquire), 0);
     }
 }

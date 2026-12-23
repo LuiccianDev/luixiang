@@ -515,6 +515,22 @@ impl BridgeServerManager {
         }
     }
 
+    /// Immediately closes all active WebSocket and Bluetooth RFCOMM sessions for `device_id`
+    /// without restarting the listener or interrupting sibling devices, and records a zero-payload
+    /// revocation audit entry.
+    pub fn disconnect_device(&self, device_id: &str) -> usize {
+        let closed = self.deps.session_registry.disconnect_device(device_id);
+        self.deps
+            .record_audit(device_id, "device_revoked", AuditOutcome::Ok);
+        if closed > 0 {
+            self.deps.events.emit_json(
+                "bridge:device_presence",
+                serde_json::json!({ "deviceId": device_id, "connected": false }),
+            );
+        }
+        closed
+    }
+
     pub fn shutdown(&self) {
         if let Ok(mut guard) = self.running.lock() {
             self.stop_locked(&mut guard, AndroidTransportMode::UsbAdbLoopback, 8765, None);
@@ -550,6 +566,39 @@ impl BridgeServerManager {
         }
     }
 
+    pub fn broadcast_brightness(&self, percent: u8) {
+        let clamped = percent.min(100);
+        crate::hardware_audio::update_cached_brightness_percent(Some(clamped));
+        if let Some(ws_json) = build_brightness_ws_json(clamped) {
+            let _ = self.deps.outbound_tx.send(ws_json);
+        }
+    }
+
+    pub fn broadcast_power_profile(&self, profile: &str) {
+        crate::hardware_audio::update_cached_power_profile(Some(profile));
+        if let Some(ws_json) = build_power_profile_ws_json(profile) {
+            let _ = self.deps.outbound_tx.send(ws_json);
+        }
+    }
+
+    pub fn broadcast_obs_state(&self, on_air: bool, subtitle: Option<&str>) {
+        if let Some(ws_json) = build_obs_ws_json(on_air, subtitle) {
+            let _ = self.deps.outbound_tx.send(ws_json);
+        }
+    }
+
+    pub fn broadcast_devops_status(&self, snap: &DevOpsStatusSnapshot) {
+        if let Some(ws_json) = build_devops_ws_json(snap) {
+            let _ = self.deps.outbound_tx.send(ws_json);
+        }
+    }
+
+    pub fn broadcast_notification(&self, title: &str, body: &str, accent: &str) {
+        if let Some(ws_json) = build_notify_ws_json(title, body, accent) {
+            let _ = self.deps.outbound_tx.send(ws_json);
+        }
+    }
+
     fn stop_locked(
         &self,
         guard: &mut Option<RunningListener>,
@@ -557,6 +606,7 @@ impl BridgeServerManager {
         port: u16,
         error: Option<&str>,
     ) {
+        self.deps.session_registry.disconnect_all();
         if let Some(mut old) = guard.take() {
             if let Some(mut bt) = old.bt_rfcomm.take() {
                 bt.shutdown();

@@ -301,7 +301,7 @@ fun QrPairingDialog(
                         label = { Text(stringResource(R.string.qr_json_payload_label)) },
                         placeholder = {
                             Text(
-                                """{"v":"1.2","host":"192.168.1.42","port":8765,"certSha256":"..."}""",
+                                """{"v":"1.2","sessionId":"pair-1001","host":"192.168.1.42","port":8765,"certSha256":"..."}""",
                                 fontFamily = JetBrainsMono,
                                 fontSize = 11.sp
                             )

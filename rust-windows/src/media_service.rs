@@ -16,8 +16,9 @@ use std::time::{Duration, Instant};
 
 use crate::command_bus::RuntimeEventSink;
 use crate::hardware_audio::{
-    get_display_brightness, list_wasapi_sessions, set_wasapi_session_audio, DisplayBrightnessDto,
-    GsmtcNowPlayingDto, WasapiSessionDto,
+    get_display_brightness, list_audio_output_devices, list_wasapi_sessions,
+    set_default_audio_output_device, set_wasapi_session_audio, update_cached_brightness_percent,
+    DisplayBrightnessDto, GsmtcNowPlayingDto, WasapiSessionDto,
 };
 use crate::lyrics_client::{active_lyric_index, fetch_synced_lyrics, LyricsLookupResult};
 
@@ -208,28 +209,50 @@ fn fnv1a_short_hex(bytes: &[u8]) -> String {
     format!("{hash:016x}")
 }
 
+/// Builds the canonical DeskDeck v1.2 `type: "media"` JSON object from a rich `GsmtcNowPlayingDto`.
+pub fn build_media_ws_value(np: &GsmtcNowPlayingDto) -> serde_json::Value {
+    let lyric_strings: Vec<&str> = np.lyrics.iter().map(|l| l.text.as_str()).collect();
+    let mut payload = serde_json::Map::new();
+    payload.insert("type".to_string(), serde_json::json!("media"));
+    payload.insert("active".to_string(), serde_json::json!(np.active));
+    payload.insert("source".to_string(), serde_json::json!(np.source_app));
+    payload.insert("title".to_string(), serde_json::json!(np.title));
+    payload.insert("artist".to_string(), serde_json::json!(np.artist));
+    payload.insert("album".to_string(), serde_json::json!(np.album));
+    payload.insert(
+        "albumArtUrl".to_string(),
+        serde_json::json!(np.artwork_data_url.as_deref().unwrap_or("")),
+    );
+    payload.insert(
+        "dominantColorHex".to_string(),
+        serde_json::json!(np.dominant_color_hex),
+    );
+    payload.insert("isPlaying".to_string(), serde_json::json!(np.is_playing));
+    payload.insert("positionSec".to_string(), serde_json::json!(np.position_sec));
+    payload.insert("durationSec".to_string(), serde_json::json!(np.duration_sec));
+    payload.insert("volume".to_string(), serde_json::json!(np.volume));
+    payload.insert("isMuted".to_string(), serde_json::json!(np.is_muted));
+    payload.insert("lyrics".to_string(), serde_json::json!(lyric_strings));
+    payload.insert("lyricsStatus".to_string(), serde_json::json!(np.lyrics_status));
+    payload.insert(
+        "activeLyricIndex".to_string(),
+        serde_json::json!(np.active_lyric_index.unwrap_or(0)),
+    );
+    if let Some(ref dev) = np.output_device {
+        if !dev.trim().is_empty() {
+            payload.insert("outputDevice".to_string(), serde_json::json!(dev));
+        }
+    }
+    payload.insert(
+        "availableOutputDevices".to_string(),
+        serde_json::json!(np.available_output_devices),
+    );
+    serde_json::Value::Object(payload)
+}
+
 /// Builds the DeskDeck v1.2 `type: "media"` WebSocket JSON frame from a rich `GsmtcNowPlayingDto`.
 pub fn build_media_ws_json(np: &GsmtcNowPlayingDto) -> Option<String> {
-    let lyric_strings: Vec<&str> = np.lyrics.iter().map(|l| l.text.as_str()).collect();
-    serde_json::to_string(&serde_json::json!({
-        "type": "media",
-        "active": np.active,
-        "source": np.source_app,
-        "title": np.title,
-        "artist": np.artist,
-        "album": np.album,
-        "albumArtUrl": np.artwork_data_url.as_deref().unwrap_or(""),
-        "dominantColorHex": np.dominant_color_hex,
-        "isPlaying": np.is_playing,
-        "positionSec": np.position_sec,
-        "durationSec": np.duration_sec,
-        "volume": np.volume,
-        "isMuted": np.is_muted,
-        "lyrics": lyric_strings,
-        "lyricsStatus": np.lyrics_status,
-        "activeLyricIndex": np.active_lyric_index.unwrap_or(0),
-    }))
-    .ok()
+    serde_json::to_string(&build_media_ws_value(np)).ok()
 }
 
 /// Builds the DeskDeck v1.2 `type: "audio"` WebSocket JSON frame (excluding `"master"` from per-app channels).
@@ -428,6 +451,58 @@ impl MediaServiceHandle {
             let _ = tx.send(WorkerCommand::WakePoll);
         }
         Ok(())
+    }
+
+    /// Switches the active Windows default playback device (when live), updates the cached media
+    /// snapshot, emits desktop `media:updated`, and wakes the worker to refresh WASAPI sessions.
+    pub fn set_audio_output_device(&self, device_query: &str) -> Result<GsmtcNowPlayingDto, String> {
+        let trimmed = device_query.trim();
+        if trimmed.is_empty() {
+            return Err("Missing outputDevice".to_string());
+        }
+        let is_live = self.is_live();
+        let (resolved_name, refreshed_names) = if is_live {
+            let name = set_default_audio_output_device(trimmed)?;
+            let names = list_audio_output_devices()
+                .map(|(_, devs)| devs.into_iter().map(|d| d.name).collect::<Vec<_>>())
+                .unwrap_or_default();
+            (name, Some(names))
+        } else {
+            (trimmed.to_string(), None)
+        };
+
+        let updated_np = if let Ok(mut guard) = self.snapshot.write() {
+            guard.now_playing.output_device = Some(resolved_name.clone());
+            if let Some(names) = refreshed_names {
+                guard.now_playing.available_output_devices = names;
+            } else if !guard
+                .now_playing
+                .available_output_devices
+                .iter()
+                .any(|d| d.eq_ignore_ascii_case(&resolved_name))
+            {
+                guard
+                    .now_playing
+                    .available_output_devices
+                    .push(resolved_name.clone());
+            }
+            guard.now_playing.clone()
+        } else {
+            GsmtcNowPlayingDto {
+                output_device: Some(resolved_name),
+                ..Default::default()
+            }
+        };
+
+        if is_live {
+            if let Some(ref ev) = self.events {
+                ev.emit_json("media:updated", serde_json::json!(&updated_np));
+            }
+        }
+        if let Some(ref tx) = self.cmd_tx {
+            let _ = tx.send(WorkerCommand::WakePoll);
+        }
+        Ok(updated_np)
     }
 
     pub fn shutdown(&self) {
@@ -830,6 +905,8 @@ fn run_media_worker_loop(
 
     let mut master_volume: u8 = 75;
     let mut master_muted: bool = false;
+    let mut current_output_device: Option<String> = None;
+    let mut available_output_devices: Vec<String> = Vec::new();
     let mut last_emitted_np: Option<GsmtcNowPlayingDto> = None;
     let mut last_emitted_audio_json: Option<String> = None;
     let mut last_sessions_snapshot: Option<Vec<WasapiSessionDto>> = None;
@@ -912,10 +989,29 @@ fn run_media_worker_loop(
                     }
                 }
             }
+            if let Ok((default_out, out_devices)) = list_audio_output_devices() {
+                let names: Vec<String> = out_devices.into_iter().map(|d| d.name).collect();
+                let outputs_changed =
+                    current_output_device != default_out || available_output_devices != names;
+                current_output_device = default_out;
+                available_output_devices = names;
+                if outputs_changed {
+                    next_smtc_poll = tick;
+                }
+            }
             if let Ok(bri) = get_display_brightness() {
-                if bri.supported && last_brightness.as_ref() != Some(&bri) {
-                    last_brightness = Some(bri.clone());
-                    events.emit_json("brightness:updated", serde_json::json!(bri));
+                if bri.supported {
+                    update_cached_brightness_percent(Some(bri.percent));
+                    if last_brightness.as_ref() != Some(&bri) {
+                        last_brightness = Some(bri.clone());
+                        events.emit_json("brightness:updated", serde_json::json!(bri));
+                        if let Ok(ws_json) = serde_json::to_string(&serde_json::json!({
+                            "type": "brightness",
+                            "brightnessPercent": bri.percent.min(100),
+                        })) {
+                            let _ = android_outbound_tx.send(ws_json);
+                        }
+                    }
                 }
             }
             next_audio_poll = tick + AUDIO_POLL_INTERVAL;
@@ -957,6 +1053,8 @@ fn run_media_worker_loop(
                 let mut np = GsmtcNowPlayingDto {
                     volume: master_volume,
                     is_muted: master_muted,
+                    output_device: current_output_device.clone(),
+                    available_output_devices: available_output_devices.clone(),
                     ..Default::default()
                 };
 
@@ -1212,6 +1310,8 @@ fn run_media_worker_loop(
                             lyrics,
                             lyrics_status,
                             active_lyric_index: active_idx,
+                            output_device: current_output_device.clone(),
+                            available_output_devices: available_output_devices.clone(),
                         };
                     } else {
                         cached_art_key = None;
@@ -1353,6 +1453,11 @@ mod tests {
             }],
             lyrics_status: "synced".to_string(),
             active_lyric_index: Some(0),
+            output_device: Some("Headphones (USB)".to_string()),
+            available_output_devices: vec![
+                "Headphones (USB)".to_string(),
+                "Speakers (Realtek)".to_string(),
+            ],
         };
         let media_json: serde_json::Value =
             serde_json::from_str(&build_media_ws_json(&np).unwrap()).unwrap();
@@ -1361,6 +1466,11 @@ mod tests {
         assert_eq!(media_json["volume"], 64);
         assert_eq!(media_json["lyrics"][0], "Hello world");
         assert_eq!(media_json["activeLyricIndex"], 0);
+        assert_eq!(media_json["outputDevice"], "Headphones (USB)");
+        assert_eq!(
+            media_json["availableOutputDevices"],
+            serde_json::json!(["Headphones (USB)", "Speakers (Realtek)"])
+        );
 
         let sessions = vec![
             WasapiSessionDto {

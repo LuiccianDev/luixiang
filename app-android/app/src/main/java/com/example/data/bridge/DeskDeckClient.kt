@@ -76,10 +76,11 @@ class DeskDeckClient internal constructor(
 
     companion object {
         const val PROTOCOL_VERSION = "1.2"
+        const val WS_CLOSE_DEVICE_REVOKED: Short = 4001
         private const val INITIAL_BACKOFF_MS = 1_500L
         private const val MAX_BACKOFF_MS = 15_000L
         private const val WS_PING_INTERVAL_MS = 15_000L
-        private val REST_FALLBACK_ENDPOINTS = setOf("/api/shelf/push")
+        internal const val REST_SHELF_PUSH_ENDPOINT = "/api/shelf/push"
 
         internal fun computeReconnectDelayMs(attempt: Int): Long {
             val safeAttempt = attempt.coerceAtLeast(1)
@@ -206,6 +207,17 @@ class DeskDeckClient internal constructor(
                         onTextMessage(frame.readText())
                     }
                 }
+                val reason = runCatching { closeReason.await() }.getOrNull()
+                if (reason != null &&
+                    (reason.code == WS_CLOSE_DEVICE_REVOKED ||
+                        reason.message.equals("device_revoked", ignoreCase = true))
+                ) {
+                    val revokedReason = reason.message.ifBlank { "device_revoked" }
+                    if (sessionRevokedReason == null) {
+                        sessionRevokedReason = revokedReason
+                        _incomingEvents.tryEmit(BridgeIncomingEvent.SessionRevoked(revokedReason))
+                    }
+                }
             } finally {
                 if (activeSession === this) {
                     activeSession = null
@@ -228,6 +240,9 @@ class DeskDeckClient internal constructor(
 
     @Volatile
     private var connectionGeneration: Long = 0L
+
+    @Volatile
+    private var sessionRevokedReason: String? = null
 
     private var connectionLoopJob: Job? = null
 
@@ -273,13 +288,14 @@ class DeskDeckClient internal constructor(
         closeActiveSessionAsync()
 
         userRequestedDisconnect = false
+        sessionRevokedReason = null
         currentConfig = config
         reconnectStrategy.reset()
         _reconnectAttempt.value = 0
         _reconnectState.value = ReconnectState()
 
         connectionLoopJob = scope.launch {
-            runConnectionLoop(config, generation)
+            runConnectionLoop(generation)
         }
     }
 
@@ -288,19 +304,21 @@ class DeskDeckClient internal constructor(
         connect(currentConfig)
     }
 
-    private suspend fun runConnectionLoop(config: BridgeConfig, generation: Long) {
+    private suspend fun runConnectionLoop(generation: Long) {
         var attempt = 0
         while (scope.isActive && !userRequestedDisconnect && generation == connectionGeneration) {
-            val isBt = config.mode == ConnectionMode.BLUETOOTH_RFCOMM
+            val cfg = currentConfig
+            sessionRevokedReason = null
+            val isBt = cfg.mode == ConnectionMode.BLUETOOTH_RFCOMM
             val endpointLabel = if (isBt) {
-                config.bluetoothDeviceName.trim().ifEmpty { config.bluetoothDeviceAddress.trim() }
+                cfg.bluetoothDeviceName.trim().ifEmpty { cfg.bluetoothDeviceAddress.trim() }
             } else {
-                "${config.effectiveHost}:${config.port}"
+                "${cfg.effectiveHost}:${cfg.port}"
             }
             _status.value = ConnectionStatus.CONNECTING
             _lastStatusMessage.value = if (attempt == 0) {
                 if (isBt) "Connecting Bluetooth RFCOMM to $endpointLabel..."
-                else "Connecting Ktor WS to $endpointLabel (${config.mode.badge})..."
+                else "Connecting Ktor WS to $endpointLabel (${cfg.mode.badge})..."
             } else {
                 "Reconnecting (#$attempt) to $endpointLabel..."
             }
@@ -315,19 +333,20 @@ class DeskDeckClient internal constructor(
                     wsConnector
                 }
                 activeConnector.openAndListen(
-                    config = config,
+                    config = cfg,
                     onConnected = { sender ->
                         if (generation != connectionGeneration || userRequestedDisconnect) return@openAndListen
+                        val activeConfig = currentConfig
                         activeTextSender = sender
                         attempt = 0
                         reconnectStrategy.reset()
                         _reconnectAttempt.value = 0
                         _reconnectState.value = ReconnectState()
                         _status.value = ConnectionStatus.CONNECTED
-                        _lastStatusMessage.value = "Connected to ${config.pcName} (${config.mode.badge})"
+                        _lastStatusMessage.value = "Connected to ${activeConfig.pcName} (${activeConfig.mode.badge})"
 
                         // Protocol v1.2 handshake with capability negotiation
-                        val hello = buildHelloHandshakeJson(config)
+                        val hello = buildHelloHandshakeJson(activeConfig)
                         sender(hello.toString())
                     },
                     onTextMessage = { raw ->
@@ -341,7 +360,13 @@ class DeskDeckClient internal constructor(
                 if (userRequestedDisconnect || generation != connectionGeneration) {
                     break
                 }
-                failureSummary = "Connection closed by host"
+                val revoked = sessionRevokedReason
+                if (revoked != null) {
+                    authRejected = true
+                    failureSummary = "Device access revoked by PC ($revoked). Pair again to reconnect."
+                } else {
+                    failureSummary = "Connection closed by host"
+                }
                 _status.value = ConnectionStatus.ERROR
                 _lastStatusMessage.value = failureSummary
             } catch (ce: CancellationException) {
@@ -377,7 +402,7 @@ class DeskDeckClient internal constructor(
                 val decision = reconnectStrategy.nextDecision(
                     attempt = nextAttempt,
                     isAuthRejected = authRejected,
-                    autoReconnectEnabled = config.autoReconnect
+                    autoReconnectEnabled = currentConfig.autoReconnect
                 )
             ) {
                 is ReconnectDecision.Stop -> {
@@ -478,16 +503,16 @@ class DeskDeckClient internal constructor(
     }
 
     suspend fun sendMacroAction(config: BridgeConfig, macro: MacroButton): Boolean =
-        dispatchCommand(config, "/api/action", BridgeCommandPayloads.macroAction(macro))
+        dispatchCommand(config, BridgeCommandPayloads.macroAction(macro))
 
     suspend fun sendMediaCommand(config: BridgeConfig, command: String, value: Int? = null): Boolean =
-        dispatchCommand(config, "/api/media", BridgeCommandPayloads.mediaCommand(command, value))
+        dispatchCommand(config, BridgeCommandPayloads.mediaCommand(command, value))
 
     suspend fun sendObsToggle(config: BridgeConfig, onAir: Boolean): Boolean =
-        dispatchCommand(config, "/api/obs", BridgeCommandPayloads.obsToggle(onAir))
+        dispatchCommand(config, BridgeCommandPayloads.obsToggle(onAir))
 
     suspend fun sendRuleToggle(config: BridgeConfig, ruleId: String, active: Boolean): Boolean =
-        dispatchCommand(config, "/api/rules", BridgeCommandPayloads.ruleToggle(ruleId, active))
+        dispatchCommand(config, BridgeCommandPayloads.ruleToggle(ruleId, active))
 
     suspend fun sendMasterAudioCommand(
         config: BridgeConfig,
@@ -495,7 +520,6 @@ class DeskDeckClient internal constructor(
         isMuted: Boolean
     ): Boolean = dispatchCommand(
         config,
-        "/api/audio",
         BridgeCommandPayloads.masterAudio(volumePercent, isMuted)
     )
 
@@ -504,7 +528,6 @@ class DeskDeckClient internal constructor(
         outputDevice: String
     ): Boolean = dispatchCommand(
         config,
-        "/api/audio",
         BridgeCommandPayloads.audioOutputDevice(outputDevice)
     )
 
@@ -515,7 +538,6 @@ class DeskDeckClient internal constructor(
         isMuted: Boolean
     ): Boolean = dispatchCommand(
         config,
-        "/api/audio",
         BridgeCommandPayloads.appAudio(channelId, volumePercent, isMuted)
     )
 
@@ -525,21 +547,20 @@ class DeskDeckClient internal constructor(
         isMuted: Boolean
     ): Boolean = dispatchCommand(
         config,
-        "/api/audio",
         BridgeCommandPayloads.micAudio(volumePercent, isMuted)
     )
 
     suspend fun sendBrightnessCommand(config: BridgeConfig, brightnessPercent: Int): Boolean =
-        dispatchCommand(config, "/api/system/brightness", BridgeCommandPayloads.brightness(brightnessPercent))
+        dispatchCommand(config, BridgeCommandPayloads.brightness(brightnessPercent))
 
     suspend fun sendPowerCommand(config: BridgeConfig, action: PcPowerAction): Boolean =
-        dispatchCommand(config, "/api/system/power", BridgeCommandPayloads.power(action))
+        dispatchCommand(config, BridgeCommandPayloads.power(action))
 
     suspend fun sendPowerProfileCommand(config: BridgeConfig, preset: PowerProfilePreset): Boolean =
-        dispatchCommand(config, "/api/system/power-profile", BridgeCommandPayloads.powerProfile(preset))
+        dispatchCommand(config, BridgeCommandPayloads.powerProfile(preset))
 
     suspend fun sendKillProcessCommand(config: BridgeConfig, pid: Int, name: String): Boolean =
-        dispatchCommand(config, "/api/process/kill", BridgeCommandPayloads.killProcess(pid, name))
+        dispatchCommand(config, BridgeCommandPayloads.killProcess(pid, name))
 
     // --- Luixiang Desktop v1.2 Commands ---
 
@@ -550,7 +571,6 @@ class DeskDeckClient internal constructor(
         choiceLabel: String? = null
     ): Boolean = dispatchCommand(
         config,
-        "/api/agents/reply",
         BridgeCommandPayloads.agentReply(promptId, decision, choiceLabel)
     )
 
@@ -560,7 +580,6 @@ class DeskDeckClient internal constructor(
         deleted: Boolean = false
     ): Boolean = dispatchCommand(
         config,
-        "/api/notes/upsert",
         BridgeCommandPayloads.noteUpsert(note, deleted)
     )
 
@@ -570,7 +589,6 @@ class DeskDeckClient internal constructor(
         durationMinutes: Int
     ): Boolean = dispatchCommand(
         config,
-        "/api/stay-awake",
         BridgeCommandPayloads.stayAwakeSet(enabled, durationMinutes)
     )
 
@@ -580,7 +598,6 @@ class DeskDeckClient internal constructor(
         durationMinutes: Int = 25
     ): Boolean = dispatchCommand(
         config,
-        "/api/pomodoro",
         BridgeCommandPayloads.pomodoroControl(command, durationMinutes)
     )
 
@@ -590,7 +607,6 @@ class DeskDeckClient internal constructor(
         viewId: String? = null
     ): Boolean = dispatchCommand(
         config,
-        "/api/notch/control",
         BridgeCommandPayloads.notchControl(action, viewId)
     )
 
@@ -601,8 +617,8 @@ class DeskDeckClient internal constructor(
         content: String
     ): Boolean = dispatchCommand(
         config = config,
-        endpoint = "/api/shelf/push",
         bodyJson = BridgeCommandPayloads.shelfPush(kind, title, content),
+        restFallbackEndpoint = REST_SHELF_PUSH_ENDPOINT,
         allowRestWhenPreview = config.authToken.isNotBlank()
     )
 
@@ -614,7 +630,6 @@ class DeskDeckClient internal constructor(
         if (_status.value != ConnectionStatus.CONNECTED) return false
         return dispatchCommand(
             config,
-            "/api/phone/status",
             BridgeCommandPayloads.phoneStatus(batteryPercent, isCharging)
         )
     }
@@ -624,8 +639,8 @@ class DeskDeckClient internal constructor(
 
     internal suspend fun dispatchCommand(
         config: BridgeConfig,
-        endpoint: String,
         bodyJson: JSONObject,
+        restFallbackEndpoint: String? = null,
         allowRestWhenPreview: Boolean = false
     ): Boolean {
         val validation = BridgeEndpointValidator.validate(config)
@@ -640,11 +655,12 @@ class DeskDeckClient internal constructor(
             }.getOrDefault(false)
         }
 
-        if (endpoint !in REST_FALLBACK_ENDPOINTS) {
+        val fallbackEndpoint = restFallbackEndpoint?.takeIf { it == REST_SHELF_PUSH_ENDPOINT }
+        if (fallbackEndpoint == null) {
             if (_status.value != ConnectionStatus.PREVIEW) {
                 val disconnectedAck = BridgeCommandAck(
                     requestId = bodyJson.optString("requestId", ""),
-                    commandType = bodyJson.optString("type", endpoint),
+                    commandType = bodyJson.optString("type", ""),
                     ok = false,
                     message = "Requires active WebSocket connection"
                 )
@@ -660,7 +676,7 @@ class DeskDeckClient internal constructor(
 
         return restClient.postFallbackCommand(
             config = config,
-            endpoint = endpoint,
+            endpoint = fallbackEndpoint,
             bodyJson = bodyJson,
             onResponseBody = ::parseIncomingJson,
             onFallbackAck = { ack ->
@@ -675,6 +691,29 @@ class DeskDeckClient internal constructor(
         parsed.negotiatedProtocolVersion?.let { _negotiatedProtocolVersion.value = it }
         parsed.resolvedCapabilities?.let { _enabledCapabilities.value = it }
         parsed.lastCommandAck?.let { _lastCommandAck.value = it }
-        parsed.events.forEach { _incomingEvents.tryEmit(it) }
+        parsed.events.forEach { event ->
+            when (event) {
+                is BridgeIncomingEvent.HelloAck -> {
+                    val provisionedToken = event.deviceToken?.trim().orEmpty()
+                    if (provisionedToken.isNotEmpty()) {
+                        val provisionedId = event.deviceId?.trim().orEmpty()
+                        currentConfig = currentConfig.copy(
+                            authToken = provisionedToken,
+                            deviceId = provisionedId.ifEmpty { currentConfig.deviceId },
+                            pairingSessionId = ""
+                        )
+                    } else if (currentConfig.pairingSessionId.isNotEmpty()) {
+                        currentConfig = currentConfig.copy(pairingSessionId = "")
+                    }
+                }
+
+                is BridgeIncomingEvent.SessionRevoked -> {
+                    sessionRevokedReason = event.reason.ifBlank { "device_revoked" }
+                }
+
+                else -> Unit
+            }
+            _incomingEvents.tryEmit(event)
+        }
     }
 }

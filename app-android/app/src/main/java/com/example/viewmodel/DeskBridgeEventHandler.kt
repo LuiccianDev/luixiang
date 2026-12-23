@@ -37,20 +37,64 @@ internal class DeskBridgeEventHandler(
                 val hostLabel = event.serverName ?: uiState.value.config.pcName
                 val modeLabel = event.bindMode?.uppercase() ?: uiState.value.config.mode.badge
                 val resolvedCaps = event.enabledCapabilities.toSet()
+                val provisionedToken = event.deviceToken?.trim().orEmpty()
+                val provisionedDeviceId = event.deviceId?.trim().orEmpty()
                 HostTelemetryRepository.clearPreviewDetails()
-                uiState.update {
-                    clearPreviewMocksOnConnect(it, previewPromptIds).copy(
+                uiState.update { state ->
+                    val updatedConfig = if (provisionedToken.isNotEmpty()) {
+                        state.config.copy(
+                            authToken = provisionedToken,
+                            deviceId = provisionedDeviceId.ifEmpty { state.config.deviceId },
+                            pairingSessionId = ""
+                        )
+                    } else if (provisionedDeviceId.isNotEmpty() && state.config.deviceId.isBlank()) {
+                        state.config.copy(
+                            deviceId = provisionedDeviceId,
+                            pairingSessionId = ""
+                        )
+                    } else if (state.config.pairingSessionId.isNotEmpty()) {
+                        state.config.copy(pairingSessionId = "")
+                    } else {
+                        state.config
+                    }
+                    clearPreviewMocksOnConnect(state, previewPromptIds).copy(
+                        config = updatedConfig,
                         negotiatedProtocolVersion = proto,
                         enabledCapabilities = resolvedCaps,
-                        notchStyle = event.notchStyle ?: it.notchStyle,
+                        notchStyle = event.notchStyle ?: state.notchStyle,
                         connectionMessage = "Connected · $hostLabel$versionLabel ($modeLabel · v$proto)"
                     )
+                }
+                if (provisionedToken.isNotEmpty()) {
+                    scope.launch {
+                        prefsRepo.persistProvisionedDeviceCredentials(
+                            deviceId = provisionedDeviceId,
+                            deviceToken = provisionedToken
+                        )
+                    }
                 }
                 if (proto == DeskDeckClient.PROTOCOL_VERSION &&
                     !resolvedCaps.contains(BridgeCapabilities.SYSTEM_STATS)
                 ) {
                     showFeedback(systemStatsDisabledMessage())
                 }
+            }
+
+            is BridgeIncomingEvent.SessionRevoked -> {
+                uiState.update { state ->
+                    state.copy(
+                        config = state.config.copy(
+                            deviceId = "",
+                            authToken = "",
+                            pairingSessionId = ""
+                        ),
+                        connectionMessage = "Device revoked by PC (${event.reason}). Re-pair to connect."
+                    )
+                }
+                scope.launch {
+                    prefsRepo.clearRevokedCredentials()
+                }
+                showFeedback("Device access revoked on PC. Pair again to reconnect.")
             }
 
             is BridgeIncomingEvent.CommandAck -> {

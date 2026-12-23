@@ -82,6 +82,7 @@ import {
 import { DEFAULT_DICTATION_PLACEMENT } from './engine/dictation';
 import {
   decodeBridgePayloadToFile,
+  normalizeSettingsTabId,
   type SettingsBridgeAction,
   type SettingsSnapshotPayload,
 } from './engine/settingsBridge';
@@ -129,10 +130,15 @@ import {
   nativeWaterReset,
   notificationDotForLevel,
   shouldAutoOpenNotchOnAlert,
+  type BridgeAudioOutputSelectedEvent,
+  type BridgeMacroActionEvent,
   type BridgeNotchControlEvent,
   type BridgeNoteDeletedEvent,
   type BridgeNoteUpsertEvent,
+  type BridgeObsToggledEvent,
   type BridgePomodoroControlEvent,
+  type BridgePowerProfileSetEvent,
+  type BridgeRuleToggledEvent,
   type BridgeShelfPushEvent,
   type BridgeStayAwakeEvent,
   type BrightnessMonitorDto,
@@ -141,10 +147,12 @@ import {
   type McpItemsDeletedEvent,
   type McpNotchNotifyEvent,
   type McpNotchStatusBannerEvent,
+  type McpRingPresetTriggeredEvent,
   type McpSettingsPatchedEvent,
   type McpShelfUpdatedEvent,
   type McpTodoCreatedEvent,
   type McpWaterLoggedEvent,
+  type NotchSettingsWindowOpenedEvent,
   type WasapiSessionDto,
 } from './engine/nativeIpc';
 import { buildNotchConcaveEarGeometry } from './engine/perimeter';
@@ -2302,12 +2310,15 @@ export default function App() {
     );
 
     void Promise.all([
-      listenNativeEvent<Record<string, never>>('notch:open_settings', () => {
-        openSettingsSurface();
-      }),
-      listenNativeEvent<Record<string, never>>('notch:settings_window_opened', () => {
-        setSettingsModalOpen(true);
-      }),
+      listenNativeEvent<NotchSettingsWindowOpenedEvent>(
+        'notch:settings_window_opened',
+        (payload) => {
+          if (typeof payload?.initialTab === 'string' && payload.initialTab.trim().length > 0) {
+            setSettingsInitialTab(normalizeSettingsTabId(payload.initialTab));
+          }
+          setSettingsModalOpen(true);
+        }
+      ),
       listenNativeEvent<Record<string, never>>('notch:settings_window_closed', () => {
         lastSentWallpaperRef.current = undefined;
         setSettingsDragging(false);
@@ -2422,6 +2433,72 @@ export default function App() {
         } else if (payload.action === 'start_dictation') {
           toggleDictationRef.current();
         }
+      }),
+      listenNativeEvent<BridgeAudioOutputSelectedEvent>(
+        'bridge:audio_output_selected',
+        (payload) => {
+          const device = payload?.outputDevice?.trim();
+          if (!device) return;
+          showToast(
+            translate(languageRef.current, 'toast.bridgeAudioOutputSelected', { device })
+          );
+        }
+      ),
+      listenNativeEvent<BridgeMacroActionEvent>('bridge:macro_action', (payload) => {
+        if (!payload) return;
+        const label = payload.label?.trim() || payload.actionType?.trim() || payload.id?.trim();
+        if (!label) return;
+        triggerEyeContextReactionRef.current('happy');
+        showToast(translate(languageRef.current, 'toast.bridgeMacroAction', { label }));
+      }),
+      listenNativeEvent<BridgeObsToggledEvent>('bridge:obs_toggled', (payload) => {
+        if (!payload || typeof payload.onAir !== 'boolean') return;
+        triggerEyeContextReactionRef.current(payload.onAir ? 'curious' : 'happy');
+        showToast(
+          translate(
+            languageRef.current,
+            payload.onAir ? 'toast.bridgeObsOnAir' : 'toast.bridgeObsOffAir'
+          )
+        );
+      }),
+      listenNativeEvent<BridgeRuleToggledEvent>('bridge:rule_toggled', (payload) => {
+        const ruleId = payload?.ruleId?.trim();
+        if (!ruleId || typeof payload.active !== 'boolean') return;
+        showToast(
+          translate(
+            languageRef.current,
+            payload.active ? 'toast.bridgeRuleEnabled' : 'toast.bridgeRuleDisabled',
+            { ruleId }
+          )
+        );
+      }),
+      listenNativeEvent<BridgePowerProfileSetEvent>('bridge:power_profile_set', (payload) => {
+        const profile = payload?.profile?.trim();
+        if (!profile) return;
+        showToast(translate(languageRef.current, 'toast.bridgePowerProfileSet', { profile }));
+      }),
+      listenNativeEvent<McpRingPresetTriggeredEvent>('mcp:ring_preset_triggered', (payload) => {
+        const presetId = payload?.presetId?.trim();
+        if (!presetId) return;
+        const label = payload.label?.trim() || presetId;
+        if (presetId === 'face_camera') {
+          selectViewRef.current('camera');
+          setIsPinned(true);
+        } else if (presetId === 'clipboard_history') {
+          setClipboardOpen((open) => !open);
+        } else if (presetId === 'ask_ai') {
+          selectViewRef.current('ai');
+          setIsPinned(true);
+        } else if (presetId === 'open_tray') {
+          selectViewRef.current('shelf');
+          setIsPinned(true);
+        } else if (presetId === 'stay_awake') {
+          setStayAwake((prev) => !prev);
+        } else if (presetId === 'voice_transcribe') {
+          toggleDictationRef.current();
+        }
+        triggerEyeContextReactionRef.current('happy');
+        showToast(translate(languageRef.current, 'toast.mcpRingPresetTriggered', { label }));
       }),
       listenNativeEvent<McpTodoCreatedEvent>('mcp:todo_created', (payload) => {
         const todo = payload?.todo;

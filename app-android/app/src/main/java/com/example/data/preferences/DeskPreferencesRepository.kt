@@ -38,7 +38,12 @@ private val Context.deskDataStore: DataStore<Preferences> by preferencesDataStor
  * [Dispatchers.IO] execution for all deserialization/serialization so zero reflection or disk I/O
  * runs on the Android Main thread during cold launch or navigation.
  */
-class DeskPreferencesRepository(context: Context) {
+class DeskPreferencesRepository internal constructor(
+    context: Context,
+    private val customTokenVault: SecureTokenVault? = null
+) {
+
+    constructor(context: Context) : this(context, null)
 
     private val appContext = context.applicationContext
 
@@ -85,7 +90,7 @@ class DeskPreferencesRepository(context: Context) {
     }
 
     internal val tokenVault: SecureTokenVault by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
-        SecureTokenVault(appContext)
+        customTokenVault ?: SecureTokenVault(appContext)
     }
 
     private val moshi: Moshi by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
@@ -304,6 +309,53 @@ class DeskPreferencesRepository(context: Context) {
         val encoded = configAdapter.toJson(sanitized)
         appContext.deskDataStore.edit { prefs ->
             prefs[Keys.BRIDGE_CONFIG] = encoded
+        }
+    }
+
+    /**
+     * Persists a host-provisioned per-device credential returned in `hello_ack`:
+     * encrypts [deviceToken] into [SecureTokenVault] (AES-256-GCM / Android Keystore)
+     * and stores only the non-secret [deviceId] in DataStore while clearing any
+     * ephemeral pairing session ID and stripping plaintext token fields.
+     */
+    suspend fun persistProvisionedDeviceCredentials(
+        deviceId: String,
+        deviceToken: String
+    ) = withContext(Dispatchers.IO) {
+        val trimmedToken = deviceToken.trim()
+        if (trimmedToken.isEmpty()) return@withContext
+        tokenVault.saveToken(trimmedToken)
+        val trimmedId = deviceId.trim()
+        appContext.deskDataStore.edit { prefs ->
+            val existing = prefs[Keys.BRIDGE_CONFIG]?.let { json ->
+                runCatching { configAdapter.fromJson(json) }.getOrNull()
+            } ?: BridgeConfig(pagesSchemaVersion = CURRENT_PAGES_SCHEMA_VERSION)
+            val updated = existing.copy(
+                deviceId = trimmedId.ifEmpty { existing.deviceId },
+                authToken = "",
+                pairingSessionId = "",
+                pagesSchemaVersion = CURRENT_PAGES_SCHEMA_VERSION
+            )
+            prefs[Keys.BRIDGE_CONFIG] = configAdapter.toJson(updated)
+        }
+    }
+
+    /**
+     * Clears persisted device credentials after the desktop host revokes this device.
+     */
+    suspend fun clearRevokedCredentials() = withContext(Dispatchers.IO) {
+        tokenVault.saveToken("")
+        appContext.deskDataStore.edit { prefs ->
+            val existing = prefs[Keys.BRIDGE_CONFIG]?.let { json ->
+                runCatching { configAdapter.fromJson(json) }.getOrNull()
+            } ?: BridgeConfig(pagesSchemaVersion = CURRENT_PAGES_SCHEMA_VERSION)
+            val updated = existing.copy(
+                deviceId = "",
+                authToken = "",
+                pairingSessionId = "",
+                pagesSchemaVersion = CURRENT_PAGES_SCHEMA_VERSION
+            )
+            prefs[Keys.BRIDGE_CONFIG] = configAdapter.toJson(updated)
         }
     }
 

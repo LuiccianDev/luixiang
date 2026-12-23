@@ -18,7 +18,12 @@ import com.example.data.model.ConnectionStatus
 import com.example.data.model.DefaultDeskData
 import com.example.data.model.DeskNote
 import com.example.data.model.DeskPageId
+import com.example.data.model.MacroAccent
+import com.example.data.model.MacroActionType
+import com.example.data.model.MacroButton
 import com.example.data.model.NotchControlAction
+import com.example.data.model.PcPowerAction
+import com.example.service.buildHostMonitorHelloJson
 import com.example.viewmodel.DeskUiState
 import com.example.viewmodel.reconcileAgentPromptsForStatus
 import io.ktor.client.engine.mock.MockEngine
@@ -266,7 +271,6 @@ class LuixiangV12ProtocolTest {
             assertFalse(
                 client.dispatchCommand(
                     config = cfg,
-                    endpoint = "/api/agents/reply",
                     bodyJson = JSONObject()
                         .put("type", "agent_reply")
                         .put("requestId", "req123456789")
@@ -278,7 +282,6 @@ class LuixiangV12ProtocolTest {
             assertFalse(
                 client.dispatchCommand(
                     config = cfg,
-                    endpoint = "/api/notes/upsert",
                     bodyJson = JSONObject()
                         .put("type", "note_upsert")
                         .put("requestId", "req323456789")
@@ -399,5 +402,100 @@ class LuixiangV12ProtocolTest {
         assertEquals(0, cleaned.sessionQuotaPercent)
         assertEquals("", cleaned.sessionQuotaLabel)
         assertFalse(cleaned.isOnAir)
+    }
+
+    @Test
+    fun client_wsOnlyCommandsNeverFallbackToRest_andOnlyShelfPushUsesRestFallback() = runBlocking {
+        val restPaths = mutableListOf<String>()
+        val sentWsFrames = mutableListOf<String>()
+        val restEngine = MockEngine { request ->
+            restPaths += request.url.encodedPath
+            respond(
+                content = """{"type":"ack","requestId":"r-shelf","commandType":"shelf_push","ok":true,"message":"Added to Notch Shelf"}""",
+                status = HttpStatusCode.OK,
+                headers = headersOf(HttpHeaders.ContentType, ContentType.Application.Json.toString())
+            )
+        }
+        val wsConnector = BridgeWebSocketConnector { _, onConnected, _ ->
+            onConnected { frame ->
+                sentWsFrames += frame
+                true
+            }
+            kotlinx.coroutines.CompletableDeferred<Unit>().await()
+        }
+        val client = DeskDeckClient(
+            restEngine = restEngine,
+            reconnectStrategy = ExponentialBackoffReconnectStrategy(
+                policy = ReconnectPolicy(jitterRatio = 0.0)
+            ),
+            ioDispatcher = Dispatchers.Default,
+            customWsConnector = wsConnector
+        )
+        try {
+            val cfg = BridgeConfig(
+                mode = ConnectionMode.USB_ADB,
+                port = 8765,
+                authToken = "usb-token",
+                autoReconnect = false
+            )
+            val obsMacro = MacroButton(
+                id = "s1",
+                label = "Go Live",
+                iconKey = "video",
+                accent = MacroAccent.CRIMSON,
+                actionType = MacroActionType.OBS,
+                payload = "toggle_stream"
+            )
+
+            // Disconnected: WS-only commands return false without hitting REST
+            assertFalse(client.sendMacroAction(cfg, obsMacro))
+            assertFalse(client.sendPowerCommand(cfg, PcPowerAction.SLEEP))
+            assertFalse(client.sendKillProcessCommand(cfg, 4242, "Code.exe"))
+            assertFalse(client.sendPhoneStatus(cfg, 84, true))
+            assertTrue(restPaths.isEmpty())
+
+            // Disconnected: sendShelfPush uses the sole /api/shelf/push REST fallback
+            assertTrue(client.sendShelfPush(cfg, "link", "Bridge Spec", "https://example.local/bridge"))
+            assertEquals(listOf("/api/shelf/push"), restPaths)
+
+            // Connected: WS-only commands travel over WebSocket with requestId
+            withTimeout(2_000L) {
+                client.connect(cfg)
+                client.status.first { it == ConnectionStatus.CONNECTED }
+            }
+            assertTrue(client.sendMacroAction(cfg, obsMacro))
+            assertTrue(client.sendPowerCommand(cfg, PcPowerAction.SLEEP))
+            assertTrue(client.sendPhoneStatus(cfg, 84, true))
+            assertEquals(listOf("/api/shelf/push"), restPaths)
+
+            val parsedFrames = sentWsFrames.map { JSONObject(it) }
+            val phoneFrame = parsedFrames.last { it.optString("type") == "phone_status" }
+            assertTrue(phoneFrame.optString("requestId").isNotBlank())
+            assertEquals(84, phoneFrame.getInt("batteryPercent"))
+            assertTrue(phoneFrame.getBoolean("isCharging"))
+
+            val macroFrame = parsedFrames.last { it.optString("type") == "action" }
+            assertEquals("OBS", macroFrame.getString("actionType"))
+            assertEquals("toggle_stream", macroFrame.getString("payload"))
+        } finally {
+            client.close()
+        }
+    }
+
+    @Test
+    fun clientIdentity_isUnifiedAsDeskDeckAndroidAcrossClientAndHostMonitorService() {
+        val client = DeskDeckClient()
+        try {
+            val cfg = BridgeConfig(mode = ConnectionMode.USB_ADB, port = 8765)
+            val mainHello = client.buildHelloHandshakeJson(cfg)
+            val monitorHello = buildHostMonitorHelloJson(cfg)
+
+            assertEquals("DeskDeck-Android", mainHello.getString("client"))
+            assertEquals("DeskDeck-Android", monitorHello.getString("client"))
+            assertEquals(mainHello.getString("client"), monitorHello.getString("client"))
+            assertEquals("1.2", monitorHello.getString("protocolVersion"))
+        } finally {
+            client.close()
+        }
     }
 }

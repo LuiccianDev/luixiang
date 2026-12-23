@@ -454,3 +454,206 @@ pub fn set_wasapi_session_audio(
         Ok(())
     }
 }
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AudioOutputDeviceDto {
+    pub id: String,
+    pub name: String,
+    pub is_default: bool,
+}
+
+/// Resolves a user-supplied output device selector (endpoint ID, exact case-insensitive friendly name,
+/// or unique substring) against active Windows render endpoints.
+pub fn match_audio_output_device<'a>(
+    devices: &'a [AudioOutputDeviceDto],
+    query: &str,
+) -> Option<&'a AudioOutputDeviceDto> {
+    let trimmed = query.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    if let Some(exact_id) = devices.iter().find(|d| d.id == trimmed) {
+        return Some(exact_id);
+    }
+    if let Some(exact_name) = devices
+        .iter()
+        .find(|d| d.name.eq_ignore_ascii_case(trimmed))
+    {
+        return Some(exact_name);
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    let partial: Vec<&AudioOutputDeviceDto> = devices
+        .iter()
+        .filter(|d| d.name.to_ascii_lowercase().contains(&lower))
+        .collect();
+    if partial.len() == 1 {
+        Some(partial[0])
+    } else {
+        None
+    }
+}
+
+/// Enumerates active Windows audio render endpoints (`eRender`, `DEVICE_STATE_ACTIVE`)
+/// and returns `(default_device_name, devices)`.
+pub fn list_audio_output_devices() -> Result<(Option<String>, Vec<AudioOutputDeviceDto>), String> {
+    #[cfg(windows)]
+    {
+        use windows::Win32::Media::Audio::{
+            eConsole, eRender, IMMDeviceEnumerator, MMDeviceEnumerator, DEVICE_STATE_ACTIVE,
+        };
+        use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_ALL};
+
+        let _com = ComApartmentGuard::init_mta();
+        unsafe {
+            let enumerator: IMMDeviceEnumerator =
+                CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)
+                    .map_err(|e| format!("MMDeviceEnumerator failed: {e}"))?;
+
+            let default_id = enumerator
+                .GetDefaultAudioEndpoint(eRender, eConsole)
+                .ok()
+                .and_then(|dev| read_device_id(&dev));
+
+            let collection = enumerator
+                .EnumAudioEndpoints(eRender, DEVICE_STATE_ACTIVE)
+                .map_err(|e| format!("EnumAudioEndpoints(eRender) failed: {e}"))?;
+            let count = collection.GetCount().unwrap_or(0);
+            let mut devices = Vec::with_capacity(count as usize);
+            let mut default_name: Option<String> = None;
+
+            for idx in 0..count {
+                let Ok(ep) = collection.Item(idx) else {
+                    continue;
+                };
+                let Some(id) = read_device_id(&ep) else {
+                    continue;
+                };
+                let raw_name = read_device_friendly_name(&ep);
+                let name = if raw_name == "Microphone" {
+                    format!("Audio Output {}", idx + 1)
+                } else {
+                    raw_name
+                };
+                let is_default = default_id.as_deref() == Some(id.as_str());
+                if is_default {
+                    default_name = Some(name.clone());
+                }
+                devices.push(AudioOutputDeviceDto {
+                    id,
+                    name,
+                    is_default,
+                });
+            }
+
+            devices.sort_by(|a, b| {
+                b.is_default
+                    .cmp(&a.is_default)
+                    .then_with(|| a.name.to_ascii_lowercase().cmp(&b.name.to_ascii_lowercase()))
+                    .then_with(|| a.id.cmp(&b.id))
+            });
+
+            if default_name.is_none() {
+                default_name = devices.first().map(|d| d.name.clone());
+            }
+
+            Ok((default_name, devices))
+        }
+    }
+
+    #[cfg(not(windows))]
+    {
+        Ok((None, Vec::new()))
+    }
+}
+
+/// Switches the active Windows default playback device across `eConsole`, `eMultimedia`, and
+/// `eCommunications` roles via COM `IPolicyConfig::SetDefaultEndpoint`, returning the resolved friendly name.
+pub fn set_default_audio_output_device(device_query: &str) -> Result<String, String> {
+    #[cfg(windows)]
+    {
+        use std::ffi::c_void;
+        use windows::core::{GUID, HRESULT, IUnknown, Interface, PCWSTR};
+        use windows::Win32::Media::Audio::{eCommunications, eConsole, eMultimedia, ERole};
+        use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_ALL};
+
+        const CLSID_POLICY_CONFIG_CLIENT: GUID =
+            GUID::from_u128(0x870af99c_171d_4f9e_af0d_e63df40c2bc9);
+        const IID_POLICY_CONFIG: GUID =
+            GUID::from_u128(0xf8679f50_850a_41cf_9c72_430f290290c8);
+
+        #[repr(C)]
+        struct IPolicyConfigVtbl {
+            // IUnknown (slots 0..=2)
+            _query_interface: *const c_void,
+            _add_ref: *const c_void,
+            release: unsafe extern "system" fn(*mut c_void) -> u32,
+            // IPolicyConfig (slots 3..=12)
+            _get_mix_format: *const c_void,
+            _get_device_format: *const c_void,
+            _reset_device_format: *const c_void,
+            _set_device_format: *const c_void,
+            _get_processing_period: *const c_void,
+            _set_processing_period: *const c_void,
+            _get_share_mode: *const c_void,
+            _set_share_mode: *const c_void,
+            _get_property_value: *const c_void,
+            _set_property_value: *const c_void,
+            // Slot 13: SetDefaultEndpoint(PCWSTR wszDeviceId, ERole eRole)
+            set_default_endpoint:
+                unsafe extern "system" fn(*mut c_void, PCWSTR, ERole) -> HRESULT,
+        }
+
+        let (_, devices) = list_audio_output_devices()?;
+        let target = match_audio_output_device(&devices, device_query)
+            .ok_or_else(|| format!("Audio output device not found: {}", device_query.trim()))?
+            .clone();
+
+        let _com = ComApartmentGuard::init_mta();
+        let wide_id: Vec<u16> = target
+            .id
+            .encode_utf16()
+            .chain(std::iter::once(0))
+            .collect();
+
+        unsafe {
+            let unknown: IUnknown = CoCreateInstance(&CLSID_POLICY_CONFIG_CLIENT, None, CLSCTX_ALL)
+                .map_err(|e| format!("CoCreateInstance(PolicyConfigClient) failed: {e}"))?;
+            let mut raw_policy: *mut c_void = std::ptr::null_mut();
+            let qi_hr = unknown.query(&IID_POLICY_CONFIG, &mut raw_policy);
+            if qi_hr.is_err() || raw_policy.is_null() {
+                return Err(format!("QueryInterface(IPolicyConfig) failed: {qi_hr:?}"));
+            }
+
+            let vtbl = *(raw_policy as *const *const IPolicyConfigVtbl);
+            let mut last_err: Option<String> = None;
+            for role in [eConsole, eMultimedia, eCommunications] {
+                let hr = ((*vtbl).set_default_endpoint)(
+                    raw_policy,
+                    PCWSTR(wide_id.as_ptr()),
+                    role,
+                );
+                if hr.is_err() {
+                    last_err = Some(format!("SetDefaultEndpoint({role:?}) failed: {hr:?}"));
+                }
+            }
+            ((*vtbl).release)(raw_policy);
+
+            if let Some(err) = last_err {
+                return Err(err);
+            }
+        }
+
+        Ok(target.name)
+    }
+
+    #[cfg(not(windows))]
+    {
+        let trimmed = device_query.trim();
+        if trimmed.is_empty() {
+            return Err("Missing outputDevice".to_string());
+        }
+        Ok(trimmed.to_string())
+    }
+}
+

@@ -10,19 +10,22 @@ pub(super) async fn handle_ws_upgrade(
 ) -> Response {
     let is_tls = tls_tag.map(|Extension(t)| t.0).unwrap_or(false);
     let peer_ip = peer_ip_tag.map(|Extension(p)| p.0);
-    if let Err(resp) = authorize_http_request(&deps, &headers, &uri, is_tls, peer_ip).await {
-        return resp;
-    }
+    let authorized = match authorize_http_request(&deps, &headers, &uri, is_tls, peer_ip).await {
+        Ok(auth) => auth,
+        Err(resp) => return resp,
+    };
 
-    ws.on_upgrade(move |socket| handle_ws_connection(socket, deps))
+    ws.on_upgrade(move |socket| handle_ws_connection(socket, deps, authorized.auth))
 }
 
 struct ClientCountGuard {
     deps: BridgeRuntimeDeps,
+    session_id: u64,
 }
 
 impl Drop for ClientCountGuard {
     fn drop(&mut self) {
+        self.deps.session_registry.unregister(self.session_id);
         self.deps.active_clients.fetch_sub(1, Ordering::AcqRel);
         if let Ok(cfg) = self.deps.config.try_read() {
             self.deps.emit_status(cfg.transport, cfg.port, None);
@@ -31,6 +34,9 @@ impl Drop for ClientCountGuard {
 }
 
 pub(super) struct WsClientSessionState {
+    pub(super) session_id: u64,
+    pub(super) authenticated_device_id: Option<String>,
+    pub(super) authenticated_via_bootstrap: bool,
     pub(super) client_name: String,
     pub(super) protocol_v12: bool,
     pub(super) hello_negotiated: bool,
@@ -43,8 +49,11 @@ pub(super) struct WsClientSessionState {
 }
 
 impl WsClientSessionState {
-    pub(super) fn new() -> Self {
+    pub(super) fn new(session_id: u64, auth: &BridgeAuthContext) -> Self {
         Self {
+            session_id,
+            authenticated_device_id: auth.device_id().map(str::to_string),
+            authenticated_via_bootstrap: auth.is_bootstrap(),
             client_name: "DeskDeck-Android".to_string(),
             protocol_v12: false,
             hello_negotiated: false,
@@ -67,6 +76,20 @@ impl WsClientSessionState {
 pub(super) struct InboundProcessResult {
     pub(super) outbound_json: Vec<String>,
     pub(super) interval_changed: bool,
+}
+
+/// Maps an outbound Bridge v1.2 event `type` to the optional capability required to deliver it.
+/// `None` denotes base v1.2 events (such as `devops`, `notify`, `ack`) delivered after `hello`.
+pub(super) fn required_capability_for_outbound_type(msg_type: &str) -> Option<&'static str> {
+    match msg_type {
+        "agent_prompt" | "agent_prompt_resolved" => Some("agents_mirror"),
+        "media" => Some("media_lyrics"),
+        "audio" => Some("audio_mixer"),
+        "notes_sync" => Some("notes_sync"),
+        "stay_awake" | "pomodoro" => Some("stay_awake_pomodoro"),
+        "brightness" | "power_profile" | "obs" => Some("notch_controls"),
+        _ => None,
+    }
 }
 
 pub(super) async fn collect_live_tick_frames(
@@ -121,14 +144,24 @@ pub(super) async fn collect_live_tick_frames(
     frames
 }
 
-async fn handle_ws_connection(socket: WebSocket, deps: BridgeRuntimeDeps) {
+async fn handle_ws_connection(
+    socket: WebSocket,
+    deps: BridgeRuntimeDeps,
+    auth: BridgeAuthContext,
+) {
+    let (session_id, mut shutdown_rx) = deps
+        .session_registry
+        .register(auth.device_id().map(str::to_string));
     deps.active_clients.fetch_add(1, Ordering::AcqRel);
     let current_cfg = deps.config.read().await.clone();
     deps.emit_status(current_cfg.transport, current_cfg.port, None);
-    let _guard = ClientCountGuard { deps: deps.clone() };
+    let _guard = ClientCountGuard {
+        deps: deps.clone(),
+        session_id,
+    };
 
     let (mut sender, mut receiver) = socket.split();
-    let mut session = WsClientSessionState::new();
+    let mut session = WsClientSessionState::new(session_id, &auth);
     let mut outbound_rx = deps.outbound_tx.subscribe();
     let mut outbound_open = true;
 
@@ -140,6 +173,16 @@ async fn handle_ws_connection(socket: WebSocket, deps: BridgeRuntimeDeps) {
 
     loop {
         tokio::select! {
+            _ = &mut shutdown_rx => {
+                let _ = sender
+                    .send(Message::Close(Some(axum::extract::ws::CloseFrame {
+                        code: 4001,
+                        reason: std::borrow::Cow::Borrowed("device_revoked"),
+                    })))
+                    .await;
+                let _ = sender.close().await;
+                break;
+            }
             maybe_frame = receiver.next() => {
                 let Some(Ok(frame)) = maybe_frame else {
                     break;
@@ -195,15 +238,7 @@ async fn handle_ws_connection(socket: WebSocket, deps: BridgeRuntimeDeps) {
                             .and_then(|v| v.as_str())
                             .unwrap_or("");
 
-                        let required_cap = match msg_type {
-                            "agent_prompt" | "agent_prompt_resolved" => Some("agents_mirror"),
-                            "media" => Some("media_lyrics"),
-                            "audio" => Some("audio_mixer"),
-                            "notes_sync" => Some("notes_sync"),
-                            "stay_awake" | "pomodoro" => Some("stay_awake_pomodoro"),
-                            "notch_control" => Some("notch_controls"),
-                            _ => None,
-                        };
+                        let required_cap = required_capability_for_outbound_type(msg_type);
                         if let Some(cap) = required_cap {
                             if !session.allows(&cfg, cap) {
                                 continue;

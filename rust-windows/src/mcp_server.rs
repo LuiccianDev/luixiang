@@ -527,7 +527,7 @@ pub fn all_tool_definitions() -> Vec<McpToolDefinition> {
         tool_def(
             "quick_action_run",
             McpPermissionId::RunQuickActions,
-            "Trigger one of the 7 registered Notch quick actions.",
+            "Trigger one of the 6 registered Notch quick actions.",
             json!({
                 "type": "object",
                 "properties": {
@@ -538,7 +538,6 @@ pub fn all_tool_definitions() -> Vec<McpToolDefinition> {
                             "open_camera",
                             "toggle_expand",
                             "play_pause",
-                            "open_ring",
                             "start_dictation",
                             "toggle_clipboard"
                         ]
