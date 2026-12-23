@@ -381,6 +381,10 @@ class PerformanceAndAnrOptimizationTest {
             media = base.media.copy(positionSec = 11)
         )
 
+        val telemetryTickOnly = base.copy(
+            telemetry = base.telemetry.copy(cpuPercent = (base.telemetry.cpuPercent + 7) % 100)
+        )
+
         // 1s clock ticks are isolated via leaf clockProvider on HOME / PRODUCTIVITY
         // and ignored completely on non-clock pages like DECK_GAUGES / NOTES / PC_CONTROLS
         assertTrue(areUiStatesEquivalentForPage(DeskPageId.HOME, base, clockTickOnly))
@@ -388,9 +392,10 @@ class PerformanceAndAnrOptimizationTest {
         assertTrue(areUiStatesEquivalentForPage(DeskPageId.PRODUCTIVITY, base, clockTickOnly))
         assertTrue(areUiStatesEquivalentForPage(DeskPageId.NOTES, base, clockTickOnly))
 
-        // Control Deck ignores media positionSec and 1s telemetry ticks while HOME still observes media progress
+        // Control Deck and HOME both isolate 1s media seek and telemetry ticks (HOME via leaf providers)
         assertTrue(areUiStatesEquivalentForPage(DeskPageId.DECK_GAUGES, base, mediaSeekOnly))
-        assertFalse(areUiStatesEquivalentForPage(DeskPageId.HOME, base, mediaSeekOnly))
+        assertTrue(areUiStatesEquivalentForPage(DeskPageId.HOME, base, mediaSeekOnly))
+        assertTrue(areUiStatesEquivalentForPage(DeskPageId.HOME, base, telemetryTickOnly))
 
         // Real page-relevant edits still propagate
         val changedOnAir = base.copy(isOnAir = !base.isOnAir)

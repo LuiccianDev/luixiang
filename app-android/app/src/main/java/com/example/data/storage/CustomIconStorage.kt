@@ -116,6 +116,17 @@ object CustomIconStorage {
     }
 
     /**
+     * Offloads [resolveCoilModel] (including `canonicalFile` and `isFile` syscalls for local icons)
+     * onto [Dispatchers.IO] so Compose composition never blocks the Main thread on disk I/O.
+     */
+    suspend fun resolveCoilModelAsync(
+        context: Context,
+        customImageUri: String?
+    ): Any? = withContext(Dispatchers.IO) {
+        resolveCoilModel(context, customImageUri)
+    }
+
+    /**
      * Imports a user-selected image from the Android Photo Picker into app-private storage,
      * downscaling cleanly to a crisp square-friendly PNG icon.
      */

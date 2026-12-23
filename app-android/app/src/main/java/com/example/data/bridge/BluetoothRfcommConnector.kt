@@ -19,6 +19,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -30,6 +31,9 @@ import java.io.InputStreamReader
 import java.io.OutputStream
 import java.nio.charset.StandardCharsets
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
 
 const val LUIXIANG_BT_SERVICE_UUID = "94f39d29-7d6d-437d-973b-fba39e49d4ee"
 
@@ -73,6 +77,22 @@ fun listBondedBluetoothDevices(context: Context): List<PairedBluetoothHost> {
     }.getOrDefault(emptyList())
 }
 
+internal interface RfcommSocketHandle {
+    fun connect()
+    val inputStream: InputStream
+    val outputStream: OutputStream
+    fun close()
+}
+
+private class AndroidBluetoothSocketHandle(
+    private val socket: BluetoothSocket
+) : RfcommSocketHandle {
+    override fun connect() = socket.connect()
+    override val inputStream: InputStream get() = socket.inputStream
+    override val outputStream: OutputStream get() = socket.outputStream
+    override fun close() = socket.close()
+}
+
 /**
  * Native Android Bluetooth Classic RFCOMM (SPP) connector implementing [BridgeWebSocketConnector].
  *
@@ -81,11 +101,45 @@ fun listBondedBluetoothDevices(context: Context): List<PairedBluetoothHost> {
  */
 internal class BluetoothRfcommConnector(
     private val context: Context,
-    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO
+    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    private val socketFactory: ((BridgeConfig) -> RfcommSocketHandle)? = null
 ) : BridgeWebSocketConnector {
 
     companion object {
         private const val BT_PING_INTERVAL_MS = 15_000L
+
+        /**
+         * Executes blocking I/O inside [suspendCancellableCoroutine] and invokes [onCancel]
+         * (e.g. `runCatching { socket.close() }`) via `invokeOnCancellation` so cancelling the
+         * coroutine immediately unblocks `socket.connect()` or `reader.readLine()`.
+         */
+        internal suspend fun <T> runCancellableBlockingIo(
+            onCancel: () -> Unit,
+            block: () -> T
+        ): T = suspendCancellableCoroutine { cont ->
+            val cancelTriggered = AtomicBoolean(false)
+            cont.invokeOnCancellation {
+                if (cancelTriggered.compareAndSet(false, true)) {
+                    runCatching { onCancel() }
+                }
+            }
+            if (cont.isCancelled) {
+                if (cancelTriggered.compareAndSet(false, true)) {
+                    runCatching { onCancel() }
+                }
+                return@suspendCancellableCoroutine
+            }
+            try {
+                val result = block()
+                if (cont.isActive) {
+                    cont.resume(result)
+                }
+            } catch (t: Throwable) {
+                if (cont.isActive) {
+                    cont.resumeWithException(t)
+                }
+            }
+        }
 
         /**
          * Pure NDJSON + mandatory `auth` handshake session runner over arbitrary [InputStream]/[OutputStream],
@@ -98,7 +152,11 @@ internal class BluetoothRfcommConnector(
             onConnected: suspend (sendText: suspend (String) -> Boolean) -> Unit,
             onTextMessage: (String) -> Unit,
             pingIntervalMs: Long = BT_PING_INTERVAL_MS,
-            ioDispatcher: CoroutineDispatcher = Dispatchers.IO
+            ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+            onCancelClose: () -> Unit = {
+                runCatching { input.close() }
+                runCatching { output.close() }
+            }
         ) = withContext(ioDispatcher) {
             val writeMutex = Mutex()
             val reader = BufferedReader(InputStreamReader(input, StandardCharsets.UTF_8))
@@ -123,8 +181,9 @@ internal class BluetoothRfcommConnector(
                 throw IOException("Failed to send Bluetooth RFCOMM auth frame.")
             }
 
-            val authReplyRaw = reader.readLine()
-                ?: throw IOException("Host closed Bluetooth RFCOMM channel during authentication.")
+            val authReplyRaw = runCancellableBlockingIo(onCancel = onCancelClose) {
+                reader.readLine()
+            } ?: throw IOException("Host closed Bluetooth RFCOMM channel during authentication.")
             val authReply = runCatching { JSONObject(authReplyRaw) }.getOrElse {
                 throw IOException("Malformed Bluetooth RFCOMM auth_ack JSON.")
             }
@@ -148,7 +207,9 @@ internal class BluetoothRfcommConnector(
 
             try {
                 while (isActive) {
-                    val line = reader.readLine() ?: break
+                    val line = runCancellableBlockingIo(onCancel = onCancelClose) {
+                        reader.readLine()
+                    } ?: break
                     val trimmed = line.trim()
                     if (trimmed.isEmpty()) continue
                     val type = runCatching { JSONObject(trimmed).optString("type") }.getOrNull()
@@ -163,11 +224,7 @@ internal class BluetoothRfcommConnector(
     }
 
     @SuppressLint("MissingPermission")
-    override suspend fun openAndListen(
-        config: BridgeConfig,
-        onConnected: suspend (sendText: suspend (String) -> Boolean) -> Unit,
-        onTextMessage: (String) -> Unit
-    ) = withContext(ioDispatcher) {
+    private fun createAndroidSocketHandle(config: BridgeConfig): RfcommSocketHandle {
         if (!hasBluetoothConnectPermission(context)) {
             throw IOException("Bluetooth permission (BLUETOOTH_CONNECT) is required.")
         }
@@ -185,19 +242,33 @@ internal class BluetoothRfcommConnector(
         val device = adapter.getRemoteDevice(mac)
         val uuid = UUID.fromString(LUIXIANG_BT_SERVICE_UUID)
         val socket: BluetoothSocket = device.createRfcommSocketToServiceRecord(uuid)
+        return AndroidBluetoothSocketHandle(socket)
+    }
+
+    @SuppressLint("MissingPermission")
+    override suspend fun openAndListen(
+        config: BridgeConfig,
+        onConnected: suspend (sendText: suspend (String) -> Boolean) -> Unit,
+        onTextMessage: (String) -> Unit
+    ) = withContext(ioDispatcher) {
+        val socketHandle = socketFactory?.invoke(config) ?: createAndroidSocketHandle(config)
+        val closeSocket = { runCatching { socketHandle.close() }; Unit }
 
         try {
-            socket.connect()
+            runCancellableBlockingIo(onCancel = closeSocket) {
+                socketHandle.connect()
+            }
             runRfcommStreamSession(
-                input = socket.inputStream,
-                output = socket.outputStream,
+                input = socketHandle.inputStream,
+                output = socketHandle.outputStream,
                 config = config,
                 onConnected = onConnected,
                 onTextMessage = onTextMessage,
-                ioDispatcher = ioDispatcher
+                ioDispatcher = ioDispatcher,
+                onCancelClose = closeSocket
             )
         } finally {
-            runCatching { socket.close() }
+            runCatching { socketHandle.close() }
         }
     }
 }

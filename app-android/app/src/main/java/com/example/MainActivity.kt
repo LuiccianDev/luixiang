@@ -40,10 +40,6 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val initialSplashStyle = DeskPreferencesRepository.readCachedSplashStyle(this)
-        val isMinimalDarkHint = initialSplashStyle == AppSplashStyle.MINIMAL_TYPOGRAPHY &&
-            (resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK) ==
-            android.content.res.Configuration.UI_MODE_NIGHT_YES
         pendingShareIntent = if (intent?.action == Intent.ACTION_SEND && intent.type == "text/plain") {
             intent
         } else {
@@ -51,22 +47,14 @@ class MainActivity : ComponentActivity() {
         }
 
         enableEdgeToEdge(
-            statusBarStyle = if (isMinimalDarkHint) {
-                SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
-            } else {
-                SystemBarStyle.light(
-                    android.graphics.Color.TRANSPARENT,
-                    android.graphics.Color.TRANSPARENT
-                )
-            },
-            navigationBarStyle = if (isMinimalDarkHint) {
-                SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
-            } else {
-                SystemBarStyle.light(
-                    android.graphics.Color.TRANSPARENT,
-                    android.graphics.Color.TRANSPARENT
-                )
-            }
+            statusBarStyle = SystemBarStyle.light(
+                android.graphics.Color.TRANSPARENT,
+                android.graphics.Color.TRANSPARENT
+            ),
+            navigationBarStyle = SystemBarStyle.light(
+                android.graphics.Color.TRANSPARENT,
+                android.graphics.Color.TRANSPARENT
+            )
         )
 
         setContent {
@@ -82,13 +70,27 @@ class MainActivity : ComponentActivity() {
                 }.getOrDefault(true)
             }
 
-            var showInitialSplash by rememberSaveable {
-                mutableStateOf(initialSplashStyle != AppSplashStyle.INSTANT)
+            var splashStyle by rememberSaveable {
+                mutableStateOf(AppSplashStyle.EDITORIAL_FULL_BLEED)
             }
-            // Frame 1 paints ONLY the editorial splash cover (zero ViewModel / DataStore / Pager cost).
+            var showInitialSplash by rememberSaveable {
+                mutableStateOf(true)
+            }
+            // Frame 1 paints ONLY the editorial splash cover (zero ViewModel / DataStore / Pager / disk I/O cost).
             // App content mounts behind the cover on Frame 2 once the cover is already visible.
             var mountAppContent by remember {
-                mutableStateOf(initialSplashStyle == AppSplashStyle.INSTANT)
+                mutableStateOf(!showInitialSplash)
+            }
+
+            LaunchedEffect(Unit) {
+                if (showInitialSplash) {
+                    val cachedStyle = DeskPreferencesRepository.readCachedSplashStyleAsync(context)
+                    splashStyle = cachedStyle
+                    if (cachedStyle == AppSplashStyle.INSTANT) {
+                        showInitialSplash = false
+                        mountAppContent = true
+                    }
+                }
             }
 
             LaunchedEffect(Unit) {
@@ -115,7 +117,7 @@ class MainActivity : ComponentActivity() {
                         AppThemeMode.DARK -> true
                     }
                     val useDarkBars = if (showInitialSplash) {
-                        initialSplashStyle == AppSplashStyle.MINIMAL_TYPOGRAPHY && resolvedDarkTheme
+                        splashStyle == AppSplashStyle.MINIMAL_TYPOGRAPHY && resolvedDarkTheme
                     } else {
                         resolvedDarkTheme
                     }
@@ -168,7 +170,7 @@ class MainActivity : ComponentActivity() {
 
                 if (showInitialSplash) {
                     EditorialSplashOverlay(
-                        style = initialSplashStyle,
+                        style = splashStyle,
                         isDarkTheme = systemDark,
                         isPreview = false,
                         animationsEnabled = systemAnimationsEnabled,

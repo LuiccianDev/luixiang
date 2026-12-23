@@ -64,8 +64,8 @@ class DeskPreferencesRepository internal constructor(
         }
 
         /**
-         * Fast synchronous read used before first frame so MainActivity can render
-         * the editorial splash cover immediately without initializing DataStore or Moshi.
+         * Reads the cached splash style from SharedPreferences. Prefer [readCachedSplashStyleAsync]
+         * from UI/Activity paths so disk I/O never runs on the Main thread.
          */
         fun readCachedSplashStyle(context: Context): AppSplashStyle {
             val raw = runCatching {
@@ -77,6 +77,15 @@ class DeskPreferencesRepository internal constructor(
                 AppSplashStyle.entries.firstOrNull { it.name == name }
             } ?: AppSplashStyle.EDITORIAL_FULL_BLEED
         }
+
+        /**
+         * Offloads the SharedPreferences splash style read to [Dispatchers.IO] so cold start
+         * does not trigger StrictMode disk-read violations on the Main thread.
+         */
+        suspend fun readCachedSplashStyleAsync(context: Context): AppSplashStyle =
+            withContext(Dispatchers.IO) {
+                readCachedSplashStyle(context)
+            }
 
         internal fun cacheSplashStyle(context: Context, style: AppSplashStyle) {
             runCatching {

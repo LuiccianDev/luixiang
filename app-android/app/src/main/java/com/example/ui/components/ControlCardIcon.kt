@@ -8,6 +8,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -88,8 +90,23 @@ fun DynamicControlCardIcon(
         }
 
         is ControlCardIconSpec.CustomImage -> {
-            val coilModel = remember(context, iconSpec.imageSource) {
-                CustomIconStorage.resolveCoilModel(context, iconSpec.imageSource)
+            // Remote URLs only need pure in-memory validation (zero disk I/O);
+            // local_icon:* files resolve canonicalFile/isFile off the Main thread on Dispatchers.IO.
+            val immediateRemoteModel = remember(iconSpec.imageSource) {
+                val validation = CustomIconStorage.validateCustomImageSource(iconSpec.imageSource)
+                if (validation is CustomImageValidationResult.Valid && !validation.isLocalFile) {
+                    validation.normalizedValue
+                } else {
+                    null
+                }
+            }
+            val coilModel by produceState<Any?>(
+                initialValue = immediateRemoteModel,
+                key1 = context,
+                key2 = iconSpec.imageSource
+            ) {
+                value = immediateRemoteModel
+                    ?: CustomIconStorage.resolveCoilModelAsync(context, iconSpec.imageSource)
             }
             if (coilModel == null) {
                 MaterialIconBadge(

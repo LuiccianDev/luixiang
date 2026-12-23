@@ -53,6 +53,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.model.AlertThresholds
 import com.example.data.model.AppThemeMode
+import com.example.data.model.HostMonitorStatus
 import com.example.data.model.TelemetryTransportMode
 import com.example.ui.components.DeskCard
 import com.example.ui.components.DeskCardElevation
@@ -558,14 +559,13 @@ internal fun ThresholdControlColumn(
 
 @Composable
 internal fun DashboardHeaderStrip(
-    hostState: HostTelemetryUiState,
+    status: HostMonitorStatus,
     isSettingsOpen: Boolean,
     hasActiveAlert: Boolean,
     onToggleSettings: () -> Unit,
     onToggleMonitorService: () -> Unit,
     onRefreshNow: () -> Unit
 ) {
-    val status = hostState.monitorStatus
     val dotColor = when {
         hasActiveAlert -> AccentCoral
         status.transportMode == TelemetryTransportMode.WEBSOCKET -> AccentGreen

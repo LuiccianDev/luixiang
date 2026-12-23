@@ -41,7 +41,7 @@ internal fun areUiStatesEquivalentForPage(
     if (old === new) return true
     return when (pageId) {
         DeskPageId.HOME -> {
-            // Clock ticks are isolated in HomeOverviewPage's clockOverride leaf.
+            // Clock, media, and telemetry ticks are isolated in HomeOverviewPage leaf providers.
             old.config.pcName == new.config.pcName &&
                 old.config.mode == new.config.mode &&
                 old.connectionStatus == new.connectionStatus &&
@@ -49,8 +49,6 @@ internal fun areUiStatesEquivalentForPage(
                 old.sessionQuotaPercent == new.sessionQuotaPercent &&
                 old.sessions == new.sessions &&
                 old.weather == new.weather &&
-                old.media == new.media &&
-                old.telemetry == new.telemetry &&
                 old.negotiatedProtocolVersion == new.negotiatedProtocolVersion &&
                 old.enabledCapabilities == new.enabledCapabilities
         }

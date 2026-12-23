@@ -49,6 +49,126 @@ pub fn filter_capable_ddc_monitors(probes: &[(isize, bool)]) -> Vec<isize> {
         .collect()
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BrightnessBackendKind {
+    Wmi,
+    DdcCi,
+    Unsupported,
+}
+
+impl BrightnessBackendKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Wmi => "wmi",
+            Self::DdcCi => "ddc_ci",
+            Self::Unsupported => "unsupported",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CachedBrightnessBackend {
+    pub topology_signature: Vec<isize>,
+    pub backend: BrightnessBackendKind,
+    pub last_percent: Option<u8>,
+}
+
+/// Resolves display brightness using a per-topology cached backend so desktop hosts without WMI
+/// avoid repeated WMI connection attempts and unsupported topologies skip both WMI and DDC/CI.
+pub fn resolve_cached_brightness_backend<FWmi, FDdc>(
+    cache: &mut Option<CachedBrightnessBackend>,
+    topology_sig: &[isize],
+    force_refresh: bool,
+    mut probe_wmi: FWmi,
+    mut probe_ddc: FDdc,
+) -> DisplayBrightnessDto
+where
+    FWmi: FnMut() -> Option<u8>,
+    FDdc: FnMut() -> Option<u8>,
+{
+    if !force_refresh {
+        if let Some(ref mut entry) = cache {
+            if !should_refresh_ddc_cache(&entry.topology_signature, topology_sig) {
+                match entry.backend {
+                    BrightnessBackendKind::Wmi => {
+                        if let Some(percent) = probe_wmi() {
+                            entry.last_percent = Some(percent);
+                            return DisplayBrightnessDto {
+                                percent,
+                                supported: true,
+                                backend: BrightnessBackendKind::Wmi.as_str().to_string(),
+                            };
+                        }
+                        // Fall through to re-probe if WMI unexpectedly stopped responding.
+                    }
+                    BrightnessBackendKind::DdcCi => {
+                        if let Some(percent) = probe_ddc() {
+                            entry.last_percent = Some(percent);
+                            return DisplayBrightnessDto {
+                                percent,
+                                supported: true,
+                                backend: BrightnessBackendKind::DdcCi.as_str().to_string(),
+                            };
+                        }
+                        if let Some(percent) = entry.last_percent {
+                            return DisplayBrightnessDto {
+                                percent,
+                                supported: true,
+                                backend: BrightnessBackendKind::DdcCi.as_str().to_string(),
+                            };
+                        }
+                        // Fall through to re-probe if DDC/CI failed with no cached percent.
+                    }
+                    BrightnessBackendKind::Unsupported => {
+                        return DisplayBrightnessDto {
+                            percent: 0,
+                            supported: false,
+                            backend: BrightnessBackendKind::Unsupported.as_str().to_string(),
+                        };
+                    }
+                }
+            }
+        }
+    }
+
+    if let Some(percent) = probe_wmi() {
+        *cache = Some(CachedBrightnessBackend {
+            topology_signature: topology_sig.to_vec(),
+            backend: BrightnessBackendKind::Wmi,
+            last_percent: Some(percent),
+        });
+        return DisplayBrightnessDto {
+            percent,
+            supported: true,
+            backend: BrightnessBackendKind::Wmi.as_str().to_string(),
+        };
+    }
+
+    if let Some(percent) = probe_ddc() {
+        *cache = Some(CachedBrightnessBackend {
+            topology_signature: topology_sig.to_vec(),
+            backend: BrightnessBackendKind::DdcCi,
+            last_percent: Some(percent),
+        });
+        return DisplayBrightnessDto {
+            percent,
+            supported: true,
+            backend: BrightnessBackendKind::DdcCi.as_str().to_string(),
+        };
+    }
+
+    *cache = Some(CachedBrightnessBackend {
+        topology_signature: topology_sig.to_vec(),
+        backend: BrightnessBackendKind::Unsupported,
+        last_percent: None,
+    });
+    DisplayBrightnessDto {
+        percent: 0,
+        supported: false,
+        backend: BrightnessBackendKind::Unsupported.as_str().to_string(),
+    }
+}
+
 /// Returns `true` when the sorted display topology signature differs from the cached signature.
 pub fn should_refresh_ddc_cache(cached_sig: &[isize], current_sig: &[isize]) -> bool {
     cached_sig != current_sig
@@ -630,6 +750,38 @@ fn ddc_cache_lock() -> &'static std::sync::Mutex<Option<DdcTopologyCache>> {
 }
 
 #[cfg(windows)]
+static BRIGHTNESS_BACKEND_CACHE: std::sync::OnceLock<
+    std::sync::Mutex<Option<CachedBrightnessBackend>>,
+> = std::sync::OnceLock::new();
+
+#[cfg(windows)]
+fn brightness_backend_cache_lock() -> &'static std::sync::Mutex<Option<CachedBrightnessBackend>> {
+    BRIGHTNESS_BACKEND_CACHE.get_or_init(|| std::sync::Mutex::new(None))
+}
+
+#[cfg(windows)]
+fn topology_signature_for_monitors(monitors: &[ActiveGdiMonitor]) -> Vec<isize> {
+    let mut sig: Vec<isize> = monitors.iter().map(|m| m.hmon_raw).collect();
+    sig.sort_unstable();
+    sig
+}
+
+#[cfg(windows)]
+fn update_cached_brightness_backend(
+    topology_sig: Vec<isize>,
+    backend: BrightnessBackendKind,
+    percent: Option<u8>,
+) {
+    if let Ok(mut guard) = brightness_backend_cache_lock().lock() {
+        *guard = Some(CachedBrightnessBackend {
+            topology_signature: topology_sig,
+            backend,
+            last_percent: percent,
+        });
+    }
+}
+
+#[cfg(windows)]
 fn enumerate_active_gdi_monitors() -> Vec<ActiveGdiMonitor> {
     use windows::core::PCWSTR;
     use windows::Win32::Foundation::{BOOL, LPARAM, RECT};
@@ -895,6 +1047,11 @@ pub fn list_brightness_monitors(force_refresh: bool) -> Result<Vec<BrightnessMon
     #[cfg(windows)]
     {
         let _com = ComApartmentGuard::init_mta();
+        if force_refresh {
+            if let Ok(mut guard) = brightness_backend_cache_lock().lock() {
+                *guard = None;
+            }
+        }
         let gdi_monitors = enumerate_active_gdi_monitors();
         let ddc_cache = get_or_refresh_ddc_cache(&gdi_monitors, force_refresh);
         let (wmi_ids, wmi_brightness) = query_wmi_monitor_metadata();
@@ -1003,30 +1160,33 @@ pub fn list_brightness_monitors(force_refresh: bool) -> Result<Vec<BrightnessMon
     }
 }
 
-/// Reads current display brightness using WMI (`WmiMonitorBrightness`) with DDC/CI fallback.
+/// Reads current display brightness using the cached per-topology backend
+/// (`wmi`, `ddc_ci`, or `unsupported`), re-probing automatically when monitor topology changes.
 pub fn get_display_brightness() -> Result<DisplayBrightnessDto, String> {
     #[cfg(windows)]
     {
         let _com = ComApartmentGuard::init_mta();
-        if let Some(percent) = wmi_get_brightness() {
-            return Ok(DisplayBrightnessDto {
-                percent,
-                supported: true,
-                backend: "wmi".to_string(),
-            });
+        let monitors = enumerate_active_gdi_monitors();
+        let topology_sig = topology_signature_for_monitors(&monitors);
+
+        let mut cached_snapshot = brightness_backend_cache_lock()
+            .lock()
+            .ok()
+            .and_then(|g| g.clone());
+
+        let dto = resolve_cached_brightness_backend(
+            &mut cached_snapshot,
+            &topology_sig,
+            false,
+            wmi_get_brightness,
+            ddc_get_brightness,
+        );
+
+        if let Ok(mut guard) = brightness_backend_cache_lock().lock() {
+            *guard = cached_snapshot;
         }
-        if let Some(percent) = ddc_get_brightness() {
-            return Ok(DisplayBrightnessDto {
-                percent,
-                supported: true,
-                backend: "ddc_ci".to_string(),
-            });
-        }
-        Ok(DisplayBrightnessDto {
-            percent: 0,
-            supported: false,
-            backend: "unsupported".to_string(),
-        })
+
+        Ok(dto)
     }
 
     #[cfg(not(windows))]
@@ -1072,14 +1232,27 @@ pub fn set_display_brightness_targets(
             false
         };
 
+        let topology_sig = topology_signature_for_monitors(&enumerate_active_gdi_monitors());
         match wmi_res {
-            Ok(true) => Ok(DisplayBrightnessDto {
-                percent: clamped,
-                supported: true,
-                backend: "wmi".to_string(),
-            }),
+            Ok(true) => {
+                update_cached_brightness_backend(
+                    topology_sig,
+                    BrightnessBackendKind::Wmi,
+                    Some(clamped),
+                );
+                Ok(DisplayBrightnessDto {
+                    percent: clamped,
+                    supported: true,
+                    backend: "wmi".to_string(),
+                })
+            }
             Ok(false) => {
                 if ddc_ok {
+                    update_cached_brightness_backend(
+                        topology_sig,
+                        BrightnessBackendKind::DdcCi,
+                        Some(clamped),
+                    );
                     Ok(DisplayBrightnessDto {
                         percent: clamped,
                         supported: true,
@@ -1095,6 +1268,11 @@ pub fn set_display_brightness_targets(
             }
             Err(e) => {
                 if ddc_ok {
+                    update_cached_brightness_backend(
+                        topology_sig,
+                        BrightnessBackendKind::DdcCi,
+                        Some(clamped),
+                    );
                     Ok(DisplayBrightnessDto {
                         percent: clamped,
                         supported: true,

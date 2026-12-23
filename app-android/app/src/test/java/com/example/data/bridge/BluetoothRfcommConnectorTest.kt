@@ -1,9 +1,14 @@
 package com.example.data.bridge
 
+import android.app.Application
+import androidx.test.core.app.ApplicationProvider
 import com.example.data.model.BridgeConfig
 import com.example.data.model.ConnectionMode
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -14,7 +19,13 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
+import java.io.IOException
+import java.io.InputStream
+import java.io.OutputStream
 import java.nio.charset.StandardCharsets
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [36])
@@ -124,5 +135,115 @@ class BluetoothRfcommConnectorTest {
         }
 
         assertTrue(rejected)
+    }
+
+    @Test(timeout = 5_000L)
+    fun cancelling_openAndListen_duringSocketConnect_closesSocketAndTerminatesPromptly() = runBlocking {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val connectEntered = CountDownLatch(1)
+        val closeGate = CountDownLatch(1)
+        val socketClosed = AtomicBoolean(false)
+
+        val blockingHandle = object : RfcommSocketHandle {
+            override fun connect() {
+                connectEntered.countDown()
+                closeGate.await(5, TimeUnit.SECONDS)
+                throw IOException("Socket closed")
+            }
+
+            override val inputStream: InputStream = ByteArrayInputStream(ByteArray(0))
+            override val outputStream: OutputStream = ByteArrayOutputStream()
+
+            override fun close() {
+                socketClosed.set(true)
+                closeGate.countDown()
+            }
+        }
+
+        val connector = BluetoothRfcommConnector(
+            context = app,
+            ioDispatcher = Dispatchers.IO,
+            socketFactory = { blockingHandle }
+        )
+
+        val config = BridgeConfig(
+            mode = ConnectionMode.BLUETOOTH_RFCOMM,
+            bluetoothDeviceAddress = "AA:BB:CC:DD:EE:FF",
+            authToken = "secret-bt-token"
+        )
+
+        var caughtCancellation = false
+        val job = launch(Dispatchers.Default) {
+            try {
+                connector.openAndListen(
+                    config = config,
+                    onConnected = {},
+                    onTextMessage = {}
+                )
+            } catch (_: CancellationException) {
+                caughtCancellation = true
+            }
+        }
+
+        assertTrue("connect() should have started", connectEntered.await(2, TimeUnit.SECONDS))
+        job.cancel()
+        withTimeout(2_000L) {
+            job.join()
+        }
+
+        assertTrue("socket.close() must be invoked on cancellation", socketClosed.get())
+        assertTrue("Cancelled openAndListen should complete with CancellationException", caughtCancellation)
+    }
+
+    @Test(timeout = 5_000L)
+    fun cancelling_runRfcommStreamSession_duringReadLine_closesStreamAndTerminatesPromptly() = runBlocking {
+        val readEntered = CountDownLatch(1)
+        val closeGate = CountDownLatch(1)
+        val streamClosed = AtomicBoolean(false)
+        val authAckBytes = ("""{"type":"auth_ack","ok":true}""" + "\n").toByteArray(StandardCharsets.UTF_8)
+        var offset = 0
+
+        val blockingInput = object : InputStream() {
+            override fun read(): Int {
+                if (offset < authAckBytes.size) {
+                    return authAckBytes[offset++].toInt() and 0xFF
+                }
+                readEntered.countDown()
+                closeGate.await(5, TimeUnit.SECONDS)
+                throw IOException("Stream closed")
+            }
+
+            override fun close() {
+                streamClosed.set(true)
+                closeGate.countDown()
+            }
+        }
+        val clientOut = ByteArrayOutputStream()
+        val config = BridgeConfig(
+            mode = ConnectionMode.BLUETOOTH_RFCOMM,
+            bluetoothDeviceAddress = "AA:BB:CC:DD:EE:FF",
+            authToken = "secret-bt-token"
+        )
+
+        val job = launch(Dispatchers.Default) {
+            BluetoothRfcommConnector.runRfcommStreamSession(
+                input = blockingInput,
+                output = clientOut,
+                config = config,
+                onConnected = {},
+                onTextMessage = {},
+                pingIntervalMs = 60_000L,
+                ioDispatcher = Dispatchers.IO,
+                onCancelClose = { blockingInput.close() }
+            )
+        }
+
+        assertTrue("reader.readLine() should have entered blocking wait", readEntered.await(2, TimeUnit.SECONDS))
+        job.cancel()
+        withTimeout(2_000L) {
+            job.join()
+        }
+
+        assertTrue("onCancelClose must close the blocking stream", streamClosed.get())
     }
 }

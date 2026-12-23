@@ -1,9 +1,42 @@
-import { EN_MESSAGES, type TranslationKey } from './en';
-import { ES_MESSAGES } from './es';
+import type { TranslationKey } from './en';
 import type { AppLanguage, I18nParams } from './types';
 
 export type { AppLanguage, I18nParams, TranslationKey };
-export { EN_MESSAGES, ES_MESSAGES };
+export type TranslationDictionary = Record<TranslationKey, string>;
+
+const localeCache: Partial<Record<AppLanguage, TranslationDictionary>> = {};
+const inflightLoads: Partial<Record<AppLanguage, Promise<TranslationDictionary>>> = {};
+
+export function isLocaleLoaded(language: AppLanguage): boolean {
+  return Boolean(localeCache[language]);
+}
+
+export function loadLocaleMessages(language: AppLanguage): Promise<TranslationDictionary> {
+  const cached = localeCache[language];
+  if (cached) {
+    return Promise.resolve(cached);
+  }
+  const inflight = inflightLoads[language];
+  if (inflight) {
+    return inflight;
+  }
+
+  const loader = (
+    language === 'es'
+      ? import('./es').then((m) => m.ES_MESSAGES)
+      : import('./en').then((m) => m.EN_MESSAGES)
+  )
+    .then((messages) => {
+      localeCache[language] = messages;
+      return messages;
+    })
+    .finally(() => {
+      delete inflightLoads[language];
+    });
+
+  inflightLoads[language] = loader;
+  return loader;
+}
 
 export const STORAGE_LANGUAGE_KEY = 'luixiang:language:v1';
 
@@ -77,8 +110,8 @@ export function translate(
   key: TranslationKey,
   params?: I18nParams
 ): string {
-  const dict = language === 'es' ? ES_MESSAGES : EN_MESSAGES;
-  const template = dict[key] ?? EN_MESSAGES[key];
+  const dict = localeCache[language] ?? localeCache.en ?? localeCache.es;
+  const template = dict?.[key] ?? key;
   if (!params) return template;
 
   return template.replace(/\{([a-zA-Z0-9_]+)\}/g, (match, token: string) => {

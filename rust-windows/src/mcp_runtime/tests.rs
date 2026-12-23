@@ -930,3 +930,37 @@
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    #[test]
+    fn mcp_manager_lazy_initializes_runtime_only_on_first_enabled_reconcile() {
+        let (dir, mgr, _events, _approval, _db, _tx) = make_mcp_test_env("lazy-rt", false);
+
+        assert!(
+            !mgr.is_runtime_initialized(),
+            "McpServerManager::new must not spawn Tokio worker threads eagerly"
+        );
+
+        let mut cfg = PersistedMcpServerConfig::default();
+        cfg.enabled = false;
+        mgr.reconcile(&cfg).expect("disabled reconcile");
+        assert!(
+            !mgr.is_runtime_initialized(),
+            "Disabled reconcile must not initialize the MCP Tokio runtime"
+        );
+        assert!(!mgr.is_listening());
+
+        cfg.enabled = true;
+        mgr.reconcile(&cfg).expect("enabled reconcile");
+        assert!(
+            mgr.is_runtime_initialized(),
+            "First enabled reconcile must initialize the MCP Tokio runtime"
+        );
+        assert!(mgr.is_listening());
+
+        cfg.enabled = false;
+        mgr.reconcile(&cfg).expect("disable after enable");
+        assert!(!mgr.is_listening());
+        assert!(mgr.is_runtime_initialized());
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+

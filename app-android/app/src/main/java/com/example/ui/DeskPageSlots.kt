@@ -102,6 +102,14 @@ private fun DeskStatePageSlot(
             clockProvider = {
                 val liveClock by viewModel.clockState.collectAsStateWithLifecycle()
                 liveClock
+            },
+            mediaProvider = {
+                val liveMedia by viewModel.mediaState.collectAsStateWithLifecycle()
+                liveMedia
+            },
+            telemetryProvider = {
+                val liveTelemetry by viewModel.telemetryState.collectAsStateWithLifecycle()
+                liveTelemetry
             }
         )
 

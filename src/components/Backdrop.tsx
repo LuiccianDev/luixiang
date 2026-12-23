@@ -168,10 +168,9 @@ export const DesktopMusicGlowBackdrop = memo(function DesktopMusicGlowBackdrop({
     let writtenScale = -1;
 
     const tick = (now: number) => {
+      rafId = 0;
       if (cancelled) return;
       if (typeof document !== 'undefined' && document.hidden) {
-        lastTs = now;
-        rafId = window.requestAnimationFrame(tick);
         return;
       }
       const dt = Math.min(0.05, Math.max(0.001, (now - lastTs) / 1000));
@@ -206,10 +205,35 @@ export const DesktopMusicGlowBackdrop = memo(function DesktopMusicGlowBackdrop({
       }
     };
 
-    rafId = window.requestAnimationFrame(tick);
+    const handleVisibilityChange = () => {
+      if (cancelled || typeof document === 'undefined') return;
+      if (document.hidden) {
+        if (rafId !== 0) {
+          window.cancelAnimationFrame(rafId);
+          rafId = 0;
+        }
+      } else if (rafId === 0) {
+        lastTs = performance.now();
+        rafId = window.requestAnimationFrame(tick);
+      }
+    };
+
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', handleVisibilityChange);
+    }
+
+    if (typeof document === 'undefined' || !document.hidden) {
+      rafId = window.requestAnimationFrame(tick);
+    }
     return () => {
       cancelled = true;
-      window.cancelAnimationFrame(rafId);
+      if (rafId !== 0) {
+        window.cancelAnimationFrame(rafId);
+        rafId = 0;
+      }
+      if (typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', handleVisibilityChange);
+      }
     };
   }, [isActive, reducedMotion]);
 

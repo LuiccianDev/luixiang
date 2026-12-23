@@ -482,24 +482,24 @@ pub fn is_fullscreen_on_monitor(_mon: &NativeMonitorInfo, _ignore_hwnd_raw: isiz
     false
 }
 
-/// Applies Win32 non-intrusive topmost overlay styles and positions the overlay on `target_monitor`.
+/// Applies Win32 non-intrusive topmost overlay styles (`WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TOPMOST`)
+/// and disables Windows 11 DWM border/corner rounding without resizing the HWND.
 #[cfg(windows)]
-pub fn apply_notch_overlay_window_styles(
-    hwnd_raw: isize,
-    target_monitor: Option<&NativeMonitorInfo>,
-) {
-    use windows::Win32::Foundation::{HWND, RECT};
+pub fn apply_notch_overlay_chrome_styles(hwnd_raw: isize) {
+    use windows::Win32::Foundation::HWND;
     use windows::Win32::Graphics::Dwm::{
         DwmSetWindowAttribute, DWMWA_BORDER_COLOR, DWMWA_WINDOW_CORNER_PREFERENCE,
         DWMWCP_DONOTROUND,
     };
-    use windows::Win32::Graphics::Gdi::{
-        GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTOPRIMARY,
-    };
     use windows::Win32::UI::WindowsAndMessaging::{
-        GetWindowLongPtrW, SetWindowLongPtrW, SetWindowPos, GWL_EXSTYLE, HWND_TOPMOST,
-        SWP_FRAMECHANGED, SWP_NOACTIVATE, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
+        GetWindowLongPtrW, SetWindowLongPtrW, SetWindowPos, GWL_EXSTYLE, SWP_FRAMECHANGED,
+        SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
+        WS_EX_TOPMOST,
     };
+
+    if hwnd_raw == 0 {
+        return;
+    }
 
     let hwnd = HWND(hwnd_raw as *mut std::ffi::c_void);
 
@@ -512,7 +512,7 @@ pub fn apply_notch_overlay_window_styles(
             | (WS_EX_TOPMOST.0 as isize);
         let _ = SetWindowLongPtrW(hwnd, GWL_EXSTYLE, desired_ex);
 
-        // Disable Windows 11 automatic window rounding & hairline DWM border on full-monitor overlay
+        // Disable Windows 11 automatic window rounding & hairline DWM border on overlay
         let corner_pref = DWMWCP_DONOTROUND;
         let _ = DwmSetWindowAttribute(
             hwnd,
@@ -528,6 +528,41 @@ pub fn apply_notch_overlay_window_styles(
             std::mem::size_of_val(&border_none) as u32,
         );
 
+        let _ = SetWindowPos(
+            hwnd,
+            None,
+            0,
+            0,
+            0,
+            0,
+            SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_FRAMECHANGED,
+        );
+    }
+}
+
+#[cfg(not(windows))]
+pub fn apply_notch_overlay_chrome_styles(_hwnd_raw: isize) {}
+
+/// Applies Win32 non-intrusive topmost overlay styles and positions the overlay on `target_monitor`.
+#[cfg(windows)]
+pub fn apply_notch_overlay_window_styles(
+    hwnd_raw: isize,
+    target_monitor: Option<&NativeMonitorInfo>,
+) {
+    use windows::Win32::Foundation::{HWND, RECT};
+    use windows::Win32::Graphics::Gdi::{
+        GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTOPRIMARY,
+    };
+    use windows::Win32::UI::WindowsAndMessaging::{
+        SetWindowPos, HWND_TOPMOST, SWP_FRAMECHANGED, SWP_NOACTIVATE,
+    };
+
+    apply_notch_overlay_chrome_styles(hwnd_raw);
+
+    let hwnd = HWND(hwnd_raw as *mut std::ffi::c_void);
+
+    // SAFETY: `hwnd` is the live Tauri main window handle on Windows.
+    unsafe {
         if let Some(mon) = target_monitor {
             apply_notch_monitor_placement(hwnd_raw, mon);
             return;
@@ -618,6 +653,22 @@ pub fn apply_notch_monitor_placement(_hwnd_raw: isize, _monitor: &NativeMonitorI
 
 pub const COMPACT_IDLE_STRIP_HEIGHT_DIP: f64 = 112.0;
 
+/// Computes physical `(x, y, width, height)` bounds for the compact top strip on `monitor`.
+pub fn compute_compact_top_strip_bounds(monitor: &NativeMonitorInfo) -> (i32, i32, i32, i32) {
+    let x = monitor.left;
+    let y = monitor.top;
+    let w = monitor.width.max(800);
+    let scale = if monitor.scale_factor.is_finite() && monitor.scale_factor >= 1.0 {
+        monitor.scale_factor
+    } else {
+        1.0
+    };
+    let h = ((COMPACT_IDLE_STRIP_HEIGHT_DIP * scale).round() as i32)
+        .max(64)
+        .min(monitor.height.max(64));
+    (x, y, w, h)
+}
+
 /// Shrinks or restores the `main` overlay HWND between a compact top strip (when `SideNotch`
 /// and overlays are idle) and full-monitor bounds, trimming DWM/WebView2 swapchain memory.
 #[cfg(windows)]
@@ -641,17 +692,7 @@ pub fn apply_notch_compact_top_strip(
     }
 
     let hwnd = HWND(hwnd_raw as *mut std::ffi::c_void);
-    let x = monitor.left;
-    let y = monitor.top;
-    let w = monitor.width.max(800);
-    let scale = if monitor.scale_factor.is_finite() && monitor.scale_factor >= 1.0 {
-        monitor.scale_factor
-    } else {
-        1.0
-    };
-    let h = ((COMPACT_IDLE_STRIP_HEIGHT_DIP * scale).round() as i32)
-        .max(64)
-        .min(monitor.height.max(64));
+    let (x, y, w, h) = compute_compact_top_strip_bounds(monitor);
 
     unsafe {
         let mut actual = RECT::default();
@@ -877,18 +918,65 @@ unsafe fn sync_child_container_hwnds(parent_hwnd_raw: isize, client_w: i32, clie
     let _ = EnumChildWindows(parent_hwnd, Some(sync_child_proc), LPARAM(&ctx as *const _ as isize));
 }
 
-/// Shows the `main` overlay window and activates WebView2 (`ShowWindow`, `SetIsVisible(true)`,
-/// `Bounds` sync) on the main thread without stealing focus (`WS_EX_NOACTIVATE`) and without holding locks.
+/// Monotonic visibility epoch guarding rapid fullscreen enter/exit transitions so a delayed
+/// `ICoreWebView2_3::TrySuspend` completion callback never leaves a visible overlay suspended.
+pub struct WebViewVisibilityEpoch {
+    generation: AtomicU64,
+    desired_visible: AtomicBool,
+}
+
+impl WebViewVisibilityEpoch {
+    pub const fn new() -> Self {
+        Self {
+            generation: AtomicU64::new(0),
+            desired_visible: AtomicBool::new(false),
+        }
+    }
+
+    pub fn begin_hide(&self) -> u64 {
+        self.desired_visible.store(false, Ordering::Release);
+        self.generation.fetch_add(1, Ordering::AcqRel) + 1
+    }
+
+    pub fn begin_show(&self) -> u64 {
+        self.desired_visible.store(true, Ordering::Release);
+        self.generation.fetch_add(1, Ordering::AcqRel) + 1
+    }
+
+    pub fn is_stale(&self, token: u64) -> bool {
+        self.generation.load(Ordering::Acquire) != token
+    }
+
+    pub fn should_recover_after_suspend(&self, hide_token: u64) -> bool {
+        self.is_stale(hide_token) && self.desired_visible.load(Ordering::Acquire)
+    }
+}
+
+#[cfg(windows)]
+static WEBVIEW_VISIBILITY_EPOCH: WebViewVisibilityEpoch = WebViewVisibilityEpoch::new();
+
+/// Shows the `main` overlay window and activates WebView2 (`Resume`, `SetMemoryUsageTargetLevel(NORMAL)`,
+/// `ShowWindow`, `SetIsVisible(true)`, `Bounds` sync) on the main thread without stealing focus
+/// (`WS_EX_NOACTIVATE`) and without holding locks.
 #[cfg(windows)]
 pub fn show_overlay_window_noactivate(app: &AppHandle, hwnd_raw: isize, _source: &str) {
+    let show_gen = WEBVIEW_VISIBILITY_EPOCH.begin_show();
     if let Some(win) = app.get_webview_window("main") {
         let win_for_ui = win.clone();
         let _ = app.run_on_main_thread(move || {
+            if WEBVIEW_VISIBILITY_EPOCH.is_stale(show_gen) {
+                return;
+            }
+
+            use webview2_com::Microsoft::Web::WebView2::Win32::{
+                ICoreWebView2_19, ICoreWebView2_3, COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL,
+            };
             use windows::Win32::Foundation::{HWND, RECT};
             use windows::Win32::UI::WindowsAndMessaging::{
                 GetClientRect, SetWindowPos, ShowWindow, HWND_TOPMOST, SWP_FRAMECHANGED,
                 SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SW_SHOWNOACTIVATE,
             };
+            use windows_core::Interface;
 
             let actual_hwnd_raw = if hwnd_raw != 0 {
                 hwnd_raw
@@ -900,6 +988,10 @@ pub fn show_overlay_window_noactivate(app: &AppHandle, hwnd_raw: isize, _source:
             let _ = win_for_ui.show();
 
             let wv_res = win_for_ui.with_webview(move |wv| {
+                if WEBVIEW_VISIBILITY_EPOCH.is_stale(show_gen) {
+                    return;
+                }
+
                 enforce_non_intrusive_overlay_ex_style(actual_hwnd_raw);
                 let target_hwnd = HWND(actual_hwnd_raw as *mut std::ffi::c_void);
 
@@ -927,6 +1019,17 @@ pub fn show_overlay_window_noactivate(app: &AppHandle, hwnd_raw: isize, _source:
 
                 let controller = wv.controller();
                 unsafe {
+                    if let Ok(core_webview) = controller.CoreWebView2() {
+                        if let Ok(webview3) = core_webview.cast::<ICoreWebView2_3>() {
+                            let _ = webview3.Resume();
+                        }
+                        if let Ok(webview19) = core_webview.cast::<ICoreWebView2_19>() {
+                            let _ = webview19.SetMemoryUsageTargetLevel(
+                                COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL,
+                            );
+                        }
+                    }
+
                     let mut host_hwnd = std::mem::zeroed();
                     if controller.ParentWindow(&mut host_hwnd).is_ok() {
                         let host_raw = host_hwnd.0 as isize;
@@ -972,19 +1075,70 @@ pub fn show_overlay_window_noactivate(app: &AppHandle, hwnd_raw: isize, _source:
     }
 }
 
-/// Symmetrically hides the `main` overlay window and pauses WebView2 presentation on fullscreen transition.
+/// Symmetrically hides the `main` overlay window, drops WebView2 memory target to `LOW`,
+/// and suspends the renderer (`TrySuspend`) on fullscreen transition.
 #[cfg(windows)]
 fn hide_overlay_window_for_fullscreen(app: &AppHandle, hwnd_raw: isize) {
+    let hide_gen = WEBVIEW_VISIBILITY_EPOCH.begin_hide();
     if let Some(win) = app.get_webview_window("main") {
         let win_for_ui = win.clone();
         let _ = app.run_on_main_thread(move || {
-            let _ = win_for_ui.with_webview(|wv| unsafe {
-                let _ = wv.controller().SetIsVisible(false);
+            if WEBVIEW_VISIBILITY_EPOCH.is_stale(hide_gen) {
+                return;
+            }
+
+            use webview2_com::Microsoft::Web::WebView2::Win32::{
+                ICoreWebView2_19, ICoreWebView2_3, COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW,
+                COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL,
+            };
+            use webview2_com::TrySuspendCompletedHandler;
+            use windows_core::Interface;
+
+            let _ = win_for_ui.with_webview(move |wv| unsafe {
+                if WEBVIEW_VISIBILITY_EPOCH.is_stale(hide_gen) {
+                    return;
+                }
+
+                let controller = wv.controller();
+                let _ = controller.SetIsVisible(false);
+
+                if let Ok(core_webview) = controller.CoreWebView2() {
+                    if let Ok(webview19) = core_webview.cast::<ICoreWebView2_19>() {
+                        let _ = webview19.SetMemoryUsageTargetLevel(
+                            COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW,
+                        );
+                    }
+                    if let Ok(webview3) = core_webview.cast::<ICoreWebView2_3>() {
+                        let wv3_for_cb = webview3.clone();
+                        let ctrl_for_cb = controller.clone();
+                        let handler = TrySuspendCompletedHandler::create(Box::new(
+                            move |_err, is_successful| {
+                                if is_successful
+                                    && WEBVIEW_VISIBILITY_EPOCH
+                                        .should_recover_after_suspend(hide_gen)
+                                {
+                                    let _ = wv3_for_cb.Resume();
+                                    if let Ok(wv19) = wv3_for_cb.cast::<ICoreWebView2_19>() {
+                                        let _ = wv19.SetMemoryUsageTargetLevel(
+                                            COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL,
+                                        );
+                                    }
+                                    let _ = ctrl_for_cb.SetIsVisible(true);
+                                }
+                                Ok(())
+                            },
+                        ));
+                        let _ = webview3.TrySuspend(&handler);
+                    }
+                }
             });
             let _ = win_for_ui.hide();
         });
     } else if hwnd_raw != 0 {
         let _ = app.run_on_main_thread(move || {
+            if WEBVIEW_VISIBILITY_EPOCH.is_stale(hide_gen) {
+                return;
+            }
             use windows::Win32::Foundation::HWND;
             use windows::Win32::UI::WindowsAndMessaging::{ShowWindow, SW_HIDE};
             let target_hwnd = HWND(hwnd_raw as *mut std::ffi::c_void);
@@ -2670,5 +2824,62 @@ mod tests {
         // Extended cursor idle away from top edge backs off to 100ms
         assert_eq!(resolve_tracker_sleep_ms(false, false, false, false, 2000), 100);
         assert_eq!(resolve_tracker_sleep_ms(false, false, false, false, 10000), 100);
+    }
+
+    #[test]
+    fn compute_compact_top_strip_bounds_scales_with_monitor_dpi_and_clamps_safely() {
+        let mon_100 = NativeMonitorInfo {
+            index: 0,
+            id: "display-1".to_string(),
+            name: "100%".to_string(),
+            left: 0,
+            top: 0,
+            width: 1920,
+            height: 1080,
+            is_primary: true,
+            scale_factor: 1.0,
+        };
+        assert_eq!(compute_compact_top_strip_bounds(&mon_100), (0, 0, 1920, 112));
+
+        let mon_150 = NativeMonitorInfo {
+            left: 1920,
+            top: 0,
+            width: 3840,
+            height: 2160,
+            scale_factor: 1.5,
+            ..mon_100.clone()
+        };
+        assert_eq!(compute_compact_top_strip_bounds(&mon_150), (1920, 0, 3840, 168));
+
+        let mon_tiny = NativeMonitorInfo {
+            width: 640,
+            height: 80,
+            scale_factor: 2.0,
+            ..mon_100
+        };
+        assert_eq!(compute_compact_top_strip_bounds(&mon_tiny), (0, 0, 800, 80));
+    }
+
+    #[test]
+    fn webview_visibility_epoch_guards_rapid_fullscreen_hide_show_toggles() {
+        let epoch = WebViewVisibilityEpoch::new();
+
+        // Hide begins -> token 1 is current, should not recover
+        let hide_1 = epoch.begin_hide();
+        assert!(!epoch.is_stale(hide_1));
+        assert!(!epoch.should_recover_after_suspend(hide_1));
+
+        // Fullscreen exits before TrySuspend callback completes -> token 1 is stale and visible -> must recover
+        let show_1 = epoch.begin_show();
+        assert!(epoch.is_stale(hide_1));
+        assert!(!epoch.is_stale(show_1));
+        assert!(epoch.should_recover_after_suspend(hide_1));
+
+        // Rapid re-enter fullscreen before hide_1 callback completes -> desired_visible is false -> must NOT resume
+        let hide_2 = epoch.begin_hide();
+        assert!(epoch.is_stale(show_1));
+        assert!(!epoch.is_stale(hide_2));
+        assert!(!epoch.should_recover_after_suspend(hide_1));
+        assert!(!epoch.should_recover_after_suspend(hide_2));
     }
 }

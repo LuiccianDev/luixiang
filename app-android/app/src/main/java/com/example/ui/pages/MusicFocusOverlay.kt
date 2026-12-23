@@ -1,6 +1,5 @@
 package com.example.ui.pages
 
-import android.util.Base64
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
@@ -77,6 +76,7 @@ import com.example.R
 import com.example.data.model.MediaState
 import com.example.ui.components.DeskCard
 import com.example.ui.components.DeskCardElevation
+import com.example.ui.components.rememberResolvedArtworkModel
 import com.example.ui.theme.DeskSpace
 import com.example.ui.theme.DeskSurfaceElevated
 import com.example.ui.theme.DeskTextMuted
@@ -117,21 +117,7 @@ fun MusicFocusOverlay(
     val isDark = IsDeskDarkTheme
     var outputMenuExpanded by remember { mutableStateOf(false) }
 
-    val artworkModel: Any? = remember(media.albumArtUrl) {
-        val raw = media.albumArtUrl?.trim().orEmpty()
-        when {
-            raw.isEmpty() -> null
-            raw.startsWith("data:image/", ignoreCase = true) -> {
-                val commaIdx = raw.indexOf(',')
-                if (commaIdx > 0 && commaIdx < raw.lastIndex) {
-                    runCatching {
-                        Base64.decode(raw.substring(commaIdx + 1), Base64.DEFAULT)
-                    }.getOrNull()
-                } else null
-            }
-            else -> raw
-        }
-    }
+    val artworkModel by rememberResolvedArtworkModel(media.albumArtUrl)
 
     BoxWithConstraints(
         modifier = modifier

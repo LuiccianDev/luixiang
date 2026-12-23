@@ -1,6 +1,5 @@
 package com.example.ui.components
 
-import android.util.Base64
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -331,21 +330,7 @@ fun MediaControllerCard(
                             .clip(RoundedCornerShape(if (sleekTwoPane) 10.dp else 13.dp))
                             .background(DeskSurfaceElevated)
                     ) {
-                        val artworkModel: Any? = remember(media.albumArtUrl) {
-                            val raw = media.albumArtUrl?.trim().orEmpty()
-                            when {
-                                raw.isEmpty() -> null
-                                raw.startsWith("data:image/", ignoreCase = true) -> {
-                                    val commaIdx = raw.indexOf(',')
-                                    if (commaIdx > 0 && commaIdx < raw.lastIndex) {
-                                        runCatching {
-                                            Base64.decode(raw.substring(commaIdx + 1), Base64.DEFAULT)
-                                        }.getOrNull()
-                                    } else null
-                                }
-                                else -> raw
-                            }
-                        }
+                        val artworkModel by rememberResolvedArtworkModel(media.albumArtUrl)
                         if (artworkModel != null) {
                             AsyncImage(
                                 model = artworkModel,

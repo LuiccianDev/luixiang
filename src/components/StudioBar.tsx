@@ -14,7 +14,7 @@ import {
   Settings,
   Zap,
 } from 'lucide-react';
-import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
+import { AnimatePresence, m, useReducedMotion } from 'motion/react';
 import type {
   AudioSimMode,
   AuroraPresetId,
@@ -331,8 +331,7 @@ const POPUP_BUTTONS: Array<{ id: ViewId; label: string }> = [
   if (collapsed) {
     return (
       <footer className="z-40 flex w-full justify-center px-4 pt-2 pb-4">
-        <motion.div
-          layout
+        <m.div
           initial={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, y: 6 }}
           animate={{ opacity: 1, y: 0 }}
           transition={{ duration: 0.16, ease: [0.16, 1, 0.3, 1] }}
@@ -374,14 +373,14 @@ const POPUP_BUTTONS: Array<{ id: ViewId; label: string }> = [
             <span>Mostrar</span>
             <ChevronUp className="h-3.5 w-3.5" />
           </button>
-        </motion.div>
+        </m.div>
       </footer>
     );
   }
 
   return (
     <footer className="z-40 flex w-full justify-center px-4 pt-2 pb-4">
-      <motion.div
+      <m.div
         initial={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, y: 8 }}
         animate={{ opacity: 1, y: 0 }}
         transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
@@ -530,7 +529,7 @@ const POPUP_BUTTONS: Array<{ id: ViewId; label: string }> = [
         {/* Focused Single-Tab Content Area */}
         <div className="px-4 py-3">
           <AnimatePresence mode="wait" initial={false}>
-            <motion.div
+            <m.div
               key={activeTab}
               initial={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, y: 4 }}
               animate={{ opacity: 1, y: 0 }}
@@ -988,11 +987,11 @@ const POPUP_BUTTONS: Array<{ id: ViewId; label: string }> = [
                   <LiveWebglFpsReadout onRunCycle={onRunTransitionCycle} />
                 </div>
               )}
-            </motion.div>
+            </m.div>
           </AnimatePresence>
         </div>
         </div>
-      </motion.div>
+      </m.div>
     </footer>
   );
 });

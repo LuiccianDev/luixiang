@@ -26,6 +26,7 @@ import com.example.data.model.DeskPageId
 import com.example.data.model.DeviceBatteryInfo
 import com.example.data.model.MacroButton
 import com.example.data.model.MacroProfileId
+import com.example.data.model.MediaState
 import com.example.data.model.NotchControlAction
 import com.example.data.model.PairingQrPayload
 import com.example.data.model.PcPowerAction
@@ -34,6 +35,7 @@ import com.example.data.model.PowerProfilePreset
 import com.example.data.model.ProcessSortMode
 import com.example.data.model.QuickTimerState
 import com.example.data.model.StopwatchState
+import com.example.data.model.SystemTelemetry
 import com.example.data.model.TelemetryTransportMode
 import com.example.data.preferences.DeskPreferencesRepository
 import com.example.data.telemetry.HostTelemetryRepository
@@ -210,6 +212,24 @@ class DeskViewModel(application: Application) : AndroidViewModel(application) {
             scope = viewModelScope,
             started = SharingStarted.WhileSubscribed(5_000L),
             initialValue = _uiState.value.clock
+        )
+
+    val mediaState: StateFlow<MediaState> = _uiState
+        .map { it.media }
+        .distinctUntilChanged()
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5_000L),
+            initialValue = _uiState.value.media
+        )
+
+    val telemetryState: StateFlow<SystemTelemetry> = _uiState
+        .map { it.telemetry }
+        .distinctUntilChanged()
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5_000L),
+            initialValue = _uiState.value.telemetry
         )
 
     val stopwatchState: StateFlow<StopwatchState> = _uiState

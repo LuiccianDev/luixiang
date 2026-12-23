@@ -985,6 +985,7 @@ export function useWindowOverlay({
         pointerPosRef.current.y = payload.y;
         pointerPosRef.current.active = true;
         lastUserActivityMsRef.current = Date.now();
+        window.dispatchEvent(new Event('notch:pointer-move'));
       }),
       listenNativeEvent<MonitorChangedEvent>('notch:monitor_changed', (payload) => {
         if (!payload?.activeMonitor) return;

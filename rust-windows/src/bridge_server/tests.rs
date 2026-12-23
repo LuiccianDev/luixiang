@@ -250,6 +250,7 @@
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+
     #[derive(Debug)]
     struct PinnedFingerprintVerifier {
         expected_sha256: String,
@@ -897,6 +898,7 @@
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn ws_subscribe_metrics_pushes_system_with_dev_ports_and_respects_disabled_caps() {
         let dir: PathBuf =
@@ -992,6 +994,7 @@
         server_task.abort();
         let _ = std::fs::remove_dir_all(&dir);
     }
+
 
     #[test]
     fn maps_audio_mixer_payload_with_mic_and_app_channels() {
@@ -1166,6 +1169,7 @@
         server_task.abort();
         let _ = std::fs::remove_dir_all(&dir);
     }
+
 
     #[tokio::test]
     async fn system_brightness_and_brightness_ack_safely_when_not_live() {
@@ -2546,5 +2550,48 @@
         assert_eq!(types, vec!["devops".to_string(), "notify".to_string()]);
 
         server_task.abort();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn bridge_manager_lazy_initializes_runtime_only_on_first_enabled_reconcile() {
+        let dir = std::env::temp_dir().join(format!(
+            "luixiang-bridge-lazy-rt-{}",
+            unix_timestamp_ms()
+        ));
+        let _ = std::fs::create_dir_all(&dir);
+        let (deps, _) = make_test_deps(&dir, "lazy-rt-token");
+
+        let mgr = BridgeServerManager::new(deps).expect("create BridgeServerManager");
+        assert!(
+            !mgr.is_runtime_initialized(),
+            "BridgeServerManager::new must not spawn Tokio worker threads eagerly"
+        );
+
+        let mut cfg = PersistedAndroidBridgeConfig::default();
+        cfg.enabled = false;
+        cfg.transport = AndroidTransportMode::UsbAdbLoopback;
+        cfg.port = 0;
+
+        mgr.reconcile(&cfg, "notch").expect("disabled reconcile");
+        assert!(
+            !mgr.is_runtime_initialized(),
+            "Disabled reconcile must not initialize the Bridge Tokio runtime"
+        );
+        assert!(!mgr.is_listening());
+
+        cfg.enabled = true;
+        mgr.reconcile(&cfg, "notch").expect("enabled reconcile");
+        assert!(
+            mgr.is_runtime_initialized(),
+            "First enabled reconcile must initialize the Bridge Tokio runtime"
+        );
+        assert!(mgr.is_listening());
+
+        cfg.enabled = false;
+        mgr.reconcile(&cfg, "notch").expect("disable after enable");
+        assert!(!mgr.is_listening());
+        assert!(mgr.is_runtime_initialized());
+
         let _ = std::fs::remove_dir_all(&dir);
     }

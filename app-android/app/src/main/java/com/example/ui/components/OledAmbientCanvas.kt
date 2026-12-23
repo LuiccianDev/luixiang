@@ -4,25 +4,28 @@ import android.graphics.RuntimeShader
 import android.os.Build
 import android.provider.Settings
 import androidx.annotation.RequiresApi
-import androidx.compose.foundation.gestures.awaitEachGesture
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.composed
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ShaderBrush
+import androidx.compose.ui.graphics.drawscope.ContentDrawScope
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.withTransform
+import androidx.compose.ui.input.pointer.PointerEvent
 import androidx.compose.ui.input.pointer.PointerEventPass
-import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.node.CompositionLocalConsumerModifierNode
+import androidx.compose.ui.node.DrawModifierNode
+import androidx.compose.ui.node.ModifierNodeElement
+import androidx.compose.ui.node.PointerInputModifierNode
+import androidx.compose.ui.node.currentValueOf
+import androidx.compose.ui.node.invalidateDraw
+import androidx.compose.ui.platform.InspectorInfo
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.IntSize
 import com.example.ui.theme.DarkDeskBg
 import com.example.ui.theme.LightAmbientMidBlend
 import com.example.ui.theme.LightAmbientPeach
@@ -35,13 +38,48 @@ import com.example.ui.theme.OledAmbientPeach
 import com.example.ui.theme.OledAmbientPeachDeep
 import com.example.ui.theme.OledAmbientViolet
 import com.example.ui.theme.OledAmbientVioletDeep
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
 
 private const val AURORA_CYCLE_DURATION_MS = 20_000f
 private const val TWO_PI = (2.0 * PI).toFloat()
+
+/**
+ * 40 ms minimum step interval (25 fps cap) keeps ambient backdrop updates strictly within
+ * 20–30 fps across 60 Hz (20 fps), 90 Hz (22.5 fps), and 120 Hz (24 fps) displays.
+ */
+internal const val AMBIENT_FRAME_INTERVAL_NANOS = 40_000_000L
+
+internal class AmbientFrameThrottle(
+    private val minIntervalNanos: Long = AMBIENT_FRAME_INTERVAL_NANOS
+) {
+    private var lastEmittedNanos: Long = 0L
+
+    fun reset() {
+        lastEmittedNanos = 0L
+    }
+
+    /**
+     * Returns elapsed delta seconds when [nowNanos] meets or exceeds [minIntervalNanos] since the
+     * last emitted frame, or `null` when this vsync should be skipped.
+     */
+    fun step(nowNanos: Long): Float? {
+        if (lastEmittedNanos == 0L) {
+            lastEmittedNanos = nowNanos
+            return null
+        }
+        val elapsedNanos = nowNanos - lastEmittedNanos
+        if (elapsedNanos < minIntervalNanos) {
+            return null
+        }
+        lastEmittedNanos = nowNanos
+        return (elapsedNanos / 1_000_000_000f).coerceIn(0f, 0.1f)
+    }
+}
 
 /**
  * Clean, ultra-smooth native GPU mesh shader (AGSL — Android API 33+).
@@ -167,18 +205,95 @@ half4 main(float2 fragCoord) {
 }
 """
 
-private class AuroraTouchState {
+internal class AuroraTouchState {
     var targetX = 0.5f
     var targetY = 0.16f
     var targetInfluence = 0f
     var x = 0.5f
     var y = 0.16f
     var influence = 0f
+
+    fun recordPointerEvent(pointerEvent: PointerEvent, bounds: IntSize) {
+        val change = pointerEvent.changes.firstOrNull() ?: return
+        if (bounds.width > 0 && bounds.height > 0) {
+            targetX = (change.position.x / bounds.width.toFloat()).coerceIn(0f, 1f)
+            targetY = (change.position.y / bounds.height.toFloat()).coerceIn(0f, 1f)
+            targetInfluence = if (pointerEvent.changes.any { it.pressed }) 0.85f else 0f
+        }
+    }
+
+    fun step(deltaSec: Float) {
+        val follow = (deltaSec * 6.0f).coerceIn(0f, 1f)
+        x += (targetX - x) * follow
+        y += (targetY - y) * follow
+        influence += (targetInfluence - influence) * (deltaSec * 3.5f).coerceIn(0f, 1f)
+        targetInfluence = (targetInfluence - deltaSec * 0.45f).coerceAtLeast(0f)
+    }
+
+    fun resetInfluence() {
+        targetInfluence = 0f
+        influence = 0f
+    }
+}
+
+/**
+ * Non-blocking pointer observer on [PointerEventPass.Initial] that feeds pointer coordinates
+ * into [touchState] without consuming gestures or triggering recomposition/draw invalidations.
+ */
+internal fun Modifier.ambientPointerTracker(
+    touchState: AuroraTouchState,
+    enabled: Boolean = true
+): Modifier = this.then(
+    AmbientPointerTrackerElement(
+        touchState = touchState,
+        enabled = enabled
+    )
+)
+
+private data class AmbientPointerTrackerElement(
+    val touchState: AuroraTouchState,
+    val enabled: Boolean
+) : ModifierNodeElement<AmbientPointerTrackerNode>() {
+    override fun create(): AmbientPointerTrackerNode =
+        AmbientPointerTrackerNode(touchState = touchState, enabled = enabled)
+
+    override fun update(node: AmbientPointerTrackerNode) {
+        node.touchState = touchState
+        node.enabled = enabled
+        if (!enabled) {
+            touchState.resetInfluence()
+        }
+    }
+
+    override fun InspectorInfo.inspectableProperties() {
+        name = "ambientPointerTracker"
+        properties["enabled"] = enabled
+    }
+}
+
+private class AmbientPointerTrackerNode(
+    var touchState: AuroraTouchState,
+    var enabled: Boolean
+) : Modifier.Node(), PointerInputModifierNode {
+    override fun onPointerEvent(
+        pointerEvent: PointerEvent,
+        pass: PointerEventPass,
+        bounds: IntSize
+    ) {
+        if (!enabled || pass != PointerEventPass.Initial) return
+        touchState.recordPointerEvent(pointerEvent, bounds)
+    }
+
+    override fun onCancelPointerInput() {
+        touchState.targetInfluence = 0f
+    }
 }
 
 /**
  * Living GPU-accelerated smooth mesh gradient backdrop.
  *
+ * - Implemented as a lightweight [Modifier.Node] (zero `Modifier.composed` materialization overhead).
+ * - Throttles frame updates to 20–30 fps via [AmbientFrameThrottle] instead of every display vsync.
  * - On Android 13+ (API 33+), runs a clean native AGSL fragment shader ([RuntimeShader]) with
  *   normalized Gaussian pigment blending, zero wave ridges, zero dark blotches in Light Mode,
  *   vivid color contrast fading deeply into #000000 OLED in Dark Mode, and orientation-aware
@@ -192,10 +307,132 @@ fun Modifier.livingAmbientDuotoneBackground(
     isDark: Boolean = true,
     motionEnabled: Boolean = true,
     isPaused: Boolean = false
-): Modifier = composed {
-    val context = LocalContext.current
-    val systemAnimationsEnabled = remember(context) {
-        runCatching {
+): Modifier = livingAmbientDuotoneBackground(
+    isDark = isDark,
+    motionEnabled = motionEnabled,
+    isPaused = isPaused,
+    touchState = null,
+    onFrameEmitted = null
+)
+
+internal fun Modifier.livingAmbientDuotoneBackground(
+    isDark: Boolean = true,
+    motionEnabled: Boolean = true,
+    isPaused: Boolean = false,
+    touchState: AuroraTouchState? = null,
+    onFrameEmitted: ((Float) -> Unit)? = null
+): Modifier = this.then(
+    LivingAmbientBackdropElement(
+        isDark = isDark,
+        motionEnabled = motionEnabled,
+        isPaused = isPaused,
+        externalTouchState = touchState,
+        onFrameEmitted = onFrameEmitted
+    )
+)
+
+private data class LivingAmbientBackdropElement(
+    val isDark: Boolean,
+    val motionEnabled: Boolean,
+    val isPaused: Boolean,
+    val externalTouchState: AuroraTouchState?,
+    val onFrameEmitted: ((Float) -> Unit)?
+) : ModifierNodeElement<LivingAmbientBackdropNode>() {
+    override fun create(): LivingAmbientBackdropNode = LivingAmbientBackdropNode(
+        isDark = isDark,
+        motionEnabled = motionEnabled,
+        isPaused = isPaused,
+        externalTouchState = externalTouchState,
+        onFrameEmitted = onFrameEmitted
+    )
+
+    override fun update(node: LivingAmbientBackdropNode) {
+        node.updateState(
+            isDark = isDark,
+            motionEnabled = motionEnabled,
+            isPaused = isPaused,
+            externalTouchState = externalTouchState,
+            onFrameEmitted = onFrameEmitted
+        )
+    }
+
+    override fun InspectorInfo.inspectableProperties() {
+        name = "livingAmbientDuotoneBackground"
+        properties["isDark"] = isDark
+        properties["motionEnabled"] = motionEnabled
+        properties["isPaused"] = isPaused
+    }
+}
+
+private class LivingAmbientBackdropNode(
+    private var isDark: Boolean,
+    private var motionEnabled: Boolean,
+    private var isPaused: Boolean,
+    private var externalTouchState: AuroraTouchState?,
+    private var onFrameEmitted: ((Float) -> Unit)?
+) : Modifier.Node(),
+    DrawModifierNode,
+    CompositionLocalConsumerModifierNode,
+    PointerInputModifierNode {
+
+    private val localTouchState = AuroraTouchState()
+    private val activeTouchState: AuroraTouchState
+        get() = externalTouchState ?: localTouchState
+
+    private val throttle = AmbientFrameThrottle()
+    private var systemAnimationsEnabled: Boolean = true
+    private var timeSec: Float = 0f
+    private var tickJob: Job? = null
+
+    private var cachedWidth: Float = -1f
+    private var cachedHeight: Float = -1f
+    private var cachedIsDark: Boolean? = null
+    private var agslShader: RuntimeShader? = null
+    private var agslBrush: ShaderBrush? = null
+    private var fallbackResources: AmbientFallbackResources? = null
+
+    override fun onAttach() {
+        systemAnimationsEnabled = readSystemAnimationsEnabled()
+        syncTickLoop()
+    }
+
+    override fun onDetach() {
+        tickJob?.cancel()
+        tickJob = null
+        throttle.reset()
+    }
+
+    fun updateState(
+        isDark: Boolean,
+        motionEnabled: Boolean,
+        isPaused: Boolean,
+        externalTouchState: AuroraTouchState?,
+        onFrameEmitted: ((Float) -> Unit)?
+    ) {
+        val visualChanged = this.isDark != isDark
+        val motionDisabledNow = this.motionEnabled && !motionEnabled
+        this.isDark = isDark
+        this.motionEnabled = motionEnabled
+        this.isPaused = isPaused
+        this.externalTouchState = externalTouchState
+        this.onFrameEmitted = onFrameEmitted
+
+        if (isAttached) {
+            systemAnimationsEnabled = readSystemAnimationsEnabled()
+            if (!motionEnabled || !systemAnimationsEnabled) {
+                timeSec = 0f
+                activeTouchState.resetInfluence()
+            }
+            syncTickLoop()
+            if (visualChanged || motionDisabledNow) {
+                invalidateDraw()
+            }
+        }
+    }
+
+    private fun readSystemAnimationsEnabled(): Boolean {
+        val context = currentValueOf(LocalContext)
+        return runCatching {
             Settings.Global.getFloat(
                 context.contentResolver,
                 Settings.Global.ANIMATOR_DURATION_SCALE,
@@ -204,116 +441,121 @@ fun Modifier.livingAmbientDuotoneBackground(
         }.getOrDefault(true)
     }
 
-    val shouldTick = motionEnabled && systemAnimationsEnabled && !isPaused
-    var timeSec by remember { mutableFloatStateOf(0f) }
-    val touchState = remember { AuroraTouchState() }
-
-    LaunchedEffect(motionEnabled, systemAnimationsEnabled) {
-        if (!motionEnabled || !systemAnimationsEnabled) {
-            timeSec = 0f
-            touchState.targetInfluence = 0f
-            touchState.influence = 0f
+    private fun syncTickLoop() {
+        val shouldTick = isAttached && motionEnabled && systemAnimationsEnabled && !isPaused
+        if (!shouldTick) {
+            tickJob?.cancel()
+            tickJob = null
+            throttle.reset()
+            return
         }
-    }
-
-    LaunchedEffect(shouldTick) {
-        if (!shouldTick) return@LaunchedEffect
-        var lastNanos = 0L
-        while (isActive) {
-            withFrameNanos { nowNanos ->
-                if (lastNanos != 0L) {
-                    val deltaSec = ((nowNanos - lastNanos) / 1_000_000_000f).coerceIn(0f, 0.1f)
+        if (tickJob?.isActive == true) return
+        throttle.reset()
+        tickJob = coroutineScope.launch {
+            while (isActive) {
+                withFrameNanos { nowNanos ->
+                    val deltaSec = throttle.step(nowNanos) ?: return@withFrameNanos
                     timeSec = (timeSec + deltaSec) % 600f
-                    val follow = (deltaSec * 6.0f).coerceIn(0f, 1f)
-                    touchState.x += (touchState.targetX - touchState.x) * follow
-                    touchState.y += (touchState.targetY - touchState.y) * follow
-                    touchState.influence += (touchState.targetInfluence - touchState.influence) * (deltaSec * 3.5f).coerceIn(0f, 1f)
-                    touchState.targetInfluence = (touchState.targetInfluence - deltaSec * 0.45f).coerceAtLeast(0f)
+                    activeTouchState.step(deltaSec)
+                    onFrameEmitted?.invoke(timeSec)
+                    invalidateDraw()
                 }
-                lastNanos = nowNanos
             }
         }
     }
 
-    val phaseProvider = remember { { (timeSec / (AURORA_CYCLE_DURATION_MS / 1000f)) * TWO_PI } }
-    val timeProvider = remember { { timeSec } }
+    override fun onPointerEvent(
+        pointerEvent: PointerEvent,
+        pass: PointerEventPass,
+        bounds: IntSize
+    ) {
+        // When an external touchState is supplied, the ancestor container tracks pointers.
+        if (externalTouchState != null) return
+        if (!motionEnabled || !systemAnimationsEnabled || pass != PointerEventPass.Initial) return
+        localTouchState.recordPointerEvent(pointerEvent, bounds)
+    }
 
-    this
-        .pointerInput(motionEnabled, systemAnimationsEnabled) {
-            if (!motionEnabled || !systemAnimationsEnabled) return@pointerInput
-            awaitEachGesture {
-                while (true) {
-                    val event = awaitPointerEvent(PointerEventPass.Initial)
-                    val change = event.changes.firstOrNull() ?: break
-                    if (size.width > 0 && size.height > 0) {
-                        touchState.targetX = (change.position.x / size.width.toFloat()).coerceIn(0f, 1f)
-                        touchState.targetY = (change.position.y / size.height.toFloat()).coerceIn(0f, 1f)
-                        touchState.targetInfluence = if (change.pressed) 0.85f else 0f
-                    }
-                    if (!event.changes.any { it.pressed }) break
-                }
+    override fun onCancelPointerInput() {
+        if (externalTouchState == null) {
+            localTouchState.targetInfluence = 0f
+        }
+    }
+
+    override fun ContentDrawScope.draw() {
+        val w = size.width.coerceAtLeast(1f)
+        val h = size.height.coerceAtLeast(1f)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            drawAgslMesh(w, h)
+        } else {
+            ensureFallbackResources(w, h)
+            val resources = fallbackResources
+            if (resources != null) {
+                val phase = (timeSec / (AURORA_CYCLE_DURATION_MS / 1000f)) * TWO_PI
+                drawAmbientFallback(resources, phase)
             }
         }
-        .then(
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                Modifier.agslSmoothMeshBackground(
-                    isDark = isDark,
-                    timeProvider = timeProvider,
-                    touchState = touchState
-                )
-            } else {
-                Modifier.oledAmbientDuotoneBackground(
-                    isDark = isDark,
-                    motionPhaseProvider = phaseProvider
-                )
-            }
-        )
-}
+        drawContent()
+    }
 
-@RequiresApi(Build.VERSION_CODES.TIRAMISU)
-private fun Modifier.agslSmoothMeshBackground(
-    isDark: Boolean,
-    timeProvider: () -> Float,
-    touchState: AuroraTouchState
-): Modifier = this.drawWithCache {
-    val w = size.width.coerceAtLeast(1f)
-    val h = size.height.coerceAtLeast(1f)
-    val isLandscape = if (w > h) 1f else 0f
-
-    val shaderBundle = runCatching {
-        val shader = RuntimeShader(MESH_AURORA_AGSL_SRC)
-        shader.setFloatUniform("uResolution", w, h)
-        shader.setFloatUniform("uIsDark", if (isDark) 1f else 0f)
-        shader.setFloatUniform("uIsLandscape", isLandscape)
-        shader to ShaderBrush(shader)
-    }.getOrNull()
-
-    if (shaderBundle == null) {
-        val baseBg = if (isDark) DarkDeskBg else LightDeskBg
-        onDrawBehind {
-            drawRect(color = baseBg)
+    @RequiresApi(Build.VERSION_CODES.TIRAMISU)
+    private fun DrawScope.drawAgslMesh(w: Float, h: Float) {
+        if (cachedWidth != w || cachedHeight != h || cachedIsDark != isDark) {
+            cachedWidth = w
+            cachedHeight = h
+            cachedIsDark = isDark
+            val isLandscape = if (w > h) 1f else 0f
+            val bundle = runCatching {
+                val shader = RuntimeShader(MESH_AURORA_AGSL_SRC)
+                shader.setFloatUniform("uResolution", w, h)
+                shader.setFloatUniform("uIsDark", if (isDark) 1f else 0f)
+                shader.setFloatUniform("uIsLandscape", isLandscape)
+                shader to ShaderBrush(shader)
+            }.getOrNull()
+            agslShader = bundle?.first
+            agslBrush = bundle?.second
         }
-    } else {
-        val (shader, brush) = shaderBundle
-        onDrawBehind {
-            shader.setFloatUniform("uTime", timeProvider())
-            shader.setFloatUniform("uPointer", touchState.x, touchState.y)
-            shader.setFloatUniform("uPointerInfluence", touchState.influence)
+
+        val shader = agslShader
+        val brush = agslBrush
+        if (shader == null || brush == null) {
+            drawRect(color = if (isDark) DarkDeskBg else LightDeskBg)
+        } else {
+            val touch = activeTouchState
+            shader.setFloatUniform("uTime", timeSec)
+            shader.setFloatUniform("uPointer", touch.x, touch.y)
+            shader.setFloatUniform("uPointerInfluence", touch.influence)
             drawRect(brush = brush)
         }
     }
+
+    private fun ensureFallbackResources(w: Float, h: Float) {
+        if (cachedWidth != w || cachedHeight != h || cachedIsDark != isDark || fallbackResources == null) {
+            cachedWidth = w
+            cachedHeight = h
+            cachedIsDark = isDark
+            fallbackResources = buildAmbientFallbackResources(w, h, isDark)
+        }
+    }
 }
 
-/**
- * Fallback ultra-feathered diagonal radial mesh rendered on API 24–32 and Compose Previews
- * when AGSL [RuntimeShader] is unavailable. Zero horizontal scrim cutoff, crisp vibrant tones.
- */
-fun Modifier.oledAmbientDuotoneBackground(
-    isDark: Boolean = true,
-    motionPhaseProvider: () -> Float = { 0f }
-): Modifier = this.drawWithCache {
-    val w = size.width.coerceAtLeast(1f)
-    val h = size.height.coerceAtLeast(1f)
+private class AmbientFallbackResources(
+    val width: Float,
+    val height: Float,
+    val isDark: Boolean,
+    val baseBg: Color,
+    val darkTopSheen: Brush,
+    val roseBrush: Brush,
+    val irisBrush: Brush,
+    val cyanBrush: Brush,
+    val bleedTopLeft: Offset,
+    val bleedSize: Size
+)
+
+private fun buildAmbientFallbackResources(
+    w: Float,
+    h: Float,
+    isDark: Boolean
+): AmbientFallbackResources {
     val maxDim = w.coerceAtLeast(h)
     val isLandscape = w > h
     val baseBg = if (isDark) DarkDeskBg else LightDeskBg
@@ -401,32 +643,65 @@ fun Modifier.oledAmbientDuotoneBackground(
         endY = h
     )
 
+    return AmbientFallbackResources(
+        width = w,
+        height = h,
+        isDark = isDark,
+        baseBg = baseBg,
+        darkTopSheen = darkTopSheen,
+        roseBrush = roseBrush,
+        irisBrush = irisBrush,
+        cyanBrush = cyanBrush,
+        bleedTopLeft = bleedTopLeft,
+        bleedSize = bleedSize
+    )
+}
+
+private fun DrawScope.drawAmbientFallback(
+    resources: AmbientFallbackResources,
+    phase: Float
+) {
+    drawRect(color = resources.baseBg)
+    if (resources.isDark) {
+        drawRect(brush = resources.darkTopSheen)
+    }
+    if (phase == 0f) {
+        drawRect(brush = resources.roseBrush)
+        drawRect(brush = resources.irisBrush)
+        drawRect(brush = resources.cyanBrush)
+    } else {
+        val w = resources.width
+        val h = resources.height
+        withTransform({
+            translate(left = sin(phase) * w * 0.05f, top = cos(phase) * h * 0.04f)
+        }) {
+            drawRect(brush = resources.roseBrush, topLeft = resources.bleedTopLeft, size = resources.bleedSize)
+        }
+        withTransform({
+            translate(left = cos(phase + 1.1f) * w * 0.05f, top = sin(phase + 0.8f) * h * 0.04f)
+        }) {
+            drawRect(brush = resources.irisBrush, topLeft = resources.bleedTopLeft, size = resources.bleedSize)
+        }
+        withTransform({
+            translate(left = sin(phase + 2.2f) * w * 0.05f, top = cos(phase + 1.6f) * h * 0.04f)
+        }) {
+            drawRect(brush = resources.cyanBrush, topLeft = resources.bleedTopLeft, size = resources.bleedSize)
+        }
+    }
+}
+
+/**
+ * Fallback ultra-feathered diagonal radial mesh rendered on API 24–32 and Compose Previews
+ * when AGSL [RuntimeShader] is unavailable. Zero horizontal scrim cutoff, crisp vibrant tones.
+ */
+fun Modifier.oledAmbientDuotoneBackground(
+    isDark: Boolean = true,
+    motionPhaseProvider: () -> Float = { 0f }
+): Modifier = this.drawWithCache {
+    val w = size.width.coerceAtLeast(1f)
+    val h = size.height.coerceAtLeast(1f)
+    val resources = buildAmbientFallbackResources(w, h, isDark)
     onDrawBehind {
-        val phase = motionPhaseProvider()
-        drawRect(color = baseBg)
-        if (isDark) {
-            drawRect(brush = darkTopSheen)
-        }
-        if (phase == 0f) {
-            drawRect(brush = roseBrush)
-            drawRect(brush = irisBrush)
-            drawRect(brush = cyanBrush)
-        } else {
-            withTransform({
-                translate(left = sin(phase) * w * 0.05f, top = cos(phase) * h * 0.04f)
-            }) {
-                drawRect(brush = roseBrush, topLeft = bleedTopLeft, size = bleedSize)
-            }
-            withTransform({
-                translate(left = cos(phase + 1.1f) * w * 0.05f, top = sin(phase + 0.8f) * h * 0.04f)
-            }) {
-                drawRect(brush = irisBrush, topLeft = bleedTopLeft, size = bleedSize)
-            }
-            withTransform({
-                translate(left = sin(phase + 2.2f) * w * 0.05f, top = cos(phase + 1.6f) * h * 0.04f)
-            }) {
-                drawRect(brush = cyanBrush, topLeft = bleedTopLeft, size = bleedSize)
-            }
-        }
+        drawAmbientFallback(resources, motionPhaseProvider())
     }
 }

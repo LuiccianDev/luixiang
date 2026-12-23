@@ -1,6 +1,8 @@
-import { createContext, useContext, useEffect, useMemo, type ReactNode } from 'react';
+import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
 import {
   getIntlLocale,
+  isLocaleLoaded,
+  loadLocaleMessages,
   translate,
   type AppLanguage,
   type I18nParams,
@@ -30,19 +32,41 @@ export function I18nProvider({
   language: AppLanguage;
   children: ReactNode;
 }) {
+  const [committedLanguage, setCommittedLanguage] = useState<AppLanguage>(language);
+  const [loadedVersion, setLoadedVersion] = useState(0);
+
+  useEffect(() => {
+    let cancelled = false;
+    if (isLocaleLoaded(language)) {
+      setCommittedLanguage(language);
+      return;
+    }
+    void loadLocaleMessages(language).then(() => {
+      if (!cancelled) {
+        setCommittedLanguage(language);
+        setLoadedVersion((v) => v + 1);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [language]);
+
+  const activeLanguage = isLocaleLoaded(language) ? language : committedLanguage;
+
   useEffect(() => {
     if (typeof document !== 'undefined') {
-      document.documentElement.lang = language;
+      document.documentElement.lang = activeLanguage;
     }
-  }, [language]);
+  }, [activeLanguage]);
 
   const value = useMemo<I18nContextValue>(
     () => ({
-      language,
-      locale: getIntlLocale(language),
-      t: (key, params) => translate(language, key, params),
+      language: activeLanguage,
+      locale: getIntlLocale(activeLanguage),
+      t: (key, params) => translate(activeLanguage, key, params),
     }),
-    [language]
+    [activeLanguage, loadedVersion]
   );
 
   return <I18nContext.Provider value={value}>{children}</I18nContext.Provider>;
