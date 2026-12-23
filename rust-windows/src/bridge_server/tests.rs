@@ -2,7 +2,7 @@
     use std::path::PathBuf;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
-    struct TestEvents(Mutex<Vec<(String, serde_json::Value)>>);
+    pub(super) struct TestEvents(pub(super) Mutex<Vec<(String, serde_json::Value)>>);
 
     impl BridgeEventSink for TestEvents {
         fn emit_json(&self, event: &str, payload: serde_json::Value) {
@@ -12,7 +12,10 @@
         }
     }
 
-    fn make_test_deps(dir: &std::path::Path, token: &str) -> (BridgeRuntimeDeps, Arc<TestEvents>) {
+    pub(super) fn make_test_deps(
+        dir: &std::path::Path,
+        token: &str,
+    ) -> (BridgeRuntimeDeps, Arc<TestEvents>) {
         let db = Arc::new(Mutex::new(
             LocalDatabase::open(&dir.join("bridge_test.db")).expect("sqlite"),
         ));

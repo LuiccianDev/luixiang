@@ -109,7 +109,7 @@ class BridgeV12ContractTest {
         assertTrue(events.any { it is BridgeIncomingEvent.BrightnessUpdate && it.brightnessPercent == 75 })
         assertTrue(
             events.any {
-                it is BridgeIncomingEvent.PowerProfileUpdate && it.profile == PowerProfilePreset.PERFORMANCE
+                it is BridgeIncomingEvent.PowerProfileUpdate && it.preset == PowerProfilePreset.PERFORMANCE
             }
         )
     }
@@ -180,7 +180,7 @@ class BridgeV12ContractTest {
             """{"type":"power_profile","profile":"silent"}""",
             "1.2"
         )!!.events.single() as BridgeIncomingEvent.PowerProfileUpdate
-        assertEquals(PowerProfilePreset.SILENT, powerEvent.profile)
+        assertEquals(PowerProfilePreset.SILENT, powerEvent.preset)
 
         val obsEvent = BridgeMessageParser.parse(
             """{"type":"obs","onAir":true,"subtitle":"Recording 1080p"}""",

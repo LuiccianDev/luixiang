@@ -47,6 +47,126 @@ pub async fn mcp_get_state(
     .await
 }
 
+pub(super) fn apply_mcp_config_patch(
+    settings: &Mutex<AppPersistedSettings>,
+    paths: &StoragePaths,
+    patch: serde_json::Value,
+) -> Result<PersistedMcpServerConfig, IpcEnvelope<McpStateData>> {
+    let Ok(mut cfg) = settings.lock() else {
+        return Err(IpcEnvelope::err(
+            "STORAGE_IO_ERROR",
+            "Settings lock poisoned",
+            false,
+        ));
+    };
+    let Ok(mut current_val) = serde_json::to_value(&cfg.mcp_server) else {
+        return Err(IpcEnvelope::err(
+            "INVALID_PAYLOAD",
+            "Failed to serialize mcp config",
+            true,
+        ));
+    };
+    merge_json_object(&mut current_val, patch);
+    let Ok(mut next_mcp) = serde_json::from_value::<PersistedMcpServerConfig>(current_val) else {
+        return Err(IpcEnvelope::err(
+            "INVALID_PAYLOAD",
+            "Invalid McpServerConfig patch",
+            true,
+        ));
+    };
+    next_mcp.permissions.enforce_invariants();
+    cfg.mcp_server = next_mcp.clone();
+    if let Err(e) = save_settings_to(paths, &cfg) {
+        return Err(IpcEnvelope::err("STORAGE_IO_ERROR", e, true));
+    }
+    Ok(next_mcp)
+}
+
+pub(super) fn apply_mcp_permission_toggle(
+    settings: &Mutex<AppPersistedSettings>,
+    paths: &StoragePaths,
+    permission_id: McpPermissionId,
+) -> Result<(PersistedMcpServerConfig, Vec<String>), IpcEnvelope<McpTogglePermissionData>> {
+    let Ok(mut cfg) = settings.lock() else {
+        return Err(IpcEnvelope::err(
+            "STORAGE_IO_ERROR",
+            "Settings lock poisoned",
+            false,
+        ));
+    };
+
+    let perms = &mut cfg.mcp_server.permissions;
+    let mut blocked_reason = None;
+    let mut auto_disabled = Vec::new();
+
+    if permission_id == McpPermissionId::DeleteClearItems
+        && !perms.delete_clear_items
+        && !perms.has_any_read_permission()
+    {
+        blocked_reason = Some(
+            "delete_clear_items requiere al menos un permiso de Lectura e Inspección activo."
+                .to_string(),
+        );
+    } else {
+        let was_delete_on = perms.delete_clear_items;
+        toggle_perm_field(perms, permission_id);
+        perms.enforce_invariants();
+        if was_delete_on
+            && !perms.delete_clear_items
+            && permission_id != McpPermissionId::DeleteClearItems
+        {
+            auto_disabled.push("delete_clear_items".to_string());
+        }
+        if let Err(e) = save_settings_to(paths, &cfg) {
+            return Err(IpcEnvelope::err("STORAGE_IO_ERROR", e, true));
+        }
+    }
+
+    if let Some(reason) = blocked_reason {
+        return Err(IpcEnvelope::err(
+            "MCP_PERMISSION_DEPENDENCY_BLOCKED",
+            reason,
+            true,
+        ));
+    }
+
+    Ok((cfg.mcp_server.clone(), auto_disabled))
+}
+
+pub(super) fn build_mcp_preset_permissions(
+    preset_id: &str,
+) -> Result<McpPermissionSet, IpcEnvelope<McpTogglePermissionData>> {
+    let mut next = McpPermissionSet::default();
+    match preset_id {
+        "read_only" => {
+            next.read_clipboard = true;
+            next.read_files_shelf = true;
+            next.read_calendar_todo_notes = true;
+            next.dev_ports_telemetry = true;
+        }
+        "productivity" => {
+            next.read_clipboard = true;
+            next.read_files_shelf = true;
+            next.read_calendar_todo_notes = true;
+            next.dev_ports_telemetry = true;
+            next.control_timers_awake = true;
+            next.show_notch_alerts = true;
+            next.control_media_audio = true;
+            next.create_items = true;
+        }
+        "revoke_all" => {}
+        _ => {
+            return Err(IpcEnvelope::err(
+                "INVALID_PAYLOAD",
+                "Preset MCP desconocido",
+                true,
+            ));
+        }
+    }
+    next.enforce_invariants();
+    Ok(next)
+}
+
 #[tauri::command]
 pub async fn mcp_update_config(
     state: State<'_, AppRuntimeState>,
@@ -59,24 +179,9 @@ pub async fn mcp_update_config(
     let mcp_manager = Arc::clone(&state.mcp_manager);
 
     run_blocking_ipc(move || {
-        let next_mcp = {
-            let Ok(mut cfg) = settings.lock() else {
-                return IpcEnvelope::err("STORAGE_IO_ERROR", "Settings lock poisoned", false);
-            };
-            let Ok(mut current_val) = serde_json::to_value(&cfg.mcp_server) else {
-                return IpcEnvelope::err("INVALID_PAYLOAD", "Failed to serialize mcp config", true);
-            };
-            merge_json_object(&mut current_val, patch);
-            let Ok(mut next_mcp) = serde_json::from_value::<PersistedMcpServerConfig>(current_val)
-            else {
-                return IpcEnvelope::err("INVALID_PAYLOAD", "Invalid McpServerConfig patch", true);
-            };
-            next_mcp.permissions.enforce_invariants();
-            cfg.mcp_server = next_mcp.clone();
-            if let Err(e) = save_settings_to(&paths, &cfg) {
-                return IpcEnvelope::err("STORAGE_IO_ERROR", e, true);
-            }
-            next_mcp
+        let next_mcp = match apply_mcp_config_patch(&settings, &paths, patch) {
+            Ok(cfg) => cfg,
+            Err(env) => return env,
         };
 
         auto_deny.store(next_mcp.auto_deny_on_session_lock, Ordering::Release);
@@ -113,44 +218,11 @@ pub async fn mcp_toggle_permission(
     let mcp_manager = Arc::clone(&state.mcp_manager);
 
     run_blocking_ipc(move || {
-        let (next_mcp, auto_disabled) = {
-            let Ok(mut cfg) = settings.lock() else {
-                return IpcEnvelope::err("STORAGE_IO_ERROR", "Settings lock poisoned", false);
+        let (next_mcp, auto_disabled) =
+            match apply_mcp_permission_toggle(&settings, &paths, permission_id) {
+                Ok(v) => v,
+                Err(env) => return env,
             };
-
-            let perms = &mut cfg.mcp_server.permissions;
-            let mut blocked_reason = None;
-            let mut auto_disabled = Vec::new();
-
-            if permission_id == McpPermissionId::DeleteClearItems
-                && !perms.delete_clear_items
-                && !perms.has_any_read_permission()
-            {
-                blocked_reason = Some(
-                    "delete_clear_items requiere al menos un permiso de Lectura e Inspección activo."
-                        .to_string(),
-                );
-            } else {
-                let was_delete_on = perms.delete_clear_items;
-                toggle_perm_field(perms, permission_id);
-                perms.enforce_invariants();
-                if was_delete_on
-                    && !perms.delete_clear_items
-                    && permission_id != McpPermissionId::DeleteClearItems
-                {
-                    auto_disabled.push("delete_clear_items".to_string());
-                }
-                if let Err(e) = save_settings_to(&paths, &cfg) {
-                    return IpcEnvelope::err("STORAGE_IO_ERROR", e, true);
-                }
-            }
-
-            if let Some(reason) = blocked_reason {
-                return IpcEnvelope::err("MCP_PERMISSION_DEPENDENCY_BLOCKED", reason, true);
-            }
-
-            (cfg.mcp_server.clone(), auto_disabled)
-        };
 
         mcp_manager.update_permissions_and_notify(&next_mcp);
 
@@ -182,35 +254,14 @@ pub async fn mcp_apply_preset(
     let mcp_manager = Arc::clone(&state.mcp_manager);
 
     run_blocking_ipc(move || {
+        let next = match build_mcp_preset_permissions(&preset_id) {
+            Ok(perms) => perms,
+            Err(env) => return env,
+        };
         let next_mcp = {
             let Ok(mut cfg) = settings.lock() else {
                 return IpcEnvelope::err("STORAGE_IO_ERROR", "Settings lock poisoned", false);
             };
-
-            let mut next = McpPermissionSet::default();
-            match preset_id.as_str() {
-                "read_only" => {
-                    next.read_clipboard = true;
-                    next.read_files_shelf = true;
-                    next.read_calendar_todo_notes = true;
-                    next.dev_ports_telemetry = true;
-                }
-                "productivity" => {
-                    next.read_clipboard = true;
-                    next.read_files_shelf = true;
-                    next.read_calendar_todo_notes = true;
-                    next.dev_ports_telemetry = true;
-                    next.control_timers_awake = true;
-                    next.show_notch_alerts = true;
-                    next.control_media_audio = true;
-                    next.create_items = true;
-                }
-                "revoke_all" => {}
-                _ => {
-                    return IpcEnvelope::err("INVALID_PAYLOAD", "Preset MCP desconocido", true);
-                }
-            }
-            next.enforce_invariants();
             cfg.mcp_server.permissions = next;
             if let Err(e) = save_settings_to(&paths, &cfg) {
                 return IpcEnvelope::err("STORAGE_IO_ERROR", e, true);
@@ -432,6 +483,78 @@ mod tests {
         assert!(obj["blockedReason"].is_null());
         assert_eq!(obj["autoDisabled"], serde_json::json!(["delete_clear_items"]));
         assert_eq!(obj["visibleTools"], serde_json::json!(["shelf_list"]));
+    }
+
+    #[test]
+    fn mcp_config_patch_permission_toggle_and_presets_enforce_invariants() {
+        let dir = std::env::temp_dir().join(format!(
+            "luixiang-ipc-mcp-cmds-{}-{}",
+            std::process::id(),
+            unix_timestamp_ms()
+        ));
+        let _ = std::fs::create_dir_all(&dir);
+        let paths = StoragePaths::in_directory(&dir);
+        let settings = Mutex::new(AppPersistedSettings::default());
+
+        let blocked =
+            apply_mcp_permission_toggle(&settings, &paths, McpPermissionId::DeleteClearItems)
+                .unwrap_err();
+        assert!(!blocked.ok);
+        assert_eq!(
+            blocked.error.as_ref().map(|e| e.code.as_str()),
+            Some("MCP_PERMISSION_DEPENDENCY_BLOCKED")
+        );
+
+        let (cfg1, auto1) =
+            apply_mcp_permission_toggle(&settings, &paths, McpPermissionId::ReadClipboard)
+                .expect("enable read_clipboard");
+        assert!(cfg1.permissions.read_clipboard);
+        assert!(auto1.is_empty());
+
+        let (cfg2, _) =
+            apply_mcp_permission_toggle(&settings, &paths, McpPermissionId::DeleteClearItems)
+                .expect("enable delete");
+        assert!(cfg2.permissions.delete_clear_items);
+
+        let (cfg3, auto3) =
+            apply_mcp_permission_toggle(&settings, &paths, McpPermissionId::ReadClipboard)
+                .expect("disable read_clipboard");
+        assert!(!cfg3.permissions.delete_clear_items);
+        assert_eq!(auto3, vec!["delete_clear_items".to_string()]);
+
+        let ro = build_mcp_preset_permissions("read_only").expect("read_only");
+        assert!(ro.read_clipboard && ro.read_files_shelf && !ro.create_items);
+        let prod = build_mcp_preset_permissions("productivity").expect("productivity");
+        assert!(prod.create_items && prod.control_media_audio && !prod.delete_clear_items);
+        let revoked = build_mcp_preset_permissions("revoke_all").expect("revoke_all");
+        assert!(!revoked.has_any_read_permission());
+        let bad_preset = build_mcp_preset_permissions("unknown").unwrap_err();
+        assert_eq!(
+            bad_preset.error.as_ref().map(|e| e.code.as_str()),
+            Some("INVALID_PAYLOAD")
+        );
+
+        let patched = apply_mcp_config_patch(
+            &settings,
+            &paths,
+            serde_json::json!({ "enabled": true, "permissions": { "delete_clear_items": true } }),
+        )
+        .expect("patch mcp");
+        assert!(patched.enabled);
+        assert!(!patched.permissions.delete_clear_items);
+
+        let bad_patch = apply_mcp_config_patch(
+            &settings,
+            &paths,
+            serde_json::json!({ "approvalTimeoutSec": "invalid" }),
+        )
+        .unwrap_err();
+        assert_eq!(
+            bad_patch.error.as_ref().map(|e| e.code.as_str()),
+            Some("INVALID_PAYLOAD")
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
 

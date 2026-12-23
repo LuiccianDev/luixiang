@@ -132,3 +132,84 @@ pub(super) fn push_ack(out: &mut Vec<String>, ack: BridgeAck) {
         out.push(s);
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn push_ack_serializes_success_and_failure_payloads() {
+        let mut out = Vec::new();
+        push_ack(&mut out, BridgeAck::success("r-1", "shelf_push", "ok", 100));
+        push_ack(&mut out, BridgeAck::failure("r-2", "system_power", "denied", 200));
+        assert_eq!(out.len(), 2);
+
+        let v1: serde_json::Value = serde_json::from_str(&out[0]).unwrap();
+        assert_eq!(v1["ok"], true);
+        assert_eq!(v1["requestId"], "r-1");
+        assert_eq!(v1["commandType"], "shelf_push");
+
+        let v2: serde_json::Value = serde_json::from_str(&out[1]).unwrap();
+        assert_eq!(v2["ok"], false);
+        assert_eq!(v2["requestId"], "r-2");
+        assert_eq!(v2["commandType"], "system_power");
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn queue_critical_notch_gate_opens_prompt_and_records_resolution_audit() {
+        let dir = std::env::temp_dir().join(format!(
+            "luixiang-bridge-gate-unit-{}-{}",
+            std::process::id(),
+            unix_timestamp_ms()
+        ));
+        let _ = std::fs::create_dir_all(&dir);
+        let (deps, events) = super::super::tests::make_test_deps(&dir, "tok-gate");
+
+        let _ = queue_critical_notch_gate(
+            &deps,
+            "Pixel-9",
+            "req-pwr-1",
+            "system_power",
+            "Suspend PC requested".to_string(),
+        );
+
+        let prompt = deps
+            .approval
+            .current_prompt()
+            .expect("critical gate prompt must be active immediately");
+        assert_eq!(prompt.request_id, "ab-req-pwr-1");
+        assert_eq!(prompt.channel, CommandChannel::Android);
+        assert!(prompt.title.contains("system_power"));
+
+        // Resolve as Denied from Notch
+        let outcome = deps
+            .approval
+            .resolve(
+                "ab-req-pwr-1",
+                ApprovalState::Denied,
+                None,
+                ResolutionSource::Notch,
+            )
+            .expect("resolve gate");
+        assert_eq!(outcome.state, ApprovalState::Denied);
+
+        // Wait briefly for the spawned timer task to record the final audit row
+        for _ in 0..40 {
+            let rows = deps.db.lock().unwrap().list_audit("android", "all", 20).unwrap();
+            if rows.iter().any(|r| r.action == "system_power" && r.outcome == "denied") {
+                break;
+            }
+            tokio::task::yield_now().await;
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+
+        let rows = deps.db.lock().unwrap().list_audit("android", "all", 20).unwrap();
+        assert!(rows.iter().any(|r| r.action == "gate_open:system_power" && r.outcome == "ok"));
+        assert!(rows.iter().any(|r| r.action == "system_power" && r.outcome == "denied"));
+
+        let emitted = events.0.lock().unwrap().clone();
+        assert!(emitted.iter().any(|(e, _)| e == "agent:prompt_opened"));
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

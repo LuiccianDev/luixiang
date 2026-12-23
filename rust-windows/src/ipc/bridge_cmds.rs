@@ -101,6 +101,139 @@ pub async fn bridge_get_state(
     .await
 }
 
+#[cfg(test)]
+pub(super) fn apply_bridge_config_patch(
+    settings: &Mutex<AppPersistedSettings>,
+    paths: &StoragePaths,
+    patch: serde_json::Value,
+) -> Result<(PersistedAndroidBridgeConfig, String), IpcEnvelope<BridgeStateData>> {
+    let Ok(mut cfg) = settings.lock() else {
+        return Err(IpcEnvelope::err(
+            "STORAGE_IO_ERROR",
+            "Settings lock poisoned",
+            false,
+        ));
+    };
+    let Ok(mut current_val) = serde_json::to_value(&cfg.android_bridge) else {
+        return Err(IpcEnvelope::err(
+            "INVALID_PAYLOAD",
+            "Failed to serialize bridge config",
+            true,
+        ));
+    };
+    merge_json_object(&mut current_val, patch);
+    let Ok(next_bridge) = serde_json::from_value::<PersistedAndroidBridgeConfig>(current_val) else {
+        return Err(IpcEnvelope::err(
+            "INVALID_PAYLOAD",
+            "Invalid AndroidBridgeConfig patch",
+            true,
+        ));
+    };
+    cfg.android_bridge = next_bridge;
+    if let Err(e) = save_settings_to(paths, &cfg) {
+        return Err(IpcEnvelope::err("STORAGE_IO_ERROR", e, true));
+    }
+    Ok((cfg.android_bridge.clone(), cfg.shell.style.clone()))
+}
+
+#[cfg(test)]
+pub(super) fn classify_bridge_reconcile_error(err: &str) -> &'static str {
+    if err.starts_with("BRIDGE_TLS_CERT_ERROR") {
+        "BRIDGE_TLS_CERT_ERROR"
+    } else if err.starts_with("BRIDGE_BT_") {
+        "BRIDGE_BT_UNAVAILABLE"
+    } else {
+        "BRIDGE_PORT_IN_USE"
+    }
+}
+
+pub(super) fn classify_bridge_qr_error(err: &str) -> &'static str {
+    if err.starts_with("BRIDGE_TLS_CERT_ERROR") {
+        "BRIDGE_TLS_CERT_ERROR"
+    } else {
+        "INVALID_PAYLOAD"
+    }
+}
+
+pub(super) fn validate_firewall_port(
+    port: Option<u16>,
+) -> Result<u16, IpcEnvelope<BridgeFirewallStatusData>> {
+    let effective_port = port.unwrap_or(DESKDECK_DEFAULT_PORT);
+    if effective_port == 0 {
+        return Err(IpcEnvelope::err(
+            "INVALID_PAYLOAD",
+            "Puerto de firewall inválido (0).",
+            true,
+        ));
+    }
+    Ok(effective_port)
+}
+
+pub(super) fn toggle_bridge_capability_in_settings(
+    settings: &Mutex<AppPersistedSettings>,
+    paths: &StoragePaths,
+    capability_id: String,
+    enabled: bool,
+) -> Result<
+    (BTreeMap<String, bool>, PersistedAndroidBridgeConfig, String),
+    IpcEnvelope<BTreeMap<String, bool>>,
+> {
+    let Ok(mut cfg) = settings.lock() else {
+        return Err(IpcEnvelope::err(
+            "STORAGE_IO_ERROR",
+            "Settings lock poisoned",
+            false,
+        ));
+    };
+    cfg.android_bridge
+        .capabilities
+        .insert(capability_id, enabled);
+    if let Err(e) = save_settings_to(paths, &cfg) {
+        return Err(IpcEnvelope::err("STORAGE_IO_ERROR", e, true));
+    }
+    Ok((
+        cfg.android_bridge.capabilities.clone(),
+        cfg.android_bridge.clone(),
+        cfg.shell.style.clone(),
+    ))
+}
+
+#[cfg(test)]
+pub(super) fn revoke_bridge_device_in_settings(
+    settings: &Mutex<AppPersistedSettings>,
+    paths: &StoragePaths,
+    device_id: &str,
+) -> Result<(PersistedAndroidBridgeConfig, String), IpcEnvelope<PersistedAndroidBridgeConfig>> {
+    let Ok(mut cfg) = settings.lock() else {
+        return Err(IpcEnvelope::err(
+            "STORAGE_IO_ERROR",
+            "Settings lock poisoned",
+            false,
+        ));
+    };
+    cfg.android_bridge
+        .paired_devices
+        .retain(|d| d.id != device_id);
+    if let Err(e) = save_settings_to(paths, &cfg) {
+        return Err(IpcEnvelope::err("STORAGE_IO_ERROR", e, true));
+    }
+    Ok((cfg.android_bridge.clone(), cfg.shell.style.clone()))
+}
+
+pub(super) fn build_pomodoro_snapshot(
+    is_running: bool,
+    remaining_seconds: u32,
+    total_seconds: u32,
+    mode_label: String,
+) -> PomodoroStateSnapshot {
+    PomodoroStateSnapshot {
+        is_running,
+        remaining_seconds,
+        total_seconds: total_seconds.max(60),
+        mode_label,
+    }
+}
+
 #[tauri::command]
 pub async fn bridge_update_config(
     state: State<'_, AppRuntimeState>,
@@ -174,14 +307,7 @@ pub async fn bridge_rotate_qr(
     let bridge_manager = Arc::clone(&state.bridge_manager);
     run_blocking_ipc(move || match bridge_manager.rotate_qr() {
         Ok(dto) => IpcEnvelope::ok(dto),
-        Err(err) => {
-            let code = if err.starts_with("BRIDGE_TLS_CERT_ERROR") {
-                "BRIDGE_TLS_CERT_ERROR"
-            } else {
-                "INVALID_PAYLOAD"
-            };
-            IpcEnvelope::err(code, err, true)
-        }
+        Err(err) => IpcEnvelope::err(classify_bridge_qr_error(&err), err, true),
     })
     .await
 }
@@ -191,10 +317,10 @@ pub async fn bridge_firewall_status(
     port: Option<u16>,
 ) -> Result<IpcEnvelope<BridgeFirewallStatusData>, String> {
     run_blocking_ipc(move || {
-        let effective_port = port.unwrap_or(DESKDECK_DEFAULT_PORT);
-        if effective_port == 0 {
-            return IpcEnvelope::err("INVALID_PAYLOAD", "Puerto de firewall inválido (0).", true);
-        }
+        let effective_port = match validate_firewall_port(port) {
+            Ok(p) => p,
+            Err(env) => return env,
+        };
         let command_preview = format_bridge_firewall_command_preview(effective_port);
 
         #[cfg(windows)]
@@ -249,22 +375,11 @@ pub async fn bridge_toggle_capability(
     let paths = state.paths.clone();
     let bridge_manager = Arc::clone(&state.bridge_manager);
     run_blocking_ipc(move || {
-        let (caps, bridge_cfg, shell_style) = {
-            let Ok(mut cfg) = settings.lock() else {
-                return IpcEnvelope::err("STORAGE_IO_ERROR", "Settings lock poisoned", false);
+        let (caps, bridge_cfg, shell_style) =
+            match toggle_bridge_capability_in_settings(&settings, &paths, capability_id, enabled) {
+                Ok(v) => v,
+                Err(env) => return env,
             };
-            cfg.android_bridge
-                .capabilities
-                .insert(capability_id, enabled);
-            if let Err(e) = save_settings_to(&paths, &cfg) {
-                return IpcEnvelope::err("STORAGE_IO_ERROR", e, true);
-            }
-            (
-                cfg.android_bridge.capabilities.clone(),
-                cfg.android_bridge.clone(),
-                cfg.shell.style.clone(),
-            )
-        };
         let _ = bridge_manager.reconcile(&bridge_cfg, &shell_style);
         IpcEnvelope::ok(caps)
     })
@@ -308,11 +423,119 @@ pub async fn bridge_sync_pomodoro_state(
     total_seconds: u32,
     mode_label: String,
 ) -> Result<IpcEnvelope<SavedData>, String> {
-    state.bridge_manager.sync_pomodoro_state(PomodoroStateSnapshot {
+    state.bridge_manager.sync_pomodoro_state(build_pomodoro_snapshot(
         is_running,
         remaining_seconds,
-        total_seconds: total_seconds.max(60),
+        total_seconds,
         mode_label,
-    });
+    ));
     Ok(IpcEnvelope::ok(SavedData { saved: true }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::android_bridge::AndroidTransportMode;
+    use crate::storage::PairedAndroidDeviceRecord;
+
+    #[test]
+    fn error_classifiers_firewall_port_and_pomodoro_snapshot_behave_deterministically() {
+        assert_eq!(
+            classify_bridge_reconcile_error("BRIDGE_TLS_CERT_ERROR: missing key"),
+            "BRIDGE_TLS_CERT_ERROR"
+        );
+        assert_eq!(
+            classify_bridge_reconcile_error("BRIDGE_BT_NO_ADAPTER"),
+            "BRIDGE_BT_UNAVAILABLE"
+        );
+        assert_eq!(
+            classify_bridge_reconcile_error("address already in use"),
+            "BRIDGE_PORT_IN_USE"
+        );
+
+        assert_eq!(
+            classify_bridge_qr_error("BRIDGE_TLS_CERT_ERROR: expired"),
+            "BRIDGE_TLS_CERT_ERROR"
+        );
+        assert_eq!(
+            classify_bridge_qr_error("wifi mode required"),
+            "INVALID_PAYLOAD"
+        );
+
+        assert_eq!(validate_firewall_port(None).ok(), Some(DESKDECK_DEFAULT_PORT));
+        assert_eq!(validate_firewall_port(Some(9000)).ok(), Some(9000));
+        let invalid_port = validate_firewall_port(Some(0)).unwrap_err();
+        assert!(!invalid_port.ok);
+        assert_eq!(
+            invalid_port.error.as_ref().map(|e| e.code.as_str()),
+            Some("INVALID_PAYLOAD")
+        );
+
+        let snap = build_pomodoro_snapshot(true, 30, 10, "Focus".to_string());
+        assert!(snap.is_running);
+        assert_eq!(snap.remaining_seconds, 30);
+        assert_eq!(snap.total_seconds, 60);
+        assert_eq!(snap.mode_label, "Focus");
+    }
+
+    #[test]
+    fn bridge_config_patch_capability_toggle_and_device_revoke_persist_and_reject_invalid() {
+        let dir = std::env::temp_dir().join(format!(
+            "luixiang-ipc-bridge-cmds-{}-{}",
+            std::process::id(),
+            unix_timestamp_ms()
+        ));
+        let _ = std::fs::create_dir_all(&dir);
+        let paths = StoragePaths::in_directory(&dir);
+
+        let mut initial = AppPersistedSettings::default();
+        initial.android_bridge.paired_devices.push(PairedAndroidDeviceRecord {
+            id: "dev-pixel".to_string(),
+            name: "Pixel".to_string(),
+            model: "Pixel 9".to_string(),
+            transport: AndroidTransportMode::UsbAdbLoopback,
+            protocol_version: "1.2".to_string(),
+            last_seen_iso: "2026-01-01T00:00:00Z".to_string(),
+            fingerprint_prefix: Some("USB-ADB".to_string()),
+            token_hash: None,
+            token_created_at_iso: None,
+        });
+        let settings = Mutex::new(initial);
+
+        let patched = apply_bridge_config_patch(
+            &settings,
+            &paths,
+            serde_json::json!({ "enabled": true, "port": 8766 }),
+        )
+        .expect("valid bridge patch");
+        assert!(patched.0.enabled);
+        assert_eq!(patched.0.port, 8766);
+
+        let bad_patch = apply_bridge_config_patch(
+            &settings,
+            &paths,
+            serde_json::json!({ "port": "not-a-number" }),
+        )
+        .unwrap_err();
+        assert!(!bad_patch.ok);
+        assert_eq!(
+            bad_patch.error.as_ref().map(|e| e.code.as_str()),
+            Some("INVALID_PAYLOAD")
+        );
+
+        let (caps, _, _) = toggle_bridge_capability_in_settings(
+            &settings,
+            &paths,
+            "notes_sync".to_string(),
+            false,
+        )
+        .expect("toggle cap");
+        assert_eq!(caps.get("notes_sync").copied(), Some(false));
+
+        let (revoked_cfg, _) =
+            revoke_bridge_device_in_settings(&settings, &paths, "dev-pixel").expect("revoke");
+        assert!(revoked_cfg.paired_devices.is_empty());
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

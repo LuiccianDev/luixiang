@@ -286,6 +286,7 @@ impl BridgeAuthContext {
     }
 }
 
+#[derive(Debug)]
 pub(super) struct AuthorizedBridgeRequest {
     pub(super) persisted: PersistedAndroidBridgeConfig,
     pub(super) auth: BridgeAuthContext,
@@ -390,5 +391,111 @@ pub(super) async fn authorize_http_request(
             deps.record_auth_rejected_audit("DeskDeck-HTTP", audit_code, now);
             Err(guard_error_response(err))
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn auth_reject_audit_limiter_enforces_burst_suppression_and_window_rollover() {
+        let mut limiter = AuthRejectAuditLimiter::new();
+        let t0 = Instant::now();
+
+        for i in 0..AUTH_REJECT_AUDIT_BURST {
+            assert_eq!(
+                limiter.check_and_record("Unauthorized", t0 + Duration::from_millis(i as u64 * 10)),
+                Some("auth_rejected:Unauthorized".to_string())
+            );
+        }
+
+        assert_eq!(
+            limiter.check_and_record("Unauthorized", t0 + Duration::from_millis(500)),
+            None
+        );
+        assert_eq!(
+            limiter.check_and_record("Unauthorized", t0 + Duration::from_secs(1)),
+            None
+        );
+
+        assert_eq!(
+            limiter.check_and_record("BrowserOriginBlocked", t0 + Duration::from_secs(1)),
+            Some("auth_rejected:BrowserOriginBlocked".to_string())
+        );
+
+        let after_window = t0 + AUTH_REJECT_AUDIT_WINDOW + Duration::from_millis(1);
+        assert_eq!(
+            limiter.check_and_record("Unauthorized", after_window),
+            Some("auth_rejected:Unauthorized (+2 suppressed)".to_string())
+        );
+        assert_eq!(
+            limiter.check_and_record("Unauthorized", after_window + AUTH_REJECT_AUDIT_WINDOW),
+            Some("auth_rejected:Unauthorized".to_string())
+        );
+    }
+
+    #[tokio::test]
+    async fn guard_error_response_maps_all_variants_to_expected_http_status_and_code() {
+        let cases = [
+            (BridgeGuardError::BridgeDisabled, StatusCode::SERVICE_UNAVAILABLE, "BridgeDisabled"),
+            (BridgeGuardError::BrowserOriginBlocked, StatusCode::FORBIDDEN, "BrowserOriginBlocked"),
+            (BridgeGuardError::QueryTokenForbidden, StatusCode::FORBIDDEN, "QueryTokenForbidden"),
+            (BridgeGuardError::HostNotAllowed, StatusCode::FORBIDDEN, "HostNotAllowed"),
+            (BridgeGuardError::LanRequiresTls, StatusCode::FORBIDDEN, "LanRequiresTls"),
+            (BridgeGuardError::Unauthorized, StatusCode::UNAUTHORIZED, "Unauthorized"),
+            (BridgeGuardError::QrSessionExpired, StatusCode::FORBIDDEN, "QrSessionExpired"),
+        ];
+
+        for (err, expected_status, expected_code) in cases {
+            let resp = guard_error_response(err);
+            assert_eq!(resp.status(), expected_status);
+            let body_bytes = axum::body::to_bytes(resp.into_body(), 4096).await.unwrap();
+            let val: serde_json::Value = serde_json::from_slice(&body_bytes).unwrap();
+            assert_eq!(val["ok"], false);
+            assert_eq!(val["code"], expected_code);
+            assert!(!val["message"].as_str().unwrap_or("").is_empty());
+        }
+    }
+
+    #[tokio::test]
+    async fn authorize_http_request_accepts_valid_loopback_and_rejects_bad_token_or_origin() {
+        let dir = std::env::temp_dir().join(format!(
+            "luixiang-bridge-auth-unit-{}-{}",
+            std::process::id(),
+            unix_timestamp_ms()
+        ));
+        let _ = std::fs::create_dir_all(&dir);
+        let (deps, _events) = super::super::tests::make_test_deps(&dir, "tok-123");
+
+        let mut headers = HeaderMap::new();
+        headers.insert("host", "127.0.0.1:8765".parse().unwrap());
+        headers.insert("authorization", "Bearer tok-123".parse().unwrap());
+        let uri: Uri = "/api/health".parse().unwrap();
+
+        let ok = authorize_http_request(&deps, &headers, &uri, false, None).await;
+        assert!(ok.is_ok());
+
+        let mut bad_origin = headers.clone();
+        bad_origin.insert("origin", "https://evil.example".parse().unwrap());
+        let resp_origin = authorize_http_request(&deps, &bad_origin, &uri, false, None)
+            .await
+            .unwrap_err();
+        assert_eq!(resp_origin.status(), StatusCode::FORBIDDEN);
+
+        let bad_uri: Uri = "/api/health?token=tok-123".parse().unwrap();
+        let resp_query = authorize_http_request(&deps, &headers, &bad_uri, false, None)
+            .await
+            .unwrap_err();
+        assert_eq!(resp_query.status(), StatusCode::FORBIDDEN);
+
+        let mut bad_auth = headers.clone();
+        bad_auth.insert("authorization", "Bearer wrong".parse().unwrap());
+        let resp_auth = authorize_http_request(&deps, &bad_auth, &uri, false, None)
+            .await
+            .unwrap_err();
+        assert_eq!(resp_auth.status(), StatusCode::UNAUTHORIZED);
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

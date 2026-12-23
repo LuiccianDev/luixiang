@@ -17,15 +17,11 @@ pub async fn hw_get_telemetry(
     .await
 }
 
-#[tauri::command]
-pub async fn hw_set_stay_awake(
-    state: State<'_, AppRuntimeState>,
-    enabled: bool,
-    duration_minutes: Option<u32>,
-) -> Result<IpcEnvelope<bool>, String> {
-    let stay_awake_manager = state.stay_awake_manager.clone();
-    let outbound_tx = state.android_outbound_tx.clone();
-    run_blocking_ipc(move || match stay_awake_manager.set(enabled, duration_minutes) {
+pub(super) fn map_stay_awake_envelope(
+    res: Result<crate::hardware_audio::StayAwakeStateSnapshot, String>,
+    outbound_tx: &tokio::sync::broadcast::Sender<String>,
+) -> IpcEnvelope<bool> {
+    match res {
         Ok(snap) => {
             if let Ok(ws_json) = serde_json::to_string(&serde_json::json!({
                 "type": "stay_awake",
@@ -38,6 +34,84 @@ pub async fn hw_set_stay_awake(
             IpcEnvelope::ok(snap.enabled)
         }
         Err(e) => IpcEnvelope::err("STORAGE_IO_ERROR", e, true),
+    }
+}
+
+pub(super) fn map_audio_session_envelope(res: Result<(), String>) -> IpcEnvelope<SavedData> {
+    match res {
+        Ok(()) => IpcEnvelope::ok(SavedData { saved: true }),
+        Err(e) => IpcEnvelope::err("INVALID_PAYLOAD", e, true),
+    }
+}
+
+pub(super) fn map_media_command_envelope(res: Result<bool, String>) -> IpcEnvelope<bool> {
+    match res {
+        Ok(ok) => IpcEnvelope::ok(ok),
+        Err(e) => IpcEnvelope::err("INVALID_PAYLOAD", e, true),
+    }
+}
+
+#[cfg(test)]
+pub(super) fn clipboard_list_envelope(
+    db: &Mutex<LocalDatabase>,
+    limit: Option<usize>,
+) -> IpcEnvelope<Vec<StoredClipboardEntry>> {
+    let Ok(guard) = db.lock() else {
+        return IpcEnvelope::err("STORAGE_IO_ERROR", "SQLite lock poisoned", false);
+    };
+    match guard.list_clipboard(limit.unwrap_or(40)) {
+        Ok(items) => IpcEnvelope::ok(items),
+        Err(e) => IpcEnvelope::err("STORAGE_IO_ERROR", e, true),
+    }
+}
+
+#[cfg(test)]
+pub(super) fn clipboard_set_pinned_envelope(
+    db: &Mutex<LocalDatabase>,
+    entry_id: &str,
+    pinned: bool,
+) -> IpcEnvelope<SavedData> {
+    let trimmed = entry_id.trim();
+    if trimmed.is_empty() {
+        return IpcEnvelope::err("INVALID_PAYLOAD", "entryId vacío", true);
+    }
+    let Ok(guard) = db.lock() else {
+        return IpcEnvelope::err("STORAGE_IO_ERROR", "SQLite lock poisoned", false);
+    };
+    match guard.set_clipboard_pinned(trimmed, pinned) {
+        Ok(updated) => IpcEnvelope::ok(SavedData { saved: updated }),
+        Err(e) => IpcEnvelope::err("STORAGE_IO_ERROR", e, true),
+    }
+}
+
+#[cfg(test)]
+pub(super) fn clipboard_delete_envelope(
+    db: &Mutex<LocalDatabase>,
+    entry_id: &str,
+) -> IpcEnvelope<SavedData> {
+    let trimmed = entry_id.trim();
+    if trimmed.is_empty() {
+        return IpcEnvelope::err("INVALID_PAYLOAD", "entryId vacío", true);
+    }
+    let Ok(guard) = db.lock() else {
+        return IpcEnvelope::err("STORAGE_IO_ERROR", "SQLite lock poisoned", false);
+    };
+    match guard.delete_clipboard_entry(trimmed) {
+        Ok(deleted) => IpcEnvelope::ok(SavedData { saved: deleted }),
+        Err(e) => IpcEnvelope::err("STORAGE_IO_ERROR", e, true),
+    }
+}
+
+#[tauri::command]
+pub async fn hw_set_stay_awake(
+    state: State<'_, AppRuntimeState>,
+    enabled: bool,
+    duration_minutes: Option<u32>,
+) -> Result<IpcEnvelope<bool>, String> {
+    let stay_awake_manager = state.stay_awake_manager.clone();
+    let outbound_tx = state.android_outbound_tx.clone();
+    run_blocking_ipc(move || {
+        map_stay_awake_envelope(stay_awake_manager.set(enabled, duration_minutes), &outbound_tx)
     })
     .await
 }
@@ -57,12 +131,9 @@ pub async fn hw_set_audio_session(
     muted: Option<bool>,
 ) -> Result<IpcEnvelope<SavedData>, String> {
     let media_svc = state.media_service.clone();
-    run_blocking_ipc(
-        move || match media_svc.set_audio_session(&session_id, volume, muted) {
-            Ok(()) => IpcEnvelope::ok(SavedData { saved: true }),
-            Err(e) => IpcEnvelope::err("INVALID_PAYLOAD", e, true),
-        },
-    )
+    run_blocking_ipc(move || {
+        map_audio_session_envelope(media_svc.set_audio_session(&session_id, volume, muted))
+    })
     .await
 }
 
@@ -82,9 +153,8 @@ pub async fn hw_media_command(
     seek_seconds: Option<u32>,
 ) -> Result<IpcEnvelope<bool>, String> {
     let media_svc = state.media_service.clone();
-    run_blocking_ipc(move || match media_svc.send_media_command(&command, seek_seconds) {
-        Ok(ok) => IpcEnvelope::ok(ok),
-        Err(e) => IpcEnvelope::err("INVALID_PAYLOAD", e, true),
+    run_blocking_ipc(move || {
+        map_media_command_envelope(media_svc.send_media_command(&command, seek_seconds))
     })
     .await
 }
@@ -332,14 +402,105 @@ pub async fn dictation_inject_text(
     .await
 }
 
-// ============================================================================
-// Domain 7 — Bidirectional Notes, Shelf & Pomodoro Sync (`notes_*`, `shelf_*`, `bridge_sync_pomodoro_state`)
-// ============================================================================
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::time::{Duration, Instant};
+
+    #[test]
+    fn stay_awake_audio_and_media_helpers_map_success_and_error_envelopes() {
+        let (tx, mut rx) = tokio::sync::broadcast::channel(8);
+        let snap = crate::hardware_audio::StayAwakeStateSnapshot {
+            enabled: true,
+            duration_minutes: 45,
+            remaining_seconds: 2700,
+        };
+        let ok_awake = map_stay_awake_envelope(Ok(snap), &tx);
+        assert!(ok_awake.ok);
+        assert_eq!(ok_awake.data, Some(true));
+        let ws_msg = rx.try_recv().expect("stay_awake broadcast");
+        assert!(ws_msg.contains("\"type\":\"stay_awake\""));
+        assert!(ws_msg.contains("\"durationMinutes\":45"));
+
+        let err_awake = map_stay_awake_envelope(Err("driver error".to_string()), &tx);
+        assert!(!err_awake.ok);
+        assert_eq!(
+            err_awake.error.as_ref().map(|e| e.code.as_str()),
+            Some("STORAGE_IO_ERROR")
+        );
+
+        let ok_audio = map_audio_session_envelope(Ok(()));
+        assert!(ok_audio.ok);
+        assert_eq!(ok_audio.data.as_ref().map(|d| d.saved), Some(true));
+
+        let err_audio = map_audio_session_envelope(Err("unknown session".to_string()));
+        assert!(!err_audio.ok);
+        assert_eq!(
+            err_audio.error.as_ref().map(|e| e.code.as_str()),
+            Some("INVALID_PAYLOAD")
+        );
+
+        let ok_media = map_media_command_envelope(Ok(true));
+        assert!(ok_media.ok);
+        assert_eq!(ok_media.data, Some(true));
+
+        let err_media = map_media_command_envelope(Err("bad command".to_string()));
+        assert!(!err_media.ok);
+        assert_eq!(
+            err_media.error.as_ref().map(|e| e.code.as_str()),
+            Some("INVALID_PAYLOAD")
+        );
+    }
+
+    #[test]
+    fn clipboard_helpers_validate_ids_and_persist_pin_and_delete() {
+        let dir = std::env::temp_dir().join(format!(
+            "luixiang-ipc-hw-clip-{}-{}",
+            std::process::id(),
+            unix_timestamp_ms()
+        ));
+        let _ = std::fs::create_dir_all(&dir);
+        let db = Mutex::new(LocalDatabase::open(&dir.join("hw_clip.db")).expect("open db"));
+
+        let blank_pin = clipboard_set_pinned_envelope(&db, "   ", true);
+        assert!(!blank_pin.ok);
+        assert_eq!(
+            blank_pin.error.as_ref().map(|e| e.code.as_str()),
+            Some("INVALID_PAYLOAD")
+        );
+
+        let blank_del = clipboard_delete_envelope(&db, "");
+        assert!(!blank_del.ok);
+        assert_eq!(
+            blank_del.error.as_ref().map(|e| e.code.as_str()),
+            Some("INVALID_PAYLOAD")
+        );
+
+        let inserted = db
+            .lock()
+            .unwrap()
+            .insert_clipboard_if_allowed("clip-1", "text", "hello world", false, &["CF_UNICODETEXT"])
+            .expect("insert");
+        assert!(inserted);
+
+        let listed = clipboard_list_envelope(&db, Some(10));
+        assert!(listed.ok);
+        assert_eq!(listed.data.as_ref().map(|v| v.len()), Some(1));
+
+        let pinned = clipboard_set_pinned_envelope(&db, " clip-1 ", true);
+        assert!(pinned.ok);
+        assert_eq!(pinned.data.as_ref().map(|d| d.saved), Some(true));
+
+        let deleted = clipboard_delete_envelope(&db, "clip-1");
+        assert!(deleted.ok);
+        assert_eq!(deleted.data.as_ref().map(|d| d.saved), Some(true));
+
+        let listed_after = clipboard_list_envelope(&db, None);
+        assert!(listed_after.ok);
+        assert_eq!(listed_after.data.as_ref().map(|v| v.len()), Some(0));
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     struct NoopSink;
     impl RuntimeEventSink for NoopSink {

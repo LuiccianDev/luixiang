@@ -44,6 +44,85 @@ pub struct SyncHotkeysData {
     pub failed: Vec<String>,
 }
 
+pub(super) fn audit_list_in_db(
+    db: &Mutex<LocalDatabase>,
+    channel: Option<&str>,
+    outcome: Option<&str>,
+    limit: Option<usize>,
+) -> IpcEnvelope<AuditListData> {
+    let Ok(guard) = db.lock() else {
+        return IpcEnvelope::err("STORAGE_IO_ERROR", "SQLite lock poisoned", false);
+    };
+    match guard.list_audit(
+        channel.unwrap_or("all"),
+        outcome.unwrap_or("all"),
+        limit.unwrap_or(200),
+    ) {
+        Ok(entries) => IpcEnvelope::ok(AuditListData { entries }),
+        Err(e) => IpcEnvelope::err("STORAGE_IO_ERROR", e, true),
+    }
+}
+
+pub(super) fn audit_clear_in_db(db: &Mutex<LocalDatabase>) -> IpcEnvelope<ClearedData> {
+    let Ok(guard) = db.lock() else {
+        return IpcEnvelope::err("STORAGE_IO_ERROR", "SQLite lock poisoned", false);
+    };
+    match guard.clear_audit() {
+        Ok(()) => IpcEnvelope::ok(ClearedData { cleared: true }),
+        Err(e) => IpcEnvelope::err("STORAGE_IO_ERROR", e, true),
+    }
+}
+
+pub(super) fn audit_record_in_db(
+    db: &Mutex<LocalDatabase>,
+    channel: &str,
+    client: &str,
+    action: &str,
+    outcome: &str,
+) -> IpcEnvelope<StoredAuditEntry> {
+    let parsed_channel = match channel {
+        "mcp" => CommandChannel::Mcp,
+        "android" => CommandChannel::Android,
+        _ => return IpcEnvelope::err("INVALID_PAYLOAD", "Canal de auditoría inválido", true),
+    };
+    let parsed_outcome = match outcome {
+        "ok" => AuditOutcome::Ok,
+        "denied" => AuditOutcome::Denied,
+        "expired" => AuditOutcome::Expired,
+        "blocked" => AuditOutcome::Blocked,
+        _ => return IpcEnvelope::err("INVALID_PAYLOAD", "Outcome de auditoría inválido", true),
+    };
+
+    let Ok(guard) = db.lock() else {
+        return IpcEnvelope::err("STORAGE_IO_ERROR", "SQLite lock poisoned", false);
+    };
+    match guard.append_audit(parsed_channel, client, action, parsed_outcome) {
+        Ok(entry) => IpcEnvelope::ok(entry),
+        Err(e) => IpcEnvelope::err("STORAGE_IO_ERROR", e, true),
+    }
+}
+
+pub(super) fn validate_settings_relay(
+    target: &str,
+    event_name: &str,
+) -> Result<(), IpcEnvelope<SavedData>> {
+    if !matches!(target, "main" | "settings") {
+        return Err(IpcEnvelope::err(
+            "INVALID_TARGET",
+            "Unsupported relay target",
+            true,
+        ));
+    }
+    if !event_name.starts_with("settings:") {
+        return Err(IpcEnvelope::err(
+            "INVALID_EVENT",
+            "Unsupported relay event",
+            true,
+        ));
+    }
+    Ok(())
+}
+
 #[tauri::command]
 pub async fn audit_list(
     state: State<'_, AppRuntimeState>,
@@ -53,17 +132,7 @@ pub async fn audit_list(
 ) -> Result<IpcEnvelope<AuditListData>, String> {
     let db = Arc::clone(&state.db);
     run_blocking_ipc(move || {
-        let Ok(guard) = db.lock() else {
-            return IpcEnvelope::err("STORAGE_IO_ERROR", "SQLite lock poisoned", false);
-        };
-        match guard.list_audit(
-            channel.as_deref().unwrap_or("all"),
-            outcome.as_deref().unwrap_or("all"),
-            limit.unwrap_or(200),
-        ) {
-            Ok(entries) => IpcEnvelope::ok(AuditListData { entries }),
-            Err(e) => IpcEnvelope::err("STORAGE_IO_ERROR", e, true),
-        }
+        audit_list_in_db(&db, channel.as_deref(), outcome.as_deref(), limit)
     })
     .await
 }
@@ -73,16 +142,7 @@ pub async fn audit_clear(
     state: State<'_, AppRuntimeState>,
 ) -> Result<IpcEnvelope<ClearedData>, String> {
     let db = Arc::clone(&state.db);
-    run_blocking_ipc(move || {
-        let Ok(guard) = db.lock() else {
-            return IpcEnvelope::err("STORAGE_IO_ERROR", "SQLite lock poisoned", false);
-        };
-        match guard.clear_audit() {
-            Ok(()) => IpcEnvelope::ok(ClearedData { cleared: true }),
-            Err(e) => IpcEnvelope::err("STORAGE_IO_ERROR", e, true),
-        }
-    })
-    .await
+    run_blocking_ipc(move || audit_clear_in_db(&db)).await
 }
 
 #[tauri::command]
@@ -96,29 +156,11 @@ pub async fn audit_record(
 ) -> Result<IpcEnvelope<StoredAuditEntry>, String> {
     let db = Arc::clone(&state.db);
     run_blocking_ipc(move || {
-        let parsed_channel = match channel.as_str() {
-            "mcp" => CommandChannel::Mcp,
-            "android" => CommandChannel::Android,
-            _ => return IpcEnvelope::err("INVALID_PAYLOAD", "Canal de auditoría inválido", true),
-        };
-        let parsed_outcome = match outcome.as_str() {
-            "ok" => AuditOutcome::Ok,
-            "denied" => AuditOutcome::Denied,
-            "expired" => AuditOutcome::Expired,
-            "blocked" => AuditOutcome::Blocked,
-            _ => return IpcEnvelope::err("INVALID_PAYLOAD", "Outcome de auditoría inválido", true),
-        };
-
-        let Ok(guard) = db.lock() else {
-            return IpcEnvelope::err("STORAGE_IO_ERROR", "SQLite lock poisoned", false);
-        };
-        match guard.append_audit(parsed_channel, &client, &action, parsed_outcome) {
-            Ok(entry) => {
-                let _ = app.emit("audit:entry_appended", serde_json::json!({ "entry": entry }));
-                IpcEnvelope::ok(entry)
-            }
-            Err(e) => IpcEnvelope::err("STORAGE_IO_ERROR", e, true),
+        let env = audit_record_in_db(&db, &channel, &client, &action, &outcome);
+        if let Some(ref entry) = env.data {
+            let _ = app.emit("audit:entry_appended", serde_json::json!({ "entry": entry }));
         }
+        env
     })
     .await
 }
@@ -681,11 +723,8 @@ pub async fn window_settings_relay(
     payload: serde_json::Value,
 ) -> Result<IpcEnvelope<SavedData>, String> {
     use tauri::Manager;
-    if !matches!(target.as_str(), "main" | "settings") {
-        return Ok(IpcEnvelope::err("INVALID_TARGET", "Unsupported relay target", true));
-    }
-    if !event_name.starts_with("settings:") {
-        return Ok(IpcEnvelope::err("INVALID_EVENT", "Unsupported relay event", true));
+    if let Err(env) = validate_settings_relay(&target, &event_name) {
+        return Ok(env);
     }
     if target == "settings" && app.get_webview_window("settings").is_none() {
         return Ok(IpcEnvelope::ok(SavedData { saved: false }));
@@ -694,15 +733,74 @@ pub async fn window_settings_relay(
     Ok(IpcEnvelope::ok(SavedData { saved: true }))
 }
 
-// ============================================================================
-// Domain 6 — Live Windows Hardware (Telemetry, Stay Awake, WASAPI, GSMTC, Clipboard)
-// ============================================================================
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::sync::atomic::AtomicUsize;
     use std::sync::Barrier;
+
+    #[test]
+    fn audit_helpers_validate_channel_and_outcome_and_roundtrip_db() {
+        let dir = std::env::temp_dir().join(format!(
+            "luixiang-ipc-win-audit-{}-{}",
+            std::process::id(),
+            unix_timestamp_ms()
+        ));
+        let _ = std::fs::create_dir_all(&dir);
+        let db = Mutex::new(LocalDatabase::open(&dir.join("audit.db")).expect("open db"));
+
+        let bad_channel = audit_record_in_db(&db, "unknown", "client", "act", "ok");
+        assert!(!bad_channel.ok);
+        assert_eq!(
+            bad_channel.error.as_ref().map(|e| e.code.as_str()),
+            Some("INVALID_PAYLOAD")
+        );
+
+        let bad_outcome = audit_record_in_db(&db, "mcp", "client", "act", "weird");
+        assert!(!bad_outcome.ok);
+        assert_eq!(
+            bad_outcome.error.as_ref().map(|e| e.code.as_str()),
+            Some("INVALID_PAYLOAD")
+        );
+
+        let rec = audit_record_in_db(&db, "mcp", "Claude", "shelf_list", "ok");
+        assert!(rec.ok);
+        assert_eq!(rec.data.as_ref().map(|e| e.action.as_str()), Some("shelf_list"));
+
+        let listed = audit_list_in_db(&db, Some("mcp"), Some("ok"), Some(10));
+        assert!(listed.ok);
+        assert_eq!(listed.data.as_ref().map(|d| d.entries.len()), Some(1));
+
+        let cleared = audit_clear_in_db(&db);
+        assert!(cleared.ok);
+        assert_eq!(cleared.data.as_ref().map(|d| d.cleared), Some(true));
+
+        let empty = audit_list_in_db(&db, None, None, None);
+        assert!(empty.ok);
+        assert_eq!(empty.data.as_ref().map(|d| d.entries.len()), Some(0));
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn validate_settings_relay_accepts_main_and_settings_and_rejects_invalid() {
+        assert!(validate_settings_relay("main", "settings:updated").is_ok());
+        assert!(validate_settings_relay("settings", "settings:tab").is_ok());
+
+        let bad_target = validate_settings_relay("popup", "settings:updated").unwrap_err();
+        assert!(!bad_target.ok);
+        assert_eq!(
+            bad_target.error.as_ref().map(|e| e.code.as_str()),
+            Some("INVALID_TARGET")
+        );
+
+        let bad_event = validate_settings_relay("main", "evil:event").unwrap_err();
+        assert!(!bad_event.ok);
+        assert_eq!(
+            bad_event.error.as_ref().map(|e| e.code.as_str()),
+            Some("INVALID_EVENT")
+        );
+    }
 
     fn temp_storage_paths(tag: &str) -> (std::path::PathBuf, StoragePaths) {
         let dir = std::env::temp_dir().join(format!(

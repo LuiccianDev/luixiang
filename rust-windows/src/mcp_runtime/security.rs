@@ -746,3 +746,72 @@ pub fn verify_pipe_server_identity_for_helper(
     )
 }
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn build_user_sid_sddl_formats_valid_sid_and_falls_back_to_owner_rights() {
+        assert_eq!(
+            build_user_sid_sddl("S-1-5-21-100-200-300-1001"),
+            "D:P(A;;GA;;;S-1-5-21-100-200-300-1001)"
+        );
+        assert_eq!(
+            build_user_sid_sddl("  S-1-5-18  "),
+            "D:P(A;;GA;;;S-1-5-18)"
+        );
+        assert_eq!(build_user_sid_sddl(""), "D:P(A;;GA;;;OW)");
+        assert_eq!(build_user_sid_sddl("local-user"), "D:P(A;;GA;;;OW)");
+        assert_eq!(build_user_sid_sddl("S-2-0-0"), "D:P(A;;GA;;;OW)");
+    }
+
+    #[test]
+    fn helper_exe_detection_and_pending_approval_from_peer_preserve_security_flags() {
+        assert!(has_luixiang_helper_basename(
+            r"C:\Apps\Luixiang\luixiang-mcp.exe"
+        ));
+        assert!(has_luixiang_helper_basename("/usr/local/bin/LUIXIANG-MCP"));
+        assert!(!has_luixiang_helper_basename(
+            r"C:\Apps\Luixiang\luixiang.exe"
+        ));
+        // Untrusted / non-co-located paths must fail closed in is_luixiang_helper_exe.
+        assert!(!is_luixiang_helper_exe(
+            r"C:\Apps\Luixiang\luixiang-mcp.exe"
+        ));
+        assert!(!is_luixiang_helper_exe("/usr/local/bin/LUIXIANG-MCP"));
+        assert!(!is_luixiang_helper_exe(r"C:\Apps\Luixiang\luixiang.exe"));
+
+        let default_peer = PeerProcessInfo::default();
+        assert_eq!(default_peer.client_pid, 0);
+        assert!(!default_peer.signer_verified);
+        assert!(!default_peer.is_script_runner);
+
+        let verified_peer = PeerProcessInfo {
+            client_pid: 777,
+            client_executable: r"C:\Apps\Cursor\Cursor.exe".to_string(),
+            is_script_runner: false,
+            signer_verified: true,
+        };
+        let prompt = build_pending_approval_from_peer(
+            "req-sec-1",
+            "Cursor",
+            "MCP Tool",
+            "Read clipboard",
+            Some("clipboard_recent(limit)".to_string()),
+            90,
+            true,
+            &verified_peer,
+        );
+        assert_eq!(prompt.request_id, "req-sec-1");
+        assert_eq!(prompt.client_name, "Cursor");
+        assert!(prompt.signer_verified);
+        assert!(!prompt.is_script_runner);
+        assert!(prompt.mirrored_to_android);
+        assert_eq!(prompt.remaining_secs, 90);
+        assert_eq!(
+            prompt.command_preview.as_deref(),
+            Some("clipboard_recent(limit)")
+        );
+    }
+}
+

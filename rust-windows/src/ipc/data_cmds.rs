@@ -17,6 +17,119 @@ pub async fn notes_list(
     .await
 }
 
+pub(super) fn upsert_note_in_db(
+    db: &Mutex<LocalDatabase>,
+    note_id: &str,
+    title: &str,
+    body: &str,
+    pinned: bool,
+) -> IpcEnvelope<Vec<StoredNote>> {
+    let id = if note_id.trim().is_empty() {
+        format!("note-{}", unix_timestamp_ms())
+    } else {
+        note_id.trim().to_string()
+    };
+    let note = StoredNote {
+        note_id: id,
+        title: title.trim().to_string(),
+        body: body.trim().to_string(),
+        pinned,
+        updated_at_ms: unix_timestamp_ms(),
+    };
+    let Ok(guard) = db.lock() else {
+        return IpcEnvelope::err("STORAGE_IO_ERROR", "SQLite lock poisoned", false);
+    };
+    if let Err(e) = guard.upsert_note(&note) {
+        return IpcEnvelope::err("STORAGE_IO_ERROR", e, true);
+    }
+    match guard.list_notes() {
+        Ok(notes) => IpcEnvelope::ok(notes),
+        Err(e) => IpcEnvelope::err("STORAGE_IO_ERROR", e, true),
+    }
+}
+
+pub(super) fn upsert_todo_in_db(
+    db: &Mutex<LocalDatabase>,
+    todo_id: Option<&str>,
+    text: &str,
+    done: bool,
+) -> IpcEnvelope<StoredTodo> {
+    let clean_text = text.trim().to_string();
+    if clean_text.is_empty() {
+        return IpcEnvelope::err(
+            "INVALID_PAYLOAD",
+            "El texto de la tarea no puede estar vacío",
+            true,
+        );
+    }
+    let id = todo_id
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .unwrap_or_else(|| {
+            let seq = TODO_SEQ.fetch_add(1, Ordering::Relaxed);
+            format!("todo-{}-{seq}", unix_timestamp_ms())
+        });
+    let candidate = StoredTodo {
+        todo_id: id.clone(),
+        text: clean_text,
+        done,
+        created_at_ms: unix_timestamp_ms(),
+    };
+    let Ok(guard) = db.lock() else {
+        return IpcEnvelope::err("STORAGE_IO_ERROR", "SQLite lock poisoned", false);
+    };
+    if let Err(e) = guard.upsert_todo(&candidate) {
+        return IpcEnvelope::err("STORAGE_IO_ERROR", e, true);
+    }
+    match guard.get_todo(&id) {
+        Ok(Some(saved)) => IpcEnvelope::ok(saved),
+        Ok(None) => IpcEnvelope::ok(candidate),
+        Err(e) => IpcEnvelope::err("STORAGE_IO_ERROR", e, true),
+    }
+}
+
+pub(super) fn delete_todo_in_db(
+    db: &Mutex<LocalDatabase>,
+    todo_id: &str,
+) -> IpcEnvelope<SavedData> {
+    let trimmed = todo_id.trim();
+    if trimmed.is_empty() {
+        return IpcEnvelope::err("INVALID_PAYLOAD", "todoId vacío", true);
+    }
+    let Ok(guard) = db.lock() else {
+        return IpcEnvelope::err("STORAGE_IO_ERROR", "SQLite lock poisoned", false);
+    };
+    match guard.delete_todo(trimmed) {
+        Ok(deleted) => IpcEnvelope::ok(SavedData { saved: deleted }),
+        Err(e) => IpcEnvelope::err("STORAGE_IO_ERROR", e, true),
+    }
+}
+
+pub(super) fn add_hydration_in_db(
+    db: &Mutex<LocalDatabase>,
+    amount_ml: u32,
+    hour_slot: Option<&str>,
+    goal_ml: Option<u32>,
+) -> IpcEnvelope<StoredHydrationDay> {
+    if amount_ml == 0 {
+        return IpcEnvelope::err("INVALID_PAYLOAD", "amount_ml debe ser mayor que 0", true);
+    }
+    let today = local_date_key_today();
+    let slot = hour_slot
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .unwrap_or_else(local_hour_slot_now);
+    let Ok(guard) = db.lock() else {
+        return IpcEnvelope::err("STORAGE_IO_ERROR", "SQLite lock poisoned", false);
+    };
+    match guard.add_hydration(&today, &slot, amount_ml, goal_ml) {
+        Ok(day) => IpcEnvelope::ok(day),
+        Err(e) => IpcEnvelope::err("STORAGE_IO_ERROR", e, true),
+    }
+}
+
 #[tauri::command]
 pub async fn notes_upsert(
     state: State<'_, AppRuntimeState>,
@@ -28,36 +141,16 @@ pub async fn notes_upsert(
     let db = Arc::clone(&state.db);
     let outbound_tx = state.android_outbound_tx.clone();
     run_blocking_ipc(move || {
-        let id = if note_id.trim().is_empty() {
-            format!("note-{}", unix_timestamp_ms())
-        } else {
-            note_id.trim().to_string()
-        };
-        let note = StoredNote {
-            note_id: id,
-            title: title.trim().to_string(),
-            body: body.trim().to_string(),
-            pinned,
-            updated_at_ms: unix_timestamp_ms(),
-        };
-        let Ok(guard) = db.lock() else {
-            return IpcEnvelope::err("STORAGE_IO_ERROR", "SQLite lock poisoned", false);
-        };
-        if let Err(e) = guard.upsert_note(&note) {
-            return IpcEnvelope::err("STORAGE_IO_ERROR", e, true);
-        }
-        match guard.list_notes() {
-            Ok(notes) => {
-                if let Ok(sync_json) = serde_json::to_string(&serde_json::json!({
-                    "type": "notes_sync",
-                    "notes": notes,
-                })) {
-                    let _ = outbound_tx.send(sync_json);
-                }
-                IpcEnvelope::ok(notes)
+        let env = upsert_note_in_db(&db, &note_id, &title, &body, pinned);
+        if let Some(ref notes) = env.data {
+            if let Ok(sync_json) = serde_json::to_string(&serde_json::json!({
+                "type": "notes_sync",
+                "notes": notes,
+            })) {
+                let _ = outbound_tx.send(sync_json);
             }
-            Err(e) => IpcEnvelope::err("STORAGE_IO_ERROR", e, true),
         }
+        env
     })
     .await
 }
@@ -190,39 +283,7 @@ pub async fn todos_upsert(
     done: bool,
 ) -> Result<IpcEnvelope<StoredTodo>, String> {
     let db = Arc::clone(&state.db);
-    run_blocking_ipc(move || {
-        let clean_text = text.trim().to_string();
-        if clean_text.is_empty() {
-            return IpcEnvelope::err("INVALID_PAYLOAD", "El texto de la tarea no puede estar vacío", true);
-        }
-        let id = todo_id
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(str::to_string)
-            .unwrap_or_else(|| {
-                let seq = TODO_SEQ.fetch_add(1, Ordering::Relaxed);
-                format!("todo-{}-{seq}", unix_timestamp_ms())
-            });
-        let candidate = StoredTodo {
-            todo_id: id.clone(),
-            text: clean_text,
-            done,
-            created_at_ms: unix_timestamp_ms(),
-        };
-        let Ok(guard) = db.lock() else {
-            return IpcEnvelope::err("STORAGE_IO_ERROR", "SQLite lock poisoned", false);
-        };
-        if let Err(e) = guard.upsert_todo(&candidate) {
-            return IpcEnvelope::err("STORAGE_IO_ERROR", e, true);
-        }
-        match guard.get_todo(&id) {
-            Ok(Some(saved)) => IpcEnvelope::ok(saved),
-            Ok(None) => IpcEnvelope::ok(candidate),
-            Err(e) => IpcEnvelope::err("STORAGE_IO_ERROR", e, true),
-        }
-    })
-    .await
+    run_blocking_ipc(move || upsert_todo_in_db(&db, todo_id.as_deref(), &text, done)).await
 }
 
 #[tauri::command]
@@ -231,20 +292,7 @@ pub async fn todos_delete(
     todo_id: String,
 ) -> Result<IpcEnvelope<SavedData>, String> {
     let db = Arc::clone(&state.db);
-    run_blocking_ipc(move || {
-        let trimmed = todo_id.trim();
-        if trimmed.is_empty() {
-            return IpcEnvelope::err("INVALID_PAYLOAD", "todoId vacío", true);
-        }
-        let Ok(guard) = db.lock() else {
-            return IpcEnvelope::err("STORAGE_IO_ERROR", "SQLite lock poisoned", false);
-        };
-        match guard.delete_todo(trimmed) {
-            Ok(deleted) => IpcEnvelope::ok(SavedData { saved: deleted }),
-            Err(e) => IpcEnvelope::err("STORAGE_IO_ERROR", e, true),
-        }
-    })
-    .await
+    run_blocking_ipc(move || delete_todo_in_db(&db, &todo_id)).await
 }
 
 #[tauri::command]
@@ -273,26 +321,8 @@ pub async fn water_add(
     goal_ml: Option<u32>,
 ) -> Result<IpcEnvelope<StoredHydrationDay>, String> {
     let db = Arc::clone(&state.db);
-    run_blocking_ipc(move || {
-        if amount_ml == 0 {
-            return IpcEnvelope::err("INVALID_PAYLOAD", "amount_ml debe ser mayor que 0", true);
-        }
-        let today = local_date_key_today();
-        let slot = hour_slot
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(str::to_string)
-            .unwrap_or_else(local_hour_slot_now);
-        let Ok(guard) = db.lock() else {
-            return IpcEnvelope::err("STORAGE_IO_ERROR", "SQLite lock poisoned", false);
-        };
-        match guard.add_hydration(&today, &slot, amount_ml, goal_ml) {
-            Ok(day) => IpcEnvelope::ok(day),
-            Err(e) => IpcEnvelope::err("STORAGE_IO_ERROR", e, true),
-        }
-    })
-    .await
+    run_blocking_ipc(move || add_hydration_in_db(&db, amount_ml, hour_slot.as_deref(), goal_ml))
+        .await
 }
 
 #[tauri::command]
@@ -630,4 +660,64 @@ pub async fn notifications_open_target(
         }
     })
     .await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn notes_todos_and_hydration_helpers_validate_inputs_and_persist_envelopes() {
+        let dir = std::env::temp_dir().join(format!(
+            "luixiang-ipc-data-cmds-{}-{}",
+            std::process::id(),
+            unix_timestamp_ms()
+        ));
+        let _ = std::fs::create_dir_all(&dir);
+        let db = Mutex::new(LocalDatabase::open(&dir.join("data_cmds.db")).expect("open db"));
+
+        let note_env = upsert_note_in_db(&db, "  ", " Title ", " Body ", true);
+        assert!(note_env.ok);
+        let notes = note_env.data.expect("notes data");
+        assert_eq!(notes.len(), 1);
+        assert_eq!(notes[0].title, "Title");
+        assert_eq!(notes[0].body, "Body");
+        assert!(notes[0].pinned);
+
+        let empty_todo = upsert_todo_in_db(&db, None, "   ", false);
+        assert!(!empty_todo.ok);
+        assert_eq!(
+            empty_todo.error.as_ref().map(|e| e.code.as_str()),
+            Some("INVALID_PAYLOAD")
+        );
+
+        let saved_todo = upsert_todo_in_db(&db, None, " Ship tests ", false);
+        assert!(saved_todo.ok);
+        let todo_id = saved_todo.data.as_ref().unwrap().todo_id.clone();
+        assert_eq!(saved_todo.data.as_ref().unwrap().text, "Ship tests");
+
+        let empty_del = delete_todo_in_db(&db, " ");
+        assert!(!empty_del.ok);
+        assert_eq!(
+            empty_del.error.as_ref().map(|e| e.code.as_str()),
+            Some("INVALID_PAYLOAD")
+        );
+
+        let ok_del = delete_todo_in_db(&db, &todo_id);
+        assert!(ok_del.ok);
+        assert_eq!(ok_del.data.as_ref().map(|d| d.saved), Some(true));
+
+        let zero_water = add_hydration_in_db(&db, 0, Some("10:00"), Some(2000));
+        assert!(!zero_water.ok);
+        assert_eq!(
+            zero_water.error.as_ref().map(|e| e.code.as_str()),
+            Some("INVALID_PAYLOAD")
+        );
+
+        let ok_water = add_hydration_in_db(&db, 350, Some("10:00"), Some(2000));
+        assert!(ok_water.ok);
+        assert_eq!(ok_water.data.as_ref().map(|d| d.total_ml), Some(350));
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

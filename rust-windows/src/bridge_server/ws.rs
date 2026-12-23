@@ -292,3 +292,129 @@ async fn handle_ws_connection(
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axum::body::Body;
+    use axum::http::Request;
+
+    #[test]
+    fn ws_client_session_state_allows_requires_v12_negotiated_and_enabled_capability() {
+        let mut cfg = PersistedAndroidBridgeConfig::default();
+        cfg.capabilities.insert("media_lyrics".to_string(), true);
+
+        let mut session = WsClientSessionState::new(1, &BridgeAuthContext::BootstrapToken);
+        assert!(!session.allows(&cfg, "media_lyrics"));
+
+        session.negotiated_caps.insert("media_lyrics".to_string());
+        assert!(!session.allows(&cfg, "media_lyrics"), "Requires protocol_v12");
+
+        session.protocol_v12 = true;
+        assert!(session.allows(&cfg, "media_lyrics"));
+
+        cfg.capabilities.insert("media_lyrics".to_string(), false);
+        assert!(
+            !session.allows(&cfg, "media_lyrics"),
+            "Host config toggle off must immediately disallow capability"
+        );
+    }
+
+    #[tokio::test]
+    async fn ws_upgrade_requires_upgrade_and_authorizes_ws_uri_without_origin() {
+        let dir = std::env::temp_dir().join(format!(
+            "luixiang-bridge-ws-auth-{}-{}",
+            std::process::id(),
+            unix_timestamp_ms()
+        ));
+        let _ = std::fs::create_dir_all(&dir);
+        let (deps, _events) = super::super::tests::make_test_deps(&dir, "ws-secret");
+        let app = build_bridge_router(deps.clone());
+
+        // Without WebSocket upgrade headers, Axum's WebSocketUpgrade extractor rejects with 400
+        let non_upgrade = app
+            .oneshot(
+                Request::builder()
+                    .uri("/ws")
+                    .header("host", "127.0.0.1:8765")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(non_upgrade.status(), StatusCode::BAD_REQUEST);
+
+        // Verify /ws authorization directly: missing token -> 401, Origin header -> 403, valid Bearer -> Ok
+        let ws_uri: Uri = "/ws".parse().unwrap();
+        let mut unauth_headers = HeaderMap::new();
+        unauth_headers.insert("host", "127.0.0.1:8765".parse().unwrap());
+        let unauth_resp = authorize_http_request(&deps, &unauth_headers, &ws_uri, false, None)
+            .await
+            .unwrap_err();
+        assert_eq!(unauth_resp.status(), StatusCode::UNAUTHORIZED);
+
+        let mut origin_headers = HeaderMap::new();
+        origin_headers.insert("host", "127.0.0.1:8765".parse().unwrap());
+        origin_headers.insert("origin", "https://attacker.example".parse().unwrap());
+        origin_headers.insert("authorization", "Bearer ws-secret".parse().unwrap());
+        let origin_resp = authorize_http_request(&deps, &origin_headers, &ws_uri, false, None)
+            .await
+            .unwrap_err();
+        assert_eq!(origin_resp.status(), StatusCode::FORBIDDEN);
+
+        let mut valid_headers = HeaderMap::new();
+        valid_headers.insert("host", "127.0.0.1:8765".parse().unwrap());
+        valid_headers.insert("authorization", "Bearer ws-secret".parse().unwrap());
+        assert!(authorize_http_request(&deps, &valid_headers, &ws_uri, false, None)
+            .await
+            .is_ok());
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn collect_live_tick_frames_respects_active_clients_and_deduplicates_state() {
+        let dir = std::env::temp_dir().join(format!(
+            "luixiang-bridge-ws-tick-{}-{}",
+            std::process::id(),
+            unix_timestamp_ms()
+        ));
+        let _ = std::fs::create_dir_all(&dir);
+        let (deps, _events) = super::super::tests::make_test_deps(&dir, "ws-tick");
+
+        {
+            let mut cfg = deps.config.write().await;
+            cfg.capabilities.insert("media_lyrics".to_string(), true);
+            cfg.capabilities.insert("audio_mixer".to_string(), true);
+            cfg.capabilities.insert("stay_awake_pomodoro".to_string(), true);
+            cfg.capabilities.insert("system_stats".to_string(), false);
+        }
+
+        let mut session = WsClientSessionState::new(1, &BridgeAuthContext::BootstrapToken);
+        session.protocol_v12 = true;
+        session.hello_negotiated = true;
+        session.negotiated_caps.insert("media_lyrics".to_string());
+        session.negotiated_caps.insert("audio_mixer".to_string());
+        session
+            .negotiated_caps
+            .insert("stay_awake_pomodoro".to_string());
+
+        // Zero active clients -> no frames emitted
+        assert!(collect_live_tick_frames(&deps, &mut session).await.is_empty());
+
+        // One active client -> first tick emits media and stay_awake frames (audio omitted when no sessions)
+        deps.active_clients.store(1, Ordering::Release);
+        let first = collect_live_tick_frames(&deps, &mut session).await;
+        assert!(first.iter().any(|f| f.contains("\"type\":\"media\"")));
+        assert!(first.iter().any(|f| f.contains("\"type\":\"stay_awake\"")));
+
+        // Second tick with unchanged state deduplicates all frames
+        let second = collect_live_tick_frames(&deps, &mut session).await;
+        assert!(
+            second.is_empty(),
+            "Unchanged media/audio/stay_awake snapshots should be deduplicated"
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

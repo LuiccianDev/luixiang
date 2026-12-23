@@ -1,8 +1,9 @@
     use super::*;
     use std::path::PathBuf;
+    #[cfg(windows)]
     use tokio::net::windows::named_pipe::ClientOptions;
 
-    struct CaptureEvents(Mutex<Vec<(String, serde_json::Value)>>);
+    pub(super) struct CaptureEvents(pub(super) Mutex<Vec<(String, serde_json::Value)>>);
 
     impl RuntimeEventSink for CaptureEvents {
         fn emit_json(&self, event: &str, payload: serde_json::Value) {
@@ -14,22 +15,22 @@
 
     static TEST_PIPE_SEQ: AtomicU64 = AtomicU64::new(1);
 
-    fn make_mcp_test_env(
+    pub(super) fn make_isolated_mcp_deps(
         tag: &str,
         enabled: bool,
     ) -> (
         PathBuf,
-        McpServerManager,
+        McpRuntimeDeps,
         Arc<CaptureEvents>,
         Arc<ApprovalCoordinator>,
         Arc<Mutex<LocalDatabase>>,
         broadcast::Sender<String>,
     ) {
         let dir = std::env::temp_dir().join(format!(
-            "luixiang-mcp-rt-{}-{}-{}",
+            "luixiang-mcp-unit-{}-{}-{}",
             tag,
             std::process::id(),
-            unix_timestamp_ms()
+            TEST_PIPE_SEQ.fetch_add(1, Ordering::Relaxed)
         ));
         let _ = std::fs::create_dir_all(&dir);
         let paths = StoragePaths::in_directory(&dir);
@@ -74,10 +75,27 @@
             pipe_path_override: Some(pipe_name),
         };
 
+        (dir, deps, events, approval, db, android_tx)
+    }
+
+    #[cfg(windows)]
+    fn make_mcp_test_env(
+        tag: &str,
+        enabled: bool,
+    ) -> (
+        PathBuf,
+        McpServerManager,
+        Arc<CaptureEvents>,
+        Arc<ApprovalCoordinator>,
+        Arc<Mutex<LocalDatabase>>,
+        broadcast::Sender<String>,
+    ) {
+        let (dir, deps, events, approval, db, android_tx) = make_isolated_mcp_deps(tag, enabled);
         let mgr = McpServerManager::new(deps).expect("create McpServerManager");
         (dir, mgr, events, approval, db, android_tx)
     }
 
+    #[cfg(windows)]
     async fn connect_test_pipe_client(
         pipe_path: &str,
     ) -> tokio::net::windows::named_pipe::NamedPipeClient {
@@ -92,6 +110,7 @@
             .expect("open test named pipe")
     }
 
+    #[cfg(windows)]
     async fn read_json_line<R: AsyncBufReadExt + Unpin>(reader: &mut R) -> serde_json::Value {
         let mut line = String::new();
         tokio::time::timeout(Duration::from_secs(5), reader.read_line(&mut line))
@@ -101,6 +120,7 @@
         serde_json::from_str(line.trim()).expect("valid json line")
     }
 
+    #[cfg(windows)]
     #[test]
     fn current_user_sid_and_sddl_use_windows_sid() {
         let sid = current_user_sid();
@@ -109,6 +129,7 @@
         assert_eq!(sddl, format!("D:P(A;;GA;;;{sid})"));
     }
 
+    #[cfg(windows)]
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn mcp01_and_mcp04_empty_tools_by_default_and_live_list_changed_notification() {
         let (dir, mgr, _events, _approval, _db, _tx) = make_mcp_test_env("mcp01-04", false);
@@ -177,6 +198,7 @@
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    #[cfg(windows)]
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn mcp05_mcp06_mcp08_and_sec02_sensitive_tool_gate_expiry_approval_and_zero_payload_audit() {
         let (dir, mgr, events, approval, db, android_tx) =
@@ -340,6 +362,7 @@
         assert!(p_py.signer_label.contains("python.exe"));
     }
 
+    #[cfg(windows)]
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn mcp02_mcp03_hook_approve_and_settings_patch_security_boundary() {
         let (dir, mgr, _events, approval, db, _tx) = make_mcp_test_env("mcp02-03-hook", true);

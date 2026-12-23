@@ -31,6 +31,7 @@ import com.example.data.bridge.ReconnectStrategy
 import com.example.data.preferences.DeskPreferencesRepository
 import com.example.data.telemetry.HostTelemetryRepository
 import com.example.ui.theme.LocaleContextHelper
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -117,7 +118,12 @@ class HostMonitorService : Service() {
         }
     }
 
-    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    internal var ioDispatcher: CoroutineDispatcher = Dispatchers.IO
+    internal var serviceScope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    internal var clockMs: () -> Long = { System.currentTimeMillis() }
+    internal var wsClientFactory: ((BridgeConfig) -> HttpClient)? = null
+    internal var httpClientFactory: ((BridgeConfig) -> HttpClient)? = null
+    internal var wsSessionHandler: (suspend (BridgeConfig, onConnected: () -> Unit, onTextFrame: (String) -> Unit) -> Unit)? = null
 
     private val wsClientLock = Any()
 
@@ -126,10 +132,6 @@ class HostMonitorService : Service() {
 
     private var _wsClient: HttpClient? = null
     private var _httpClient: HttpClient? = null
-
-    internal var clockMs: () -> Long = { System.currentTimeMillis() }
-    internal var wsClientFactory: ((BridgeConfig) -> HttpClient)? = null
-    internal var httpClientFactory: ((BridgeConfig) -> HttpClient)? = null
 
     private fun getWsClient(config: BridgeConfig): HttpClient {
         wsClientFactory?.let { return it(config) }
@@ -185,19 +187,19 @@ class HostMonitorService : Service() {
     private lateinit var notificationManager: NotificationManager
 
     @Volatile
-    private var currentConfig: BridgeConfig = BridgeConfig()
+    internal var currentConfig: BridgeConfig = BridgeConfig()
 
     @Volatile
-    private var currentThresholds: AlertThresholds = AlertThresholds()
+    internal var currentThresholds: AlertThresholds = AlertThresholds()
 
     @Volatile
-    private var wsConnected: Boolean = false
+    internal var wsConnected: Boolean = false
 
     @Volatile
-    private var lastWsFrameMs: Long = 0L
+    internal var lastWsFrameMs: Long = 0L
 
     @Volatile
-    private var authRejected: Boolean = false
+    internal var authRejected: Boolean = false
 
     private var wsJob: Job? = null
     private var monitorLoopJob: Job? = null
@@ -352,7 +354,7 @@ class HostMonitorService : Service() {
         ServiceCompat.startForeground(this, ONGOING_NOTIFICATION_ID, notification, fgType)
     }
 
-    private fun startMonitoringPipeline() {
+    internal fun startMonitoringPipeline() {
         authRejected = false
         resetHttpBackoff()
         resetWsBackoff()
@@ -369,7 +371,7 @@ class HostMonitorService : Service() {
         }
 
         monitorLoopJob?.cancel()
-        monitorLoopJob = serviceScope.launch {
+        monitorLoopJob = serviceScope.launch(ioDispatcher) {
             while (isActive) {
                 val cfg = currentConfig
                 val now = clockMs()
@@ -486,40 +488,27 @@ class HostMonitorService : Service() {
             return
         }
 
-        wsJob = serviceScope.launch {
+        wsJob = serviceScope.launch(ioDispatcher) {
             try {
-                getWsClient(config).webSocket(
-                    urlString = config.wsUrl,
-                    request = {
-                        headers.remove(HttpHeaders.Origin)
-                        val trimmed = config.authToken.trim()
-                        if (trimmed.isNotEmpty()) {
-                            header(HttpHeaders.Authorization, "Bearer $trimmed")
-                        }
-                    }
-                ) {
-                    wsConnected = true
-                    authRejected = false
-                    resetWsBackoff()
-                    resetHttpBackoff()
-                    lastWsFrameMs = clockMs()
-                    HostTelemetryRepository.updateStatus(
-                        isRunning = true,
-                        transportMode = TelemetryTransportMode.WEBSOCKET,
-                        latencyMs = 0L,
-                        detail = "Ktor WS live · ${config.pcName} (${config.mode.badge})"
-                    )
-                    val hello = buildHostMonitorHelloJson(config)
-                    send(Frame.Text(hello.toString()))
-
-                    val subscribe = JSONObject()
-                        .put("type", "subscribe_metrics")
-                        .put("intervalMs", currentThresholds.refreshIntervalMs)
-                    send(Frame.Text(subscribe.toString()))
-
-                    for (frame in incoming) {
-                        if (frame is Frame.Text) {
-                            val sample = HostTelemetryRepository.parseMetricsJson(frame.readText())
+                val customHandler = wsSessionHandler
+                if (customHandler != null) {
+                    customHandler(
+                        config,
+                        {
+                            wsConnected = true
+                            authRejected = false
+                            resetWsBackoff()
+                            resetHttpBackoff()
+                            lastWsFrameMs = clockMs()
+                            HostTelemetryRepository.updateStatus(
+                                isRunning = true,
+                                transportMode = TelemetryTransportMode.WEBSOCKET,
+                                latencyMs = 0L,
+                                detail = "Ktor WS live · ${config.pcName} (${config.mode.badge})"
+                            )
+                        },
+                        { rawText ->
+                            val sample = HostTelemetryRepository.parseMetricsJson(rawText)
                             if (sample != null) {
                                 lastWsFrameMs = clockMs()
                                 resetHttpBackoff()
@@ -532,6 +521,53 @@ class HostMonitorService : Service() {
                                 )
                             }
                         }
+                    )
+                } else {
+                    getWsClient(config).webSocket(
+                        urlString = config.wsUrl,
+                        request = {
+                            headers.remove(HttpHeaders.Origin)
+                            val trimmed = config.authToken.trim()
+                            if (trimmed.isNotEmpty()) {
+                                header(HttpHeaders.Authorization, "Bearer $trimmed")
+                            }
+                        }
+                    ) {
+                        wsConnected = true
+                        authRejected = false
+                        resetWsBackoff()
+                        resetHttpBackoff()
+                        lastWsFrameMs = clockMs()
+                        HostTelemetryRepository.updateStatus(
+                            isRunning = true,
+                            transportMode = TelemetryTransportMode.WEBSOCKET,
+                            latencyMs = 0L,
+                            detail = "Ktor WS live · ${config.pcName} (${config.mode.badge})"
+                        )
+                        val hello = buildHostMonitorHelloJson(config)
+                        send(Frame.Text(hello.toString()))
+
+                        val subscribe = JSONObject()
+                            .put("type", "subscribe_metrics")
+                            .put("intervalMs", currentThresholds.refreshIntervalMs)
+                        send(Frame.Text(subscribe.toString()))
+
+                        for (frame in incoming) {
+                            if (frame is Frame.Text) {
+                                val sample = HostTelemetryRepository.parseMetricsJson(frame.readText())
+                                if (sample != null) {
+                                    lastWsFrameMs = clockMs()
+                                    resetHttpBackoff()
+                                    HostTelemetryRepository.publishSample(sample)
+                                    HostTelemetryRepository.updateStatus(
+                                        isRunning = true,
+                                        transportMode = TelemetryTransportMode.WEBSOCKET,
+                                        latencyMs = sample.pingMs?.toLong() ?: 1L,
+                                        detail = "Ktor WS live · ${config.pcName} (${config.mode.badge})"
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
             } catch (ce: CancellationException) {
@@ -541,14 +577,13 @@ class HostMonitorService : Service() {
                 if (authCode != null) {
                     markAuthRejected(authCode)
                 }
-                // Non-auth errors handled by monitorLoopJob HTTP fallback & retry cadence
             } finally {
                 wsConnected = false
             }
         }
     }
 
-    private fun closeWebSocket() {
+    internal fun closeWebSocket() {
         wsConnected = false
         wsJob?.cancel()
         wsJob = null
@@ -557,7 +592,7 @@ class HostMonitorService : Service() {
     internal suspend fun pollHttpMetricsOnce(
         config: BridgeConfig,
         force: Boolean = false
-    ): Boolean = withContext(Dispatchers.IO) {
+    ): Boolean = withContext(ioDispatcher) {
         if (config.mode == ConnectionMode.BLUETOOTH_RFCOMM) {
             publishBluetoothPausedStatus()
             return@withContext false
@@ -619,7 +654,7 @@ class HostMonitorService : Service() {
         }
     }
 
-    private fun markAuthRejected(code: Int) {
+    internal fun markAuthRejected(code: Int) {
         authRejected = true
         HostTelemetryRepository.updateStatus(
             isRunning = true,
@@ -629,7 +664,7 @@ class HostMonitorService : Service() {
         )
     }
 
-    private fun extractAuthRejectionCode(t: Throwable): Int? {
+    internal fun extractAuthRejectionCode(t: Throwable): Int? {
         if (t is ResponseException) {
             val code = t.response.status.value
             if (code == 401 || code == 403) return code
@@ -646,9 +681,9 @@ class HostMonitorService : Service() {
         return LocaleContextHelper.wrapServiceContext(this, currentConfig.language)
     }
 
-    private fun evaluateThresholds(telemetry: SystemTelemetry, thresholds: AlertThresholds) {
+    internal fun evaluateThresholds(telemetry: SystemTelemetry, thresholds: AlertThresholds) {
         if (!thresholds.alertsEnabled) return
-        val now = System.currentTimeMillis()
+        val now = clockMs()
         val ctx = localizedContext()
 
         if (telemetry.cpuPercent >= thresholds.cpuThresholdPercent) {
@@ -748,7 +783,7 @@ class HostMonitorService : Service() {
         }
     }
 
-    private fun fireThresholdAlertIfReady(
+    internal fun fireThresholdAlertIfReady(
         key: String,
         metricType: AlertMetricType,
         title: String,

@@ -1364,3 +1364,121 @@ pub(super) async fn process_inbound_message(
     }
 }
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn inbound_request_meta_maps_request_ids_and_action_labels() {
+        let hello: BridgeInboundMessage = serde_json::from_str(
+            r#"{"type":"hello","requestId":"r-hello","client":"Pixel","protocolVersion":"1.2","mode":"USB_ADB","capabilities":[]}"#,
+        )
+        .unwrap();
+        assert_eq!(inbound_request_meta(&hello), (Some("r-hello"), "hello"));
+
+        let sub: BridgeInboundMessage =
+            serde_json::from_str(r#"{"type":"subscribe_metrics","intervalMs":1500}"#).unwrap();
+        assert_eq!(inbound_request_meta(&sub), (None, "subscribe_metrics"));
+
+        let shelf: BridgeInboundMessage = serde_json::from_str(
+            r#"{"type":"shelf_push","requestId":"r-sh","kind":"text","title":"T","content":"Body"}"#,
+        )
+        .unwrap();
+        assert_eq!(inbound_request_meta(&shelf), (Some("r-sh"), "shelf_push"));
+
+        let power: BridgeInboundMessage = serde_json::from_str(
+            r#"{"type":"system_power","requestId":"r-pwr","action":"sleep"}"#,
+        )
+        .unwrap();
+        assert_eq!(inbound_request_meta(&power), (Some("r-pwr"), "system_power"));
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn process_inbound_message_requires_hello_negotiates_caps_and_routes_commands() {
+        let dir = std::env::temp_dir().join(format!(
+            "luixiang-bridge-dispatch-unit-{}-{}",
+            std::process::id(),
+            unix_timestamp_ms()
+        ));
+        let _ = std::fs::create_dir_all(&dir);
+        let (deps, events) = super::super::tests::make_test_deps(&dir, "tok-dispatch");
+        let mut session = WsClientSessionState::new(1, &BridgeAuthContext::BootstrapToken);
+
+        // 1. Pre-hello command is rejected with hello_required audit and failure ack
+        let pre_hello_msg: BridgeInboundMessage = serde_json::from_str(
+            r#"{"type":"shelf_push","requestId":"r-pre","kind":"text","title":"T","content":"Early"}"#,
+        )
+        .unwrap();
+        let pre_res = process_inbound_message(&deps, &mut session, pre_hello_msg).await;
+        assert!(!session.hello_negotiated);
+        assert_eq!(pre_res.outbound_json.len(), 1);
+        let pre_ack: serde_json::Value = serde_json::from_str(&pre_res.outbound_json[0]).unwrap();
+        assert_eq!(pre_ack["ok"], false);
+        assert_eq!(pre_ack["requestId"], "r-pre");
+
+        // 2. Hello negotiates v1.2 capabilities and emits bridge:device_paired
+        {
+            let mut cfg = deps.config.write().await;
+            cfg.capabilities.insert("notch_controls".to_string(), true);
+            cfg.capabilities.insert("notes_sync".to_string(), true);
+            cfg.capabilities.insert("system_stats".to_string(), true);
+            cfg.capabilities.insert("agents_mirror".to_string(), true);
+            cfg.capabilities.insert("power_processes".to_string(), true);
+            cfg.require_notch_confirm_for_power_and_kill = true;
+        }
+        let hello_msg: BridgeInboundMessage = serde_json::from_str(
+            r#"{"type":"hello","requestId":"r-h1","client":"Pixel-9","protocolVersion":"1.2","mode":"USB_ADB","capabilities":["notch_controls","notes_sync","system_stats","agents_mirror","power_processes"]}"#,
+        )
+        .unwrap();
+        let hello_res = process_inbound_message(&deps, &mut session, hello_msg).await;
+        assert!(session.hello_negotiated);
+        assert!(session.protocol_v12);
+        assert_eq!(session.client_name, "Pixel-9");
+        assert!(hello_res.outbound_json.iter().any(|s| s.contains("\"type\":\"hello_ack\"")));
+
+        // 3. SubscribeMetrics clamps interval and flags interval_changed
+        let sub_msg: BridgeInboundMessage =
+            serde_json::from_str(r#"{"type":"subscribe_metrics","intervalMs":2500}"#).unwrap();
+        let sub_res = process_inbound_message(&deps, &mut session, sub_msg).await;
+        assert!(sub_res.interval_changed);
+        assert_eq!(session.metrics_interval_ms, 2500);
+
+        // 4. ShelfPush persists item to SQLite and returns success ack
+        let shelf_msg: BridgeInboundMessage = serde_json::from_str(
+            r#"{"type":"shelf_push","requestId":"r-sh1","kind":"text","title":"Clip","content":"Saved via WS"}"#,
+        )
+        .unwrap();
+        let shelf_res = process_inbound_message(&deps, &mut session, shelf_msg).await;
+        assert_eq!(shelf_res.outbound_json.len(), 1);
+        let shelf_ack: serde_json::Value = serde_json::from_str(&shelf_res.outbound_json[0]).unwrap();
+        assert_eq!(shelf_ack["ok"], true);
+        assert_eq!(deps.db.lock().unwrap().list_shelf_items().unwrap().len(), 1);
+
+        // 5. SystemPower queues critical Notch approval gate instead of executing immediately
+        let power_msg: BridgeInboundMessage = serde_json::from_str(
+            r#"{"type":"system_power","requestId":"r-pwr1","action":"sleep"}"#,
+        )
+        .unwrap();
+        let _power_res = process_inbound_message(&deps, &mut session, power_msg).await;
+        let pending = deps
+            .approval
+            .current_prompt()
+            .expect("system_power must queue critical Notch gate");
+        assert_eq!(pending.request_id, "ab-r-pwr1");
+
+        // Cleanly deny the pending gate so background task finishes
+        let _ = deps.approval.resolve(
+            "ab-r-pwr1",
+            ApprovalState::Denied,
+            None,
+            ResolutionSource::Notch,
+        );
+
+        let emitted = events.0.lock().unwrap().clone();
+        assert!(emitted.iter().any(|(e, _)| e == "bridge:device_paired"));
+        assert!(emitted.iter().any(|(e, _)| e == "bridge:shelf_push"));
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
