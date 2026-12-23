@@ -19,6 +19,22 @@ pub(super) fn execute_mcp_tool(
 ) -> Result<serde_json::Value, String> {
     match tool_name {
         "clipboard_search" => {
+            if deps.approval.is_workstation_locked() {
+                return Err(
+                    "WORKSTATION_LOCKED: clipboard access denied while session is locked"
+                        .to_string(),
+                );
+            }
+            let protect_clipboard = deps
+                .settings
+                .lock()
+                .map(|s| s.face_id_hello_config.protect_clipboard)
+                .unwrap_or(true);
+            if protect_clipboard && !deps.hello_unlock_lease.is_unlocked() {
+                return Err(
+                    "CLIPBOARD_LOCKED: Windows Hello unlock lease required".to_string(),
+                );
+            }
             let query = args
                 .get("query")
                 .and_then(|v| v.as_str())
@@ -33,6 +49,22 @@ pub(super) fn execute_mcp_tool(
             Ok(json!({ "entries": entries }))
         }
         "clipboard_recent" => {
+            if deps.approval.is_workstation_locked() {
+                return Err(
+                    "WORKSTATION_LOCKED: clipboard access denied while session is locked"
+                        .to_string(),
+                );
+            }
+            let protect_clipboard = deps
+                .settings
+                .lock()
+                .map(|s| s.face_id_hello_config.protect_clipboard)
+                .unwrap_or(true);
+            if protect_clipboard && !deps.hello_unlock_lease.is_unlocked() {
+                return Err(
+                    "CLIPBOARD_LOCKED: Windows Hello unlock lease required".to_string(),
+                );
+            }
             let limit = args.get("limit").and_then(|v| v.as_u64()).unwrap_or(20) as usize;
             let db = deps.db.lock().map_err(|_| "SQLite lock poisoned".to_string())?;
             let entries = db.list_clipboard(limit)?;
@@ -249,7 +281,10 @@ pub(super) fn execute_mcp_tool(
                     if !is_allowed_http_url(target) {
                         return Err("`open_target` URL is invalid".to_string());
                     }
-                } else if target.contains("://") || is_blocked_windows_unc_or_device_path(target) {
+                } else if target.contains("://")
+                    || crate::ipc::has_explicit_non_drive_scheme(target)
+                    || is_blocked_windows_unc_or_device_path(target)
+                {
                     return Err(
                         "`open_target` must be an http(s):// URL or a safe local filesystem path"
                             .to_string(),
@@ -394,6 +429,27 @@ pub(super) fn execute_mcp_tool(
                 .lock()
                 .map_err(|_| "Settings lock poisoned".to_string())?;
             if let Some(shell_patch) = patch.get("shell") {
+                if let Some(obj) = shell_patch.as_object() {
+                    if let Some(style) = obj.get("style").and_then(|v| v.as_str()) {
+                        if !matches!(style, "notch" | "island") {
+                            return Err("`shell.style` must be 'notch' or 'island'".to_string());
+                        }
+                    }
+                    if let Some(theme) = obj.get("theme").and_then(|v| v.as_str()) {
+                        if !matches!(theme, "oled" | "liquid_glass") {
+                            return Err(
+                                "`shell.theme` must be 'oled' or 'liquid_glass'".to_string(),
+                            );
+                        }
+                    }
+                    if let Some(edge) = obj.get("sideNotchEdge").and_then(|v| v.as_str()) {
+                        if !matches!(edge, "left" | "right") {
+                            return Err(
+                                "`shell.sideNotchEdge` must be 'left' or 'right'".to_string(),
+                            );
+                        }
+                    }
+                }
                 let mut shell_val = serde_json::to_value(&cfg.shell).map_err(|e| e.to_string())?;
                 merge_json_object_safe(&mut shell_val, shell_patch.clone());
                 cfg.shell = serde_json::from_value(shell_val)
@@ -881,15 +937,38 @@ mod tests {
         let (dir, deps, events, _approval, db, _tx) =
             super::super::tests::make_isolated_mcp_deps("tools-exec", true);
 
-        // clipboard_search rejects blank query and returns matching rows
-        assert!(execute_mcp_tool(&deps, "clipboard_search", &json!({ "query": "  " })).is_err());
+        // SEC-H2: clipboard_search and clipboard_recent fail closed without HelloUnlockLease or during WTS lock.
         db.lock()
             .unwrap()
             .insert_clipboard_if_allowed("c-1", "text", "rust windows test", false, &[])
             .unwrap();
+        assert!(execute_mcp_tool(&deps, "clipboard_search", &json!({ "query": "rust" }))
+            .unwrap_err()
+            .contains("CLIPBOARD_LOCKED"));
+        assert!(execute_mcp_tool(&deps, "clipboard_recent", &json!({ "limit": 5 }))
+            .unwrap_err()
+            .contains("CLIPBOARD_LOCKED"));
+
+        deps.hello_unlock_lease.grant_for_minutes(5);
+        deps.approval.on_workstation_locked();
+        assert!(execute_mcp_tool(&deps, "clipboard_search", &json!({ "query": "rust" }))
+            .unwrap_err()
+            .contains("WORKSTATION_LOCKED"));
+        deps.approval.on_workstation_unlocked();
+
+        // clipboard_search rejects blank query and returns matching rows once unlocked
+        assert!(execute_mcp_tool(&deps, "clipboard_search", &json!({ "query": "  " })).is_err());
         let search = execute_mcp_tool(&deps, "clipboard_search", &json!({ "query": "rust" }))
             .expect("clipboard_search ok");
         assert_eq!(search["entries"].as_array().unwrap().len(), 1);
+
+        // notch_notify rejects non-drive schemes like javascript:
+        assert!(execute_mcp_tool(
+            &deps,
+            "notch_notify",
+            &json!({ "title": "XSS", "message": "Hi", "open_target": "javascript:alert(1)" })
+        )
+        .is_err());
 
         // shelf_add rejects UNC file paths and allows valid https link
         assert!(execute_mcp_tool(

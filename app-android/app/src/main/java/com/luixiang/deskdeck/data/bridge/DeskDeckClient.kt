@@ -619,7 +619,7 @@ class DeskDeckClient internal constructor(
         config = config,
         bodyJson = BridgeCommandPayloads.shelfPush(kind, title, content),
         restFallbackEndpoint = REST_SHELF_PUSH_ENDPOINT,
-        allowRestWhenPreview = config.authToken.isNotBlank()
+        allowRestWhenPreview = false
     )
 
     suspend fun sendPhoneStatus(
@@ -653,6 +653,10 @@ class DeskDeckClient internal constructor(
             return runCatching {
                 sender(bodyJson.toString())
             }.getOrDefault(false)
+        }
+
+        if (config.mode == ConnectionMode.BLUETOOTH_RFCOMM) {
+            return false
         }
 
         val fallbackEndpoint = restFallbackEndpoint?.takeIf { it == REST_SHELF_PUSH_ENDPOINT }

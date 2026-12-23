@@ -319,6 +319,21 @@ pub(super) fn authenticate_bearer_token(
     Err(BridgeGuardError::Unauthorized)
 }
 
+pub(super) fn is_allowed_lan_peer_ip(ip: std::net::IpAddr) -> bool {
+    match ip {
+        std::net::IpAddr::V4(v4) => v4.is_loopback() || v4.is_private() || v4.is_link_local(),
+        std::net::IpAddr::V6(v6) => {
+            if let Some(mapped) = v6.to_ipv4_mapped() {
+                mapped.is_loopback() || mapped.is_private() || mapped.is_link_local()
+            } else {
+                v6.is_loopback()
+                    || (v6.segments()[0] & 0xfe00) == 0xfc00
+                    || (v6.segments()[0] & 0xffc0) == 0xfe80
+            }
+        }
+    }
+}
+
 pub(super) async fn authorize_http_request(
     deps: &BridgeRuntimeDeps,
     headers: &HeaderMap,
@@ -334,6 +349,16 @@ pub(super) async fn authorize_http_request(
         let (_, code) = BridgeGuardError::BridgeDisabled.http_status_and_code();
         deps.record_auth_rejected_audit("DeskDeck-HTTP", code, now);
         return Err(guard_error_response(BridgeGuardError::BridgeDisabled));
+    }
+
+    if cfg.transport == AndroidTransportMode::WifiLanWss {
+        if let Some(ip) = peer_ip {
+            if !is_allowed_lan_peer_ip(ip) {
+                let (_, code) = BridgeGuardError::HostNotAllowed.http_status_and_code();
+                deps.record_auth_rejected_audit("DeskDeck-HTTP", code, now);
+                return Err(guard_error_response(BridgeGuardError::HostNotAllowed));
+            }
+        }
     }
 
     let peer_key = match peer_ip {

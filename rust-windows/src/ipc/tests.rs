@@ -33,8 +33,13 @@
             "-DisplayName \"Luixiang Android Bridge (LAN Privada TLS)\""
         ));
         assert!(fallback_cmd.contains(
-            "-Program \"$env:LOCALAPPDATA\\Programs\\Luixiang Notch\\luixiang.exe\""
+            "-Program (Join-Path $env:LOCALAPPDATA 'Programs\\Luixiang Notch\\luixiang.exe')"
         ));
+        let injected = format_bridge_firewall_command_preview_with_exe(
+            8765,
+            Some(r"C:\Temp\app$(Write-Host X)'s\luixiang.exe"),
+        );
+        assert!(injected.contains("-Program 'C:\\Temp\\app$(Write-Host X)''s\\luixiang.exe'"));
         assert!(!fallback_cmd.contains("helpers\\"));
         assert!(fallback_cmd.contains("-Protocol TCP -LocalPort 8765 -Profile Private -Action Allow"));
     }

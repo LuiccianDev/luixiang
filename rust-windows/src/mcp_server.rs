@@ -687,8 +687,9 @@ impl Default for McpServerConfig {
     }
 }
 
-/// Detects script runners (`node.exe`, `python.exe`, `pwsh.exe`, `wscript.exe`, etc.) so the UI
-/// warns explicitly that authorizing them grants access to any script they execute.
+/// Detects script runners (`node.exe`, `python.exe`, `python3.12.exe`, `java.exe`, `pwsh.exe`,
+/// `sh.exe`, `wscript.exe`, etc.) so the UI warns explicitly that authorizing them grants access
+/// to any script they execute and blocks `AlwaysAllow` session caching.
 pub fn is_script_runner_executable(path_or_name: &str) -> bool {
     let base = path_or_name
         .trim()
@@ -696,43 +697,52 @@ pub fn is_script_runner_executable(path_or_name: &str) -> bool {
         .next()
         .unwrap_or("")
         .to_ascii_lowercase();
+    let stem = base.strip_suffix(".exe").unwrap_or(&base);
+    let stem = stem.strip_suffix(".cmd").unwrap_or(stem);
+    let stem = stem.strip_suffix(".bat").unwrap_or(stem);
     matches!(
-        base.as_str(),
+        stem,
         "node"
-            | "node.exe"
             | "python"
-            | "python.exe"
             | "python3"
-            | "python3.exe"
             | "pythonw"
-            | "pythonw.exe"
             | "py"
-            | "py.exe"
+            | "pyw"
             | "uv"
-            | "uv.exe"
+            | "uvx"
+            | "npx"
             | "pwsh"
-            | "pwsh.exe"
             | "powershell"
-            | "powershell.exe"
+            | "powershell_ise"
             | "cmd"
-            | "cmd.exe"
             | "wscript"
-            | "wscript.exe"
             | "cscript"
-            | "cscript.exe"
             | "mshta"
-            | "mshta.exe"
             | "wsl"
-            | "wsl.exe"
             | "dotnet"
-            | "dotnet.exe"
             | "bash"
-            | "bash.exe"
+            | "sh"
+            | "zsh"
+            | "dash"
+            | "fish"
+            | "git-bash"
+            | "java"
+            | "javaw"
+            | "ruby"
+            | "perl"
+            | "php"
             | "bun"
-            | "bun.exe"
             | "deno"
-            | "deno.exe"
-    )
+            | "wt"
+            | "conhost"
+    ) || stem.starts_with("python3.")
+        || stem.starts_with("python2.")
+        || stem.starts_with("pythonw3.")
+        || stem.starts_with("ruby")
+        || stem.starts_with("perl")
+        || stem.starts_with("php")
+        || stem.starts_with("powershell")
+        || stem.starts_with("pwsh")
 }
 
 /// Formats the per-user Windows Named Pipe path isolated via user-SID DACL.
@@ -827,8 +837,19 @@ mod tests {
             "pythonw.exe",
             "py.exe",
             "uv.exe",
+            "uvx.exe",
+            "npx.cmd",
             "dotnet.exe",
             "bash.exe",
+            "sh.exe",
+            "zsh.exe",
+            "python3.12.exe",
+            "java.exe",
+            "javaw.exe",
+            "powershell_ise.exe",
+            "ruby.exe",
+            "perl.exe",
+            "php.exe",
         ] {
             assert!(
                 is_script_runner_executable(exe),

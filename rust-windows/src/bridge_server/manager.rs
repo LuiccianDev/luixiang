@@ -428,6 +428,10 @@ impl BridgeServerManager {
                             break;
                         };
                         let peer_ip = remote_addr.ip();
+                        if !super::auth::is_allowed_lan_peer_ip(peer_ip) {
+                            drop(tcp_stream);
+                            continue;
+                        }
                         let Some(per_ip_guard) = ip_tracker.try_acquire(peer_ip) else {
                             drop(tcp_stream);
                             continue;

@@ -226,6 +226,11 @@ class PerformanceAndAnrOptimizationTest {
 
         // Verify unsaved edits were NOT wiped by live Light Mode switch or tab navigation
         composeRule.onNode(hasTestTag("bridge_host_input")).assertTextContains("192.168.1.88")
+        // SEC-M12: Token field is masked by default; reveal toggle exposes the preserved unsaved edit.
+        composeRule.onNode(androidx.compose.ui.test.hasContentDescription("Show token"))
+            .performScrollTo()
+            .performClick()
+        composeRule.waitForIdle()
         composeRule.onNode(hasTestTag("bridge_token_input")).assertTextContains("unsaved-live-token")
         composeRule.onNode(hasTestTag("mode_USB_ADB")).performScrollTo().performClick()
         composeRule.waitForIdle()

@@ -685,6 +685,8 @@ class DeskViewModel(application: Application) : AndroidViewModel(application) {
     fun handleSharedText(subject: String?, content: String?) =
         macrosAndNotes.handleSharedText(subject, content)
 
+    fun clearPendingShelfDraft() = macrosAndNotes.clearPendingShelfDraft()
+
     // --- Tasks, Rules, Studio, Notifications, Quotes ---
 
     fun toggleTodayTask(taskId: String) = macrosAndNotes.toggleTodayTask(taskId)

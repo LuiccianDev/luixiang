@@ -304,6 +304,22 @@ pub(super) async fn run_rfcomm_session(
         .map(str::trim)
         .unwrap_or("");
     let persisted = deps.config.read().await.clone();
+    // SEC-M9: Fail closed if Bridge was disabled or switched away from Bluetooth during pre-auth window.
+    if !persisted.enabled
+        || persisted.transport != crate::android_bridge::AndroidTransportMode::BluetoothRfcomm
+    {
+        let _ = outbound_tx
+            .send(
+                serde_json::json!({
+                    "type": "auth_ack",
+                    "ok": false,
+                    "error": "BRIDGE_DISABLED"
+                })
+                .to_string(),
+            )
+            .await;
+        return;
+    }
     let auth_ctx = if is_auth_type {
         authenticate_bearer_token(&deps, &persisted, provided_token).ok()
     } else {

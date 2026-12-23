@@ -122,6 +122,7 @@ pub(super) async fn run_pipe_accept_loop(
     mut shutdown_rx: oneshot::Receiver<()>,
     session_shutdown_rx: watch::Receiver<bool>,
 ) {
+    let session_semaphore = Arc::new(Semaphore::new(16));
     loop {
         tokio::select! {
             _ = &mut shutdown_rx => {
@@ -147,10 +148,16 @@ pub(super) async fn run_pipe_accept_loop(
                             }
                         }
 
+                        // SEC-M5: Cap concurrent Named Pipe sessions to bound shared gate contention.
+                        let Ok(session_permit) = session_semaphore.clone().try_acquire_owned() else {
+                            drop(connected);
+                            continue;
+                        };
                         let deps_c = deps.clone();
                         let sessions_c = Arc::clone(&sessions);
                         let shutdown_c = session_shutdown_rx.clone();
                         tokio::spawn(async move {
+                            let _session_permit = session_permit;
                             handle_pipe_client(connected, deps_c, sessions_c, shutdown_c).await;
                         });
                     }
@@ -257,6 +264,22 @@ async fn handle_pipe_client(
         }
     });
 
+    let (disconnect_tx, disconnect_rx) = watch::channel(false);
+    let mut server_shut_forward = shutdown_rx.clone();
+    let disconnect_tx_fwd = disconnect_tx.clone();
+    let shutdown_forward_task = tokio::spawn(async move {
+        if *server_shut_forward.borrow() {
+            let _ = disconnect_tx_fwd.send(true);
+            return;
+        }
+        while server_shut_forward.changed().await.is_ok() {
+            if *server_shut_forward.borrow() {
+                let _ = disconnect_tx_fwd.send(true);
+                break;
+            }
+        }
+    });
+
     let inflight_semaphore = Arc::new(Semaphore::new(MAX_INFLIGHT_RPC_PER_SESSION));
     loop {
         tokio::select! {
@@ -303,7 +326,8 @@ async fn handle_pipe_client(
                                     let deps_c = deps.clone();
                                     let info_c = Arc::clone(&client_info);
                                     let tx_c = out_tx.clone();
-                                    let shut_c = shutdown_rx.clone();
+                                    // SEC-M5: Pass per-session disconnect signal so orphaned RPC tasks cancel immediately.
+                                    let shut_c = disconnect_rx.clone();
                                     tokio::spawn(async move {
                                         let _permit = permit;
                                         if let Some(resp) = handle_async_rpc(&deps_c, &info_c, req, shut_c).await {
@@ -323,6 +347,8 @@ async fn handle_pipe_client(
         }
     }
 
+    let _ = disconnect_tx.send(true);
+    shutdown_forward_task.abort();
     drop(out_tx);
     let _ = tokio::time::timeout(Duration::from_millis(200), writer_task).await;
 }

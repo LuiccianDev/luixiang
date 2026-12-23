@@ -31,11 +31,13 @@ pub fn format_bridge_firewall_command_preview_with_exe(
     port: u16,
     exe_path: Option<&str>,
 ) -> String {
-    let resolved_exe = exe_path
-        .filter(|s| !s.trim().is_empty())
-        .unwrap_or(BRIDGE_FIREWALL_FALLBACK_EXE_PATH);
+    // SEC-L8: Single-quote concrete paths (doubling `'`) so PowerShell never evaluates `$(...)`.
+    let program_arg = match exe_path.map(str::trim).filter(|s| !s.is_empty()) {
+        Some(path) => format!("'{}'", path.replace('\'', "''")),
+        None => "(Join-Path $env:LOCALAPPDATA 'Programs\\Luixiang Notch\\luixiang.exe')".to_string(),
+    };
     format!(
-        "New-NetFirewallRule -DisplayName \"{BRIDGE_FIREWALL_RULE_NAME}\" -Direction Inbound -Program \"{resolved_exe}\" -Protocol TCP -LocalPort {port} -Profile Private -Action Allow"
+        "New-NetFirewallRule -DisplayName \"{BRIDGE_FIREWALL_RULE_NAME}\" -Direction Inbound -Program {program_arg} -Protocol TCP -LocalPort {port} -Profile Private -Action Allow"
     )
 }
 

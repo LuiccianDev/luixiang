@@ -138,7 +138,8 @@ data class DeskUiState(
     val notchStyle: String = "pill",
     val agentPrompts: List<AgentPromptItem> = DefaultDeskData.defaultAgentPrompts,
     val notes: List<DeskNote> = DefaultDeskData.defaultNotes,
-    val stayAwake: StayAwakeState = StayAwakeState()
+    val stayAwake: StayAwakeState = StayAwakeState(),
+    val pendingShelfDraft: String? = null
 ) {
     fun hasCapability(capability: String): Boolean {
         if (connectionStatus != ConnectionStatus.CONNECTED) return true

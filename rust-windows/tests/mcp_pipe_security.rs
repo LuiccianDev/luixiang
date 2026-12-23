@@ -80,6 +80,7 @@ fn mcp_server_manager_pipe_helper_child() {
         paths,
         db,
         approval: Arc::new(ApprovalCoordinator::new()),
+        hello_unlock_lease: Arc::new(luixiang_desktop_notch::vault::HelloUnlockLease::new()),
         stay_awake_active: Arc::new(AtomicBool::new(false)),
         prev_cpu: Arc::new(Mutex::new(None)),
         last_now_playing: Arc::new(RwLock::new(None)),

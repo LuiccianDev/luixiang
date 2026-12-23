@@ -22,7 +22,7 @@
 
     <CustomAction
       Id="LuixiangRemoveFirewallRuleOnInstall"
-      Directory="INSTALLDIR"
+      Directory="SystemFolder"
       ExeCommand='"[SystemFolder]netsh.exe" advfirewall firewall delete rule name="Luixiang Android Bridge (LAN Privada TLS)"'
       Execute="deferred"
       Impersonate="no"
@@ -31,7 +31,7 @@
 
     <CustomAction
       Id="LuixiangAddFirewallRule"
-      Directory="INSTALLDIR"
+      Directory="SystemFolder"
       ExeCommand='"[SystemFolder]netsh.exe" advfirewall firewall add rule name="Luixiang Android Bridge (LAN Privada TLS)" dir=in action=allow program="[INSTALLDIR]luixiang.exe" protocol=TCP localport=8765 profile=private enable=yes'
       Execute="deferred"
       Impersonate="no"
@@ -40,7 +40,7 @@
 
     <CustomAction
       Id="LuixiangRemoveFirewallRuleOnUninstall"
-      Directory="INSTALLDIR"
+      Directory="SystemFolder"
       ExeCommand='"[SystemFolder]netsh.exe" advfirewall firewall delete rule name="Luixiang Android Bridge (LAN Privada TLS)"'
       Execute="deferred"
       Impersonate="no"

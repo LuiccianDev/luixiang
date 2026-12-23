@@ -100,7 +100,8 @@ internal fun areUiStatesEquivalentForPage(
                 old.config.pcName == new.config.pcName &&
                 old.connectionStatus == new.connectionStatus &&
                 old.negotiatedProtocolVersion == new.negotiatedProtocolVersion &&
-                old.enabledCapabilities == new.enabledCapabilities
+                old.enabledCapabilities == new.enabledCapabilities &&
+                old.pendingShelfDraft == new.pendingShelfDraft
         }
 
         DeskPageId.STAY_AWAKE -> {

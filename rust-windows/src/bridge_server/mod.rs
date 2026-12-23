@@ -115,5 +115,6 @@ pub fn build_bridge_router(deps: BridgeRuntimeDeps) -> Router {
         .route("/api/metrics", get(handle_metrics))
         .route("/api/shelf/push", post(handle_rest_shelf_push))
         .route("/ws", get(handle_ws_upgrade))
+        .layer(axum::extract::DefaultBodyLimit::max(64 * 1024))
         .with_state(deps)
 }

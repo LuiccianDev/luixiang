@@ -216,6 +216,7 @@ pub async fn mcp_toggle_permission(
     let settings = Arc::clone(&state.settings);
     let paths = state.paths.clone();
     let mcp_manager = Arc::clone(&state.mcp_manager);
+    let approval = Arc::clone(&state.approval);
 
     run_blocking_ipc(move || {
         let (next_mcp, auto_disabled) =
@@ -224,6 +225,10 @@ pub async fn mcp_toggle_permission(
                 Err(env) => return env,
             };
 
+        // SEC-L1: Clear AlwaysAllow session cache whenever a permission is toggled off.
+        if !next_mcp.permissions.is_permission_enabled(permission_id) {
+            approval.clear_always_allowed();
+        }
         mcp_manager.update_permissions_and_notify(&next_mcp);
 
         let visible_tools = next_mcp

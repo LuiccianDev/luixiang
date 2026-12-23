@@ -8,6 +8,7 @@ pub struct McpRuntimeDeps {
     pub paths: StoragePaths,
     pub db: Arc<Mutex<LocalDatabase>>,
     pub approval: Arc<ApprovalCoordinator>,
+    pub hello_unlock_lease: Arc<crate::vault::HelloUnlockLease>,
     pub stay_awake_active: Arc<AtomicBool>,
     pub prev_cpu: Arc<Mutex<Option<CpuTimesSample>>>,
     pub last_now_playing: Arc<RwLock<Option<GsmtcNowPlayingDto>>>,

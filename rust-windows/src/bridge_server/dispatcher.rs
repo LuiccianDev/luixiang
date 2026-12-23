@@ -83,6 +83,14 @@ pub(super) async fn process_inbound_message(
         };
     }
 
+    // SEC-M9: Refuse all inbound commands once the bridge has been disabled.
+    if !cfg.enabled {
+        return InboundProcessResult {
+            outbound_json,
+            interval_changed,
+        };
+    }
+
     match msg {
         BridgeInboundMessage::Hello {
             request_id,
@@ -93,10 +101,19 @@ pub(super) async fn process_inbound_message(
             pairing_session_id,
             device_id: requested_device_id,
         } => {
-            session.client_name = if client.trim().is_empty() {
-                "DeskDeck-Android".to_string()
-            } else {
-                client.trim().to_string()
+            session.client_name = {
+                let cleaned: String = client
+                    .trim()
+                    .chars()
+                    .filter(|c| !c.is_control())
+                    .take(64)
+                    .collect();
+                let cleaned = cleaned.trim();
+                if cleaned.is_empty() {
+                    "DeskDeck Android".to_string()
+                } else {
+                    cleaned.to_string()
+                }
             };
 
             let non_empty_sid = pairing_session_id
@@ -104,19 +121,29 @@ pub(super) async fn process_inbound_message(
                 .map(str::trim)
                 .filter(|s| !s.is_empty());
 
-            if let (AndroidTransportMode::WifiLanWss, Some(sid)) =
-                (cfg.transport, non_empty_sid)
+            // SEC-05: Wi-Fi LAN bootstrap enrollment strictly requires a valid, single-use 60s QR session.
+            if cfg.transport == AndroidTransportMode::WifiLanWss
+                && (session.authenticated_via_bootstrap || non_empty_sid.is_some())
             {
-                let valid = deps
-                    .qr_session
-                    .lock()
-                    .ok()
-                    .and_then(|guard| {
-                        guard
-                            .as_ref()
-                            .map(|qr| qr.validate_pairing_attempt(sid, Instant::now()))
-                    })
-                    .unwrap_or(Err(BridgeGuardError::QrSessionExpired));
+                let valid = match non_empty_sid {
+                    Some(sid) => deps
+                        .qr_session
+                        .lock()
+                        .ok()
+                        .and_then(|mut guard| {
+                            let res = guard
+                                .as_ref()
+                                .map(|qr| qr.validate_pairing_attempt(sid, Instant::now()))
+                                .unwrap_or(Err(BridgeGuardError::QrSessionExpired));
+                            if res.is_ok() {
+                                // Consume atomically so a QR session can enroll exactly one device.
+                                *guard = None;
+                            }
+                            Some(res)
+                        })
+                        .unwrap_or(Err(BridgeGuardError::QrSessionExpired)),
+                    None => Err(BridgeGuardError::QrSessionExpired),
+                };
 
                 if let Err(err) = valid {
                     let (_, code) = err.http_status_and_code();
@@ -267,7 +294,8 @@ pub(super) async fn process_inbound_message(
                     };
                 };
 
-            // Upsert device record in live runtime config and notify persistence callback.
+            // Upsert device record in live runtime config (capped at 16 devices) and notify persistence callback.
+            const MAX_PAIRED_DEVICES: usize = 16;
             {
                 let mut live_cfg = deps.config.write().await;
                 if let Some(slot) = live_cfg
@@ -277,6 +305,26 @@ pub(super) async fn process_inbound_message(
                 {
                     *slot = resolved_device.clone();
                 } else {
+                    if live_cfg.paired_devices.len() >= MAX_PAIRED_DEVICES {
+                        deps.record_audit(
+                            &session.client_name,
+                            "hello:device_limit",
+                            AuditOutcome::Blocked,
+                        );
+                        let req_id = if request_id.is_empty() {
+                            "hello".to_string()
+                        } else {
+                            request_id
+                        };
+                        push_ack(
+                            &mut outbound_json,
+                            BridgeAck::failure(req_id, "hello", "PairedDeviceLimitReached", ts_ms),
+                        );
+                        return InboundProcessResult {
+                            outbound_json,
+                            interval_changed,
+                        };
+                    }
                     live_cfg.paired_devices.insert(0, resolved_device.clone());
                 }
             }
@@ -612,13 +660,71 @@ pub(super) async fn process_inbound_message(
             }
         }
         BridgeInboundMessage::SystemPower { request_id, action } => {
+            if !cap_enabled("notch_controls") {
+                deps.record_audit(&session.client_name, "system_power", AuditOutcome::Blocked);
+                push_ack(
+                    &mut outbound_json,
+                    BridgeAck::failure(
+                        request_id,
+                        "system_power",
+                        "notch_controls disabled",
+                        ts_ms,
+                    ),
+                );
+                return InboundProcessResult {
+                    outbound_json,
+                    interval_changed,
+                };
+            }
+            if deps.auto_deny_on_session_lock.load(Ordering::Acquire)
+                && deps.approval.is_workstation_locked()
+            {
+                deps.record_audit(&session.client_name, "system_power", AuditOutcome::Blocked);
+                push_ack(
+                    &mut outbound_json,
+                    BridgeAck::failure(
+                        request_id,
+                        "system_power",
+                        "Workstation locked (WTS_SESSION_LOCK)",
+                        ts_ms,
+                    ),
+                );
+                return InboundProcessResult {
+                    outbound_json,
+                    interval_changed,
+                };
+            }
+            let normalized = action.trim().to_ascii_lowercase();
+            if !matches!(
+                normalized.as_str(),
+                "lock" | "display_off" | "sleep" | "restart" | "shutdown"
+            ) {
+                deps.record_audit(
+                    &session.client_name,
+                    "system_power:invalid",
+                    AuditOutcome::Denied,
+                );
+                push_ack(
+                    &mut outbound_json,
+                    BridgeAck::failure(
+                        request_id,
+                        "system_power",
+                        "Invalid system_power action",
+                        ts_ms,
+                    ),
+                );
+                return InboundProcessResult {
+                    outbound_json,
+                    interval_changed,
+                };
+            }
             if cfg.require_notch_confirm_for_power_and_kill {
                 match queue_critical_notch_gate(
                     deps,
                     &session.client_name,
                     &request_id,
                     "system_power",
-                    format!("Solicitud de energía desde Android: {action}"),
+                    format!("Solicitud de energía desde Android: {normalized}"),
                 ) {
                     Ok(()) => push_ack(
                         &mut outbound_json,
@@ -629,7 +735,7 @@ pub(super) async fn process_inbound_message(
                             ts_ms,
                         ),
                     ),
-                    Err(_) => push_ack(
+                    Err(ApprovalState::LockedOut) => push_ack(
                         &mut outbound_json,
                         BridgeAck::failure(
                             request_id,
@@ -638,47 +744,35 @@ pub(super) async fn process_inbound_message(
                             ts_ms,
                         ),
                     ),
+                    Err(_) => push_ack(
+                        &mut outbound_json,
+                        BridgeAck::failure(
+                            request_id,
+                            "system_power",
+                            "Approval gate busy",
+                            ts_ms,
+                        ),
+                    ),
                 }
             } else {
-                let normalized = action.trim().to_ascii_lowercase();
-                match normalized.as_str() {
-                    "lock" | "display_off" | "sleep" | "restart" | "shutdown" => {
-                        deps.events.emit_json(
-                            "bridge:system_power",
-                            serde_json::json!({ "action": normalized }),
-                        );
-                        deps.record_audit(
-                            &session.client_name,
-                            &format!("system_power:{normalized}"),
-                            AuditOutcome::Ok,
-                        );
-                        push_ack(
-                            &mut outbound_json,
-                            BridgeAck::success(
-                                request_id,
-                                "system_power",
-                                format!("System power dispatched: {normalized}"),
-                                ts_ms,
-                            ),
-                        );
-                    }
-                    _ => {
-                        deps.record_audit(
-                            &session.client_name,
-                            "system_power:invalid",
-                            AuditOutcome::Denied,
-                        );
-                        push_ack(
-                            &mut outbound_json,
-                            BridgeAck::failure(
-                                request_id,
-                                "system_power",
-                                "Invalid system_power action",
-                                ts_ms,
-                            ),
-                        );
-                    }
-                }
+                deps.events.emit_json(
+                    "bridge:system_power",
+                    serde_json::json!({ "action": normalized }),
+                );
+                deps.record_audit(
+                    &session.client_name,
+                    &format!("system_power:{normalized}"),
+                    AuditOutcome::Ok,
+                );
+                push_ack(
+                    &mut outbound_json,
+                    BridgeAck::success(
+                        request_id,
+                        "system_power",
+                        format!("System power dispatched: {normalized}"),
+                        ts_ms,
+                    ),
+                );
             }
         }
         BridgeInboundMessage::ProcessKill {
@@ -686,6 +780,60 @@ pub(super) async fn process_inbound_message(
             pid,
             name,
         } => {
+            if !cap_enabled("notch_controls") {
+                deps.record_audit(&session.client_name, "process_kill", AuditOutcome::Blocked);
+                push_ack(
+                    &mut outbound_json,
+                    BridgeAck::failure(
+                        request_id,
+                        "process_kill",
+                        "notch_controls disabled",
+                        ts_ms,
+                    ),
+                );
+                return InboundProcessResult {
+                    outbound_json,
+                    interval_changed,
+                };
+            }
+            if deps.auto_deny_on_session_lock.load(Ordering::Acquire)
+                && deps.approval.is_workstation_locked()
+            {
+                deps.record_audit(&session.client_name, "process_kill", AuditOutcome::Blocked);
+                push_ack(
+                    &mut outbound_json,
+                    BridgeAck::failure(
+                        request_id,
+                        "process_kill",
+                        "Workstation locked (WTS_SESSION_LOCK)",
+                        ts_ms,
+                    ),
+                );
+                return InboundProcessResult {
+                    outbound_json,
+                    interval_changed,
+                };
+            }
+            if pid == 0 {
+                deps.record_audit(
+                    &session.client_name,
+                    "process_kill:invalid",
+                    AuditOutcome::Denied,
+                );
+                push_ack(
+                    &mut outbound_json,
+                    BridgeAck::failure(
+                        request_id,
+                        "process_kill",
+                        "Invalid process_kill pid (must be > 0)",
+                        ts_ms,
+                    ),
+                );
+                return InboundProcessResult {
+                    outbound_json,
+                    interval_changed,
+                };
+            }
             if cfg.require_notch_confirm_for_power_and_kill {
                 match queue_critical_notch_gate(
                     deps,
@@ -703,7 +851,7 @@ pub(super) async fn process_inbound_message(
                             ts_ms,
                         ),
                     ),
-                    Err(_) => push_ack(
+                    Err(ApprovalState::LockedOut) => push_ack(
                         &mut outbound_json,
                         BridgeAck::failure(
                             request_id,
@@ -712,22 +860,16 @@ pub(super) async fn process_inbound_message(
                             ts_ms,
                         ),
                     ),
-                }
-            } else if pid == 0 {
-                deps.record_audit(
-                    &session.client_name,
-                    "process_kill:invalid",
-                    AuditOutcome::Denied,
-                );
-                push_ack(
-                    &mut outbound_json,
-                    BridgeAck::failure(
-                        request_id,
-                        "process_kill",
-                        "Invalid process_kill pid (must be > 0)",
-                        ts_ms,
+                    Err(_) => push_ack(
+                        &mut outbound_json,
+                        BridgeAck::failure(
+                            request_id,
+                            "process_kill",
+                            "Approval gate busy",
+                            ts_ms,
+                        ),
                     ),
-                );
+                }
             } else {
                 deps.events.emit_json(
                     "bridge:process_kill",
@@ -1062,16 +1204,20 @@ pub(super) async fn process_inbound_message(
         }
         BridgeInboundMessage::PhoneStatus {
             request_id,
-            device_id,
+            device_id: _,
             battery_percent,
             is_charging,
         } => {
-            let id = device_id.unwrap_or_else(|| {
-                format!(
-                    "dev-{}",
-                    session.client_name.to_ascii_lowercase().replace(' ', "-")
-                )
-            });
+            // SEC-L3: Derive presence identity from the authenticated session, never untrusted payload.
+            let id = session
+                .authenticated_device_id
+                .clone()
+                .unwrap_or_else(|| {
+                    format!(
+                        "dev-{}",
+                        session.client_name.to_ascii_lowercase().replace(' ', "-")
+                    )
+                });
             deps.events.emit_json(
                 "bridge:device_presence",
                 serde_json::json!({
@@ -1117,6 +1263,47 @@ pub(super) async fn process_inbound_message(
                     interval_changed,
                 };
             }
+            if deps.auto_deny_on_session_lock.load(Ordering::Acquire)
+                && deps.approval.is_workstation_locked()
+            {
+                deps.record_audit(&session.client_name, "action", AuditOutcome::Blocked);
+                push_ack(
+                    &mut outbound_json,
+                    BridgeAck::failure(
+                        request_id,
+                        "action",
+                        "Workstation locked (WTS_SESSION_LOCK)",
+                        ts_ms,
+                    ),
+                );
+                return InboundProcessResult {
+                    outbound_json,
+                    interval_changed,
+                };
+            }
+            // SEC-M7: Validate macro against whitelist BEFORE emitting UI events.
+            let classified = match macro_exec::classify_whitelisted_macro(&action_type, &payload) {
+                Ok(c) => c,
+                Err(err_msg) => {
+                    deps.record_audit(
+                        &session.client_name,
+                        &format!("action:{}:denied", action_type.trim()),
+                        AuditOutcome::Denied,
+                    );
+                    push_ack(
+                        &mut outbound_json,
+                        BridgeAck::failure(request_id, "action", err_msg, ts_ms),
+                    );
+                    return InboundProcessResult {
+                        outbound_json,
+                        interval_changed,
+                    };
+                }
+            };
+            let power_plan_target = match classified {
+                macro_exec::WhitelistedMacro::PowerPlan(plan) => Some(plan),
+                _ => None,
+            };
             deps.events.emit_json(
                 "bridge:macro_action",
                 serde_json::json!({
@@ -1126,10 +1313,6 @@ pub(super) async fn process_inbound_message(
                     "payload": payload,
                 }),
             );
-            let power_plan_target = match macro_exec::classify_whitelisted_macro(&action_type, &payload) {
-                Ok(macro_exec::WhitelistedMacro::PowerPlan(plan)) => Some(plan),
-                _ => None,
-            };
             if deps.media_service.is_live() {
                 let at = action_type.clone();
                 let pl = payload.clone();

@@ -535,6 +535,7 @@ internal fun BridgeConnectionTabContent(
                 value = token,
                 onValueChange = onTokenChange,
                 label = stringResource(R.string.bridge_bearer_token_label),
+                isSecret = true,
                 modifier = Modifier
                     .fillMaxWidth()
                     .testTag("bridge_token_input")

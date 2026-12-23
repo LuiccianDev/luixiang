@@ -179,10 +179,14 @@ class MainThreadIoOffloadTest {
         assertTrue(decoded is ByteArray)
         assertArrayEquals(payloadBytes, decoded as ByteArray)
 
-        assertEquals("https://example.com/art.jpg", resolveAlbumArtworkModel("https://example.com/art.jpg"))
+        assertNull(resolveAlbumArtworkModel("https://example.com/art.jpg"))
+        assertNull(resolveAlbumArtworkModel("file:///data/user/0/com.luixiang.deskdeck/files/x.png"))
+        assertNull(resolveAlbumArtworkModel("content://media/external/images/1"))
         assertNull(resolveAlbumArtworkModel(null))
         assertNull(resolveAlbumArtworkModel("   "))
         assertNull(resolveAlbumArtworkModel("data:image/png;base64"))
+        val oversized = "data:image/png;base64," + Base64.encodeToString(ByteArray(300 * 1024), Base64.NO_WRAP)
+        assertNull(resolveAlbumArtworkModel(oversized))
     }
 
     @Test

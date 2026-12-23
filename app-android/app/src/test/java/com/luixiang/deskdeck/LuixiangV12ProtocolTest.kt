@@ -290,7 +290,8 @@ class LuixiangV12ProtocolTest {
                     allowRestWhenPreview = true
                 )
             )
-            assertTrue(
+            // SEC-H3: sendShelfPush must NOT leak Bearer tokens via REST fallback while in PREVIEW mode.
+            assertFalse(
                 client.sendShelfPush(
                     config = cfg,
                     kind = "link",
@@ -298,9 +299,46 @@ class LuixiangV12ProtocolTest {
                     content = "https://example.local/spec"
                 )
             )
+            assertTrue(capturedPayloads.isEmpty())
+
+            // Explicit REST fallback (allowRestWhenPreview = true) still enforces no Origin / no query token.
+            assertTrue(
+                client.dispatchCommand(
+                    config = cfg,
+                    bodyJson = com.luixiang.deskdeck.data.bridge.BridgeCommandPayloads.shelfPush(
+                        "link",
+                        "Spec",
+                        "https://example.local/spec"
+                    ),
+                    restFallbackEndpoint = "/api/shelf/push",
+                    allowRestWhenPreview = true
+                )
+            )
             assertEquals(1, capturedPayloads.size)
             assertEquals("/api/shelf/push", capturedPayloads[0].first)
             assertTrue(capturedPayloads[0].second.contains("shelf_push"))
+
+            // SEC-M11: Bluetooth RFCOMM mode must never emit HTTP/TCP fallback requests even when allowed.
+            val btCfg = BridgeConfig(
+                mode = ConnectionMode.BLUETOOTH_RFCOMM,
+                bluetoothDeviceAddress = "AA:BB:CC:DD:EE:FF",
+                host = "127.0.0.1",
+                port = 8765,
+                authToken = "test-token"
+            )
+            assertFalse(
+                client.dispatchCommand(
+                    config = btCfg,
+                    bodyJson = com.luixiang.deskdeck.data.bridge.BridgeCommandPayloads.shelfPush(
+                        "link",
+                        "BT",
+                        "https://example.local/bt"
+                    ),
+                    restFallbackEndpoint = "/api/shelf/push",
+                    allowRestWhenPreview = true
+                )
+            )
+            assertEquals(1, capturedPayloads.size)
         } finally {
             client.close()
         }
@@ -454,9 +492,9 @@ class LuixiangV12ProtocolTest {
             assertFalse(client.sendPhoneStatus(cfg, 84, true))
             assertTrue(restPaths.isEmpty())
 
-            // Disconnected: sendShelfPush uses the sole /api/shelf/push REST fallback
-            assertTrue(client.sendShelfPush(cfg, "link", "Bridge Spec", "https://example.local/bridge"))
-            assertEquals(listOf("/api/shelf/push"), restPaths)
+            // SEC-H3: Disconnected PREVIEW mode never leaks credentials via REST fallback for sendShelfPush.
+            assertFalse(client.sendShelfPush(cfg, "link", "Bridge Spec", "https://example.local/bridge"))
+            assertTrue(restPaths.isEmpty())
 
             // Connected: WS-only commands travel over WebSocket with requestId
             withTimeout(2_000L) {
@@ -466,7 +504,7 @@ class LuixiangV12ProtocolTest {
             assertTrue(client.sendMacroAction(cfg, obsMacro))
             assertTrue(client.sendPowerCommand(cfg, PcPowerAction.SLEEP))
             assertTrue(client.sendPhoneStatus(cfg, 84, true))
-            assertEquals(listOf("/api/shelf/push"), restPaths)
+            assertTrue(restPaths.isEmpty())
 
             val parsedFrames = sentWsFrames.map { JSONObject(it) }
             val phoneFrame = parsedFrames.last { it.optString("type") == "phone_status" }

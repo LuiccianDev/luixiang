@@ -3,10 +3,15 @@ package com.luixiang.deskdeck.data.bridge
 import com.luixiang.deskdeck.data.model.BridgeConfig
 import com.luixiang.deskdeck.data.model.ConnectionMode
 import okhttp3.ConnectionSpec
+import okhttp3.Dns
 import okhttp3.Interceptor
 import okhttp3.OkHttpClient
 import okhttp3.Response
 import okhttp3.TlsVersion
+import java.net.Inet4Address
+import java.net.Inet6Address
+import java.net.InetAddress
+import java.net.UnknownHostException
 import java.security.MessageDigest
 import java.security.SecureRandom
 import java.security.cert.CertificateException
@@ -20,6 +25,8 @@ import javax.net.ssl.X509TrustManager
  * Builds OkHttpClient instances tailored for Luixiang Bridge v1.2 security rules:
  * - Never sends an `Origin` header (prevents CSWSH / BrowserOriginBlocked).
  * - Rejects query-string tokens (`?token=...`) at the interceptor layer.
+ * - Disables HTTP/SSL redirects so every hop passes [BridgeSecurityInterceptor].
+ * - Restricts DNS resolution to loopback / private / link-local addresses only.
  * - Requires TLS 1.3 (`wss://` / `https://`) + SHA-256 certificate fingerprint pinning
  *   whenever [ConnectionMode.WIFI_LAN] is active.
  */
@@ -29,6 +36,29 @@ object BridgeOkHttpFactory {
         OkHttpClient.Builder().build()
     }
 
+    private val localOnlyDns = object : Dns {
+        override fun lookup(hostname: String): List<InetAddress> {
+            val addresses = Dns.SYSTEM.lookup(hostname)
+            if (addresses.isEmpty() || addresses.any { !isAllowedLocalAddress(it) }) {
+                throw UnknownHostException("Refusing connection to non-local resolved address for $hostname")
+            }
+            return addresses
+        }
+    }
+
+    internal fun isAllowedLocalAddress(addr: InetAddress): Boolean = when (addr) {
+        is Inet4Address -> addr.isLoopbackAddress || addr.isSiteLocalAddress || addr.isLinkLocalAddress
+        is Inet6Address -> {
+            if (addr.isLoopbackAddress || addr.isLinkLocalAddress) {
+                true
+            } else {
+                val first = addr.address.firstOrNull()?.toInt()?.and(0xFF) ?: 0
+                (first and 0xFE) == 0xFC
+            }
+        }
+        else -> false
+    }
+
     fun createClient(
         configProvider: () -> BridgeConfig,
         connectTimeoutMs: Long = 3_000L,
@@ -36,10 +66,15 @@ object BridgeOkHttpFactory {
         pingIntervalMs: Long = 0L
     ): OkHttpClient {
         val config = configProvider()
+        val interceptor = BridgeSecurityInterceptor(configProvider)
         val builder = sharedBaseClient.newBuilder()
             .connectTimeout(connectTimeoutMs, TimeUnit.MILLISECONDS)
             .readTimeout(readTimeoutMs, TimeUnit.MILLISECONDS)
-            .addInterceptor(BridgeSecurityInterceptor(configProvider))
+            .followRedirects(false)
+            .followSslRedirects(false)
+            .dns(localOnlyDns)
+            .addInterceptor(interceptor)
+            .addNetworkInterceptor(interceptor)
 
         if (pingIntervalMs > 0L) {
             builder.pingInterval(pingIntervalMs, TimeUnit.MILLISECONDS)
@@ -113,10 +148,10 @@ object BridgeOkHttpFactory {
             if (chain.isNullOrEmpty()) {
                 throw CertificateException("Empty server certificate chain")
             }
-            val matched = chain.any { cert ->
-                sha256Hex(cert.encoded) == expectedHexSha256 ||
-                    sha256Hex(cert.publicKey.encoded) == expectedHexSha256
-            }
+            val leaf = chain[0]
+            leaf.checkValidity()
+            val matched = sha256Hex(leaf.encoded) == expectedHexSha256 ||
+                sha256Hex(leaf.publicKey.encoded) == expectedHexSha256
             if (!matched) {
                 throw CertificateException("TLS certificate SHA-256 pin mismatch")
             }

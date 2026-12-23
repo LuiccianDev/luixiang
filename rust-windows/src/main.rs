@@ -152,6 +152,7 @@ fn main() {
     let run_res = tauri::Builder::default()
         .setup(move |app| {
             let app_handle = app.handle().clone();
+            let shared_settings = Arc::new(Mutex::new(settings.clone()));
             let hotkeys = spawn_hotkey_and_session_thread(
                 app_handle.clone(),
                 initial_shortcuts,
@@ -160,6 +161,7 @@ fn main() {
                 android_outbound_tx.clone(),
                 Arc::clone(&db),
                 Arc::clone(&hello_unlock_lease),
+                Arc::clone(&shared_settings),
             );
 
             let prev_cpu: Arc<Mutex<Option<CpuTimesSample>>> = Arc::new(Mutex::new(None));
@@ -177,7 +179,6 @@ fn main() {
                 MediaServiceHandle::spawn(Arc::clone(&events), android_outbound_tx.clone());
             let pomodoro_state = Arc::new(Mutex::new(PomodoroStateSnapshot::default()));
 
-            let shared_settings = Arc::new(Mutex::new(settings.clone()));
             let paired_settings = Arc::clone(&shared_settings);
             let paired_paths = paths.clone();
             let on_device_paired: Arc<dyn Fn(luixiang_desktop_notch::storage::PairedAndroidDeviceRecord) + Send + Sync> =
@@ -248,6 +249,7 @@ fn main() {
                 paths: paths.clone(),
                 db: Arc::clone(&db),
                 approval: Arc::clone(&approval),
+                hello_unlock_lease: Arc::clone(&hello_unlock_lease),
                 stay_awake_active: Arc::clone(&stay_awake_active),
                 prev_cpu: Arc::clone(&prev_cpu),
                 last_now_playing,

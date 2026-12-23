@@ -1,5 +1,16 @@
 use super::*;
 
+const MAX_PENDING_ANDROID_GATES: usize = 1;
+static PENDING_ANDROID_GATES: std::sync::atomic::AtomicUsize =
+    std::sync::atomic::AtomicUsize::new(0);
+
+struct PendingGateGuard;
+impl Drop for PendingGateGuard {
+    fn drop(&mut self) {
+        PENDING_ANDROID_GATES.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
 pub(super) fn queue_critical_notch_gate(
     deps: &BridgeRuntimeDeps,
     client_name: &str,
@@ -49,7 +60,16 @@ pub(super) fn queue_critical_notch_gate(
             drive_bridge_gate_timer(deps_c, client_owned, action_owned, rx).await;
         });
     } else {
+        // Bound queued Android gate tasks so a paired device cannot starve the shared MCP/Notch gate.
+        let prev = PENDING_ANDROID_GATES.fetch_add(1, Ordering::AcqRel);
+        if prev >= MAX_PENDING_ANDROID_GATES {
+            PENDING_ANDROID_GATES.fetch_sub(1, Ordering::AcqRel);
+            deps.record_audit(client_name, &format!("gate_busy:{action_type}"), AuditOutcome::Blocked);
+            return Err(ApprovalState::Expired);
+        }
+        let guard = PendingGateGuard;
         tokio::spawn(async move {
+            let _guard = guard;
             let _permit = deps_c.approval.acquire_gate().await;
             if deps_c.auto_deny_on_session_lock.load(Ordering::Acquire)
                 && deps_c.approval.is_workstation_locked()

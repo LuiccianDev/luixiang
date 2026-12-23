@@ -362,13 +362,30 @@ pub(super) async fn handle_rest_shelf_push(
     peer_ip_tag: Option<Extension<PeerIpTag>>,
     headers: HeaderMap,
     uri: Uri,
-    Json(body): Json<RestShelfPushRequest>,
+    body_bytes: axum::body::Bytes,
 ) -> Response {
     let is_tls = tls_tag.map(|Extension(t)| t.0).unwrap_or(false);
     let peer_ip = peer_ip_tag.map(|Extension(p)| p.0);
+    // SEC-M6: Authenticate and enforce Origin/rate-limit BEFORE parsing untrusted JSON body.
     let authorized = match authorize_http_request(&deps, &headers, &uri, is_tls, peer_ip).await {
         Ok(auth) => auth,
         Err(resp) => return resp,
+    };
+    let body: RestShelfPushRequest = match serde_json::from_slice(&body_bytes) {
+        Ok(parsed) => parsed,
+        Err(_) => {
+            let ts_ms = unix_timestamp_ms().max(0) as u64;
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(BridgeAck::failure(
+                    format!("rest-shelf-{ts_ms}"),
+                    "shelf_push",
+                    "Invalid JSON payload",
+                    ts_ms,
+                )),
+            )
+                .into_response();
+        }
     };
     let persisted = authorized.persisted;
     let client_label = authorized.auth.device_id().unwrap_or("DeskDeck-HTTP");

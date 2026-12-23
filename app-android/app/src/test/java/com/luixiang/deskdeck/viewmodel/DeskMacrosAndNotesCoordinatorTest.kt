@@ -26,6 +26,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -206,9 +207,13 @@ class DeskMacrosAndNotesCoordinatorTest {
             assertTrue(feedback.isEmpty())
 
             coordinator.handleSharedText(subject = "Docs", content = "https://example.com")
+            assertEquals("https://example.com", uiState.value.pendingShelfDraft)
             awaitCondition { feedback.any { it.contains("Docs") } }
+            coordinator.clearPendingShelfDraft()
+            assertNull(uiState.value.pendingShelfDraft)
 
             coordinator.handleSharedText(subject = null, content = "Plain snippet")
+            assertEquals("Plain snippet", uiState.value.pendingShelfDraft)
             awaitCondition { feedback.any { it.contains("Shared Text") } }
 
             // Tasks, rules, and On-Air toggle

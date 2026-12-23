@@ -15,7 +15,9 @@ pub(super) async fn handle_ws_upgrade(
         Err(resp) => return resp,
     };
 
-    ws.on_upgrade(move |socket| handle_ws_connection(socket, deps, authorized.auth))
+    ws.max_message_size(512 * 1024)
+        .max_frame_size(128 * 1024)
+        .on_upgrade(move |socket| handle_ws_connection(socket, deps, authorized.auth))
 }
 
 struct ClientCountGuard {

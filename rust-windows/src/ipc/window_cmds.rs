@@ -174,7 +174,7 @@ pub async fn notch_get_settings(
         let Ok(cfg) = settings.lock() else {
             return IpcEnvelope::err("STORAGE_IO_ERROR", "Settings lock poisoned", false);
         };
-        IpcEnvelope::ok(cfg.clone())
+        IpcEnvelope::ok(cfg.sanitized_for_ipc())
     })
     .await
 }
@@ -190,6 +190,20 @@ pub(super) fn apply_settings_patch_with_hello_gate<F>(
 where
     F: FnOnce(&str) -> Result<HelloVerifyData, VaultError>,
 {
+    if let Some(obj) = patch.as_object() {
+        for forbidden in ["androidBridge", "mcpServer"] {
+            if obj.contains_key(forbidden) {
+                return IpcEnvelope::err(
+                    "INVALID_PAYLOAD",
+                    format!(
+                        "Domain `{forbidden}` must be modified via its dedicated IPC command."
+                    ),
+                    true,
+                );
+            }
+        }
+    }
+
     let Ok(_policy_guard) = policy_write_lock.lock() else {
         return IpcEnvelope::err("STORAGE_IO_ERROR", "Settings policy lock poisoned", false);
     };

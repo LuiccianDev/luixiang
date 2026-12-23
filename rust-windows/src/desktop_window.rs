@@ -1878,6 +1878,7 @@ struct HotkeyThreadContext {
     pending_sync: Arc<Mutex<Option<SyncHotkeysRequest>>>,
     db: Arc<Mutex<LocalDatabase>>,
     hello_unlock_lease: Arc<HelloUnlockLease>,
+    settings: Arc<Mutex<crate::storage::AppPersistedSettings>>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -1992,17 +1993,25 @@ fn capture_clipboard_update(ctx: &HotkeyThreadContext) {
             .unwrap_or(false);
 
         if inserted {
-            let _ = ctx.app.emit(
-                "clipboard:entry_added",
-                ClipboardCapturedEvent {
-                    entry_id,
-                    kind: kind.to_string(),
-                    title,
-                    preview,
-                    source_app: "Windows".to_string(),
-                    captured_at_ms: now_ms,
-                },
-            );
+            // SEC-M3: Do not emit plaintext clipboard previews into the WebView while locked.
+            let protect_clipboard = ctx
+                .settings
+                .lock()
+                .map(|s| s.face_id_hello_config.protect_clipboard)
+                .unwrap_or(true);
+            if !protect_clipboard || ctx.hello_unlock_lease.is_unlocked() {
+                let _ = ctx.app.emit(
+                    "clipboard:entry_added",
+                    ClipboardCapturedEvent {
+                        entry_id,
+                        kind: kind.to_string(),
+                        title,
+                        preview,
+                        source_app: "Windows".to_string(),
+                        captured_at_ms: now_ms,
+                    },
+                );
+            }
         }
     }
 }
@@ -2148,6 +2157,7 @@ pub fn spawn_hotkey_and_session_thread(
     android_outbound_tx: tokio::sync::broadcast::Sender<String>,
     db: Arc<Mutex<LocalDatabase>>,
     hello_unlock_lease: Arc<HelloUnlockLease>,
+    settings: Arc<Mutex<crate::storage::AppPersistedSettings>>,
 ) -> HotkeyThreadHandle {
     let msg_hwnd = Arc::new(AtomicIsize::new(0));
     let pending_sync: Arc<Mutex<Option<SyncHotkeysRequest>>> = Arc::new(Mutex::new(None));
@@ -2167,6 +2177,7 @@ pub fn spawn_hotkey_and_session_thread(
             pending_sync: Arc::clone(&pending_sync_bg),
             db,
             hello_unlock_lease,
+            settings,
         });
 
         let _ = thread::Builder::new()

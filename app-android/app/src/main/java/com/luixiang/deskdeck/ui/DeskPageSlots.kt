@@ -171,7 +171,8 @@ private fun DeskStatePageSlot(
         DeskPageId.NOTCH_CONTROLS -> NotchControlsPage(
             state = state,
             onTriggerNotchControl = viewModel::triggerNotchControl,
-            onPushShelfItem = viewModel::pushQuickShelfItem
+            onPushShelfItem = viewModel::pushQuickShelfItem,
+            onConsumePendingShelfDraft = viewModel::clearPendingShelfDraft
         )
 
         DeskPageId.STAY_AWAKE -> StayAwakePage(

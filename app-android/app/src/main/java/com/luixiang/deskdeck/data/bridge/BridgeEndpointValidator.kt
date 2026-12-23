@@ -130,6 +130,16 @@ object BridgeEndpointValidator {
         mode: ConnectionMode,
         headers: Map<String, String> = emptyMap()
     ): EndpointValidationResult {
+        // SEC-M11: Bluetooth RFCOMM mode must never emit HTTP/TCP fallback requests.
+        if (mode == ConnectionMode.BLUETOOTH_RFCOMM) {
+            return EndpointValidationResult(
+                isAllowed = false,
+                scopeLabel = "BluetoothNoHttp",
+                reason = "HTTP/TCP fallback requests are blocked in Bluetooth RFCOMM mode.",
+                errorCode = "BluetoothNoHttp"
+            )
+        }
+
         val hasOriginHeader = headers.keys.any { it.equals("Origin", ignoreCase = true) }
         if (hasOriginHeader) {
             return EndpointValidationResult(

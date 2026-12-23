@@ -246,4 +246,22 @@ class BluetoothRfcommConnectorTest {
 
         assertTrue("onCancelClose must close the blocking stream", streamClosed.get())
     }
+
+    @Test
+    fun readBoundedLine_allows260KiBArtworkFrame_andRejectsOver512KiB() {
+        val artworkFrame = "a".repeat(260 * 1024) + "\n"
+        val parsed = BluetoothRfcommConnector.readBoundedLine(
+            artworkFrame.byteInputStream(StandardCharsets.UTF_8)
+        )
+        assertEquals(260 * 1024, parsed?.length)
+
+        val oversized = ("x".repeat(512 * 1024 + 1) + "\n").byteInputStream(StandardCharsets.UTF_8)
+        var threw = false
+        try {
+            BluetoothRfcommConnector.readBoundedLine(oversized)
+        } catch (_: IOException) {
+            threw = true
+        }
+        assertTrue("Oversized >512 KiB RFCOMM line must throw IOException", threw)
+    }
 }

@@ -39,10 +39,14 @@ pub(super) fn check_and_record_cooldown(key: &str, now: Instant) -> Result<(), S
     let mut guard = cooldown_map()
         .lock()
         .map_err(|_| "Cooldown lock error".to_string())?;
+    guard.retain(|_, ts| now.duration_since(*ts) < MACRO_COOLDOWN * 10);
     if let Some(prev) = guard.get(key) {
         if now.duration_since(*prev) < MACRO_COOLDOWN {
             return Err("Espera un momento antes de repetir esta acción.".to_string());
         }
+    }
+    if guard.len() >= 128 && !guard.contains_key(key) {
+        return Err("Demasiadas acciones simultáneas.".to_string());
     }
     guard.insert(key.to_string(), now);
     Ok(())
@@ -371,7 +375,15 @@ pub(super) fn execute_whitelisted_macro(
     label: &str,
 ) -> Result<String, String> {
     let classified = classify_whitelisted_macro(action_type, payload)?;
-    let cooldown_key = format!("macro:{}:{}", action_type.trim(), payload.trim());
+    // SEC-M7: Canonical cooldown key prevents casing/alias bypass and unbounded map growth.
+    let cooldown_key = match &classified {
+        WhitelistedMacro::LaunchApp(app) => format!("app:{app}"),
+        WhitelistedMacro::Hotkey(hk) => format!("hotkey:{hk}"),
+        WhitelistedMacro::PowerPlan(plan) => format!("power:{plan}"),
+        WhitelistedMacro::EventOnly => {
+            format!("event:{}", action_type.trim().to_ascii_uppercase())
+        }
+    };
     check_and_record_cooldown(&cooldown_key, Instant::now())?;
 
     match classified {

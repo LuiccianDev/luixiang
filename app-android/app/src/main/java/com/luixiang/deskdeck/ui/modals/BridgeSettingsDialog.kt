@@ -340,6 +340,8 @@ fun BridgeSettingsDialog(
         SideEffect {
             dialogWindowProvider?.window?.let { win ->
                 runCatching {
+                    // SEC-M12: Prevent screenshots/Recents snapshots from capturing the decrypted Bearer token.
+                    win.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
                     win.setDimAmount(0.38f)
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                         win.addFlags(WindowManager.LayoutParams.FLAG_BLUR_BEHIND)

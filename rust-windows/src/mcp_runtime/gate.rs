@@ -234,6 +234,19 @@ pub(super) async fn handle_tools_call(
         }
     }
 
+    // SEC-L1: Re-verify tool permission after waiting up to 120s for approval.
+    let post_cfg = deps.read_config();
+    let mut post_perms = post_cfg.permissions.clone();
+    post_perms.enforce_invariants();
+    if !post_cfg.enabled || !post_perms.is_permission_enabled(def.permission) {
+        deps.record_audit(&info.client_id, def.name, AuditOutcome::Blocked);
+        return jsonrpc_error(
+            Some(id),
+            -32003,
+            &format!("Permission revoked for MCP tool `{}`", def.name),
+        );
+    }
+
     let deps_exec = deps.clone();
     let tool_owned = def.name.to_string();
     let exec_res = tokio::task::spawn_blocking(move || {

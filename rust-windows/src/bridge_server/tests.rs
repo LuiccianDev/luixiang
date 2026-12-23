@@ -1836,7 +1836,7 @@
     }
 
     #[tokio::test]
-    async fn ws_wifi_lan_hello_treats_blank_pairing_session_id_as_none_and_rejects_expired_non_empty() {
+    async fn ws_wifi_lan_hello_requires_single_use_qr_session_for_bootstrap_and_allows_device_reconnect() {
         let dir = std::env::temp_dir().join(format!("luixiang-blanksid-{}", unix_timestamp_ms()));
         let _ = std::fs::create_dir_all(&dir);
         let (deps, _) = make_test_deps(&dir, "blanksid-token");
@@ -1845,7 +1845,8 @@
             cfg.transport = AndroidTransportMode::WifiLanWss;
         }
 
-        for blank in [Some(String::new()), Some("   ".to_string())] {
+        // SEC-H1: Missing or blank pairingSessionId with BootstrapToken on WifiLanWss must fail closed.
+        for missing_sid in [None, Some(String::new()), Some("   ".to_string())] {
             let mut session = WsClientSessionState::new(1, &BridgeAuthContext::BootstrapToken);
             let res = process_inbound_message(
                 &deps,
@@ -1857,22 +1858,104 @@
                     protocol_version: "1.2".to_string(),
                     mode: "WIFI_LAN".to_string(),
                     capabilities: vec!["system_stats".to_string()],
-                    pairing_session_id: blank,
+                    pairing_session_id: missing_sid,
                 },
             )
             .await;
             assert!(
-                session.hello_negotiated,
-                "Blank pairingSessionId must be ignored like None"
+                !session.hello_negotiated,
+                "Missing/blank pairingSessionId must not enroll on WifiLanWss with BootstrapToken"
             );
             assert!(
-                res.outbound_json.iter().any(|s| s.contains("\"type\":\"hello_ack\"")),
-                "Expected hello_ack for blank pairingSessionId: {:?}",
+                res.outbound_json
+                    .iter()
+                    .any(|s| s.contains("\"ok\":false") && s.contains("QrSessionExpired")),
+                "Expected QrSessionExpired for missing/blank pairingSessionId: {:?}",
                 res.outbound_json
             );
         }
 
-        let mut rejected_session = WsClientSessionState::new(2, &BridgeAuthContext::BootstrapToken);
+        // Valid QR session succeeds once and is consumed atomically (single-use).
+        let qr = ActiveQrSession::rotate("192.168.1.42", 8765, "9E:4A")
+            .expect("rotate active qr session");
+        let valid_sid = qr.session_id.clone();
+        *deps.qr_session.lock().unwrap() = Some(qr);
+
+        let mut enrolled_session = WsClientSessionState::new(2, &BridgeAuthContext::BootstrapToken);
+        let enrolled_res = process_inbound_message(
+            &deps,
+            &mut enrolled_session,
+            BridgeInboundMessage::Hello {
+                request_id: "h-ok".to_string(),
+                client: "Pixel-LAN".to_string(),
+                device_id: None,
+                protocol_version: "1.2".to_string(),
+                mode: "WIFI_LAN".to_string(),
+                capabilities: vec!["system_stats".to_string()],
+                pairing_session_id: Some(valid_sid.clone()),
+            },
+        )
+        .await;
+        assert!(enrolled_session.hello_negotiated);
+        assert!(enrolled_res
+            .outbound_json
+            .iter()
+            .any(|s| s.contains("\"type\":\"hello_ack\"")));
+        let paired_id = enrolled_session
+            .authenticated_device_id
+            .clone()
+            .expect("paired device id");
+
+        // Replaying the consumed pairingSessionId must fail with QrSessionExpired.
+        let mut replay_session = WsClientSessionState::new(3, &BridgeAuthContext::BootstrapToken);
+        let replay_res = process_inbound_message(
+            &deps,
+            &mut replay_session,
+            BridgeInboundMessage::Hello {
+                request_id: "h-replay".to_string(),
+                client: "Revoked-Pixel".to_string(),
+                device_id: None,
+                protocol_version: "1.2".to_string(),
+                mode: "WIFI_LAN".to_string(),
+                capabilities: vec!["system_stats".to_string()],
+                pairing_session_id: Some(valid_sid),
+            },
+        )
+        .await;
+        assert!(!replay_session.hello_negotiated);
+        assert!(replay_res
+            .outbound_json
+            .iter()
+            .any(|s| s.contains("\"ok\":false") && s.contains("QrSessionExpired")));
+
+        // An already-paired device token reconnects cleanly without pairingSessionId.
+        let mut reconnect_session = WsClientSessionState::new(
+            4,
+            &BridgeAuthContext::Device {
+                device_id: paired_id,
+            },
+        );
+        let reconnect_res = process_inbound_message(
+            &deps,
+            &mut reconnect_session,
+            BridgeInboundMessage::Hello {
+                request_id: "h-reconnect".to_string(),
+                client: "Pixel-LAN".to_string(),
+                device_id: None,
+                protocol_version: "1.2".to_string(),
+                mode: "WIFI_LAN".to_string(),
+                capabilities: vec!["system_stats".to_string()],
+                pairing_session_id: None,
+            },
+        )
+        .await;
+        assert!(reconnect_session.hello_negotiated);
+        assert!(reconnect_res
+            .outbound_json
+            .iter()
+            .any(|s| s.contains("\"type\":\"hello_ack\"")));
+
+        let mut rejected_session = WsClientSessionState::new(5, &BridgeAuthContext::BootstrapToken);
         let res = process_inbound_message(
             &deps,
             &mut rejected_session,

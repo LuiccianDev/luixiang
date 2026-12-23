@@ -301,12 +301,17 @@ internal class DeskMacrosAndNotesCoordinator(
     fun handleSharedText(subject: String?, content: String?) {
         val clean = content?.trim().orEmpty()
         if (clean.isEmpty()) return
-        val isUrl = clean.startsWith("http://", ignoreCase = true) ||
-            clean.startsWith("https://", ignoreCase = true)
-        val kind = if (isUrl) "link" else "text"
-        val title = subject?.trim()?.takeIf { it.isNotEmpty() }
-            ?: if (isUrl) "Shared Link" else "Shared Text"
-        pushQuickShelfItem(kind = kind, title = title, content = clean)
+        val label = subject?.trim()?.takeIf { it.isNotEmpty() }
+            ?: if (clean.startsWith("http://", ignoreCase = true) ||
+                clean.startsWith("https://", ignoreCase = true)
+            ) "Shared Link" else "Shared Text"
+        // SEC-H3: Never auto-send unconfirmed external ACTION_SEND intents; stage for explicit user tap.
+        uiState.update { it.copy(pendingShelfDraft = clean) }
+        showFeedback("Review in Shelf before sending: $label")
+    }
+
+    fun clearPendingShelfDraft() {
+        uiState.update { if (it.pendingShelfDraft != null) it.copy(pendingShelfDraft = null) else it }
     }
 
     // --- Tasks, Rules & Studio On-Air ---

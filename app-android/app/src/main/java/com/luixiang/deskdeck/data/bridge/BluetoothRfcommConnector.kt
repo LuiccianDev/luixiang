@@ -23,11 +23,11 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 import org.json.JSONObject
-import java.io.BufferedReader
+import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.io.InputStream
-import java.io.InputStreamReader
 import java.io.OutputStream
 import java.nio.charset.StandardCharsets
 import java.util.UUID
@@ -145,6 +145,39 @@ internal class BluetoothRfcommConnector(
          * Pure NDJSON + mandatory `auth` handshake session runner over arbitrary [InputStream]/[OutputStream],
          * shared by live [BluetoothSocket] connections and deterministic JVM unit tests.
          */
+        /**
+         * Reads a single UTF-8 NDJSON line up to [maxBytes] (default 512 KiB so 192 KiB max encoded
+         * album artwork in Base64 ~256 KiB + lyrics + full notes_sync frames never truncate, while
+         * preventing unbounded OOM reads from malicious peers — SEC-L6).
+         */
+        internal fun readBoundedLine(
+            input: InputStream,
+            maxBytes: Int = MAX_RFCOMM_LINE_BYTES
+        ): String? {
+            val buffer = ByteArrayOutputStream(minOf(4096, maxBytes))
+            var sawByte = false
+            while (true) {
+                val b = input.read()
+                if (b == -1) {
+                    return if (!sawByte) null else buffer.toString(StandardCharsets.UTF_8.name())
+                }
+                sawByte = true
+                if (b == '\n'.code) {
+                    return buffer.toString(StandardCharsets.UTF_8.name())
+                }
+                if (b == '\r'.code) {
+                    continue
+                }
+                if (buffer.size() >= maxBytes) {
+                    throw IOException("Bluetooth RFCOMM NDJSON frame exceeded $maxBytes bytes limit.")
+                }
+                buffer.write(b)
+            }
+        }
+
+        private const val MAX_RFCOMM_LINE_BYTES = 512 * 1024
+        private const val BT_AUTH_TIMEOUT_MS = 5_000L
+
         internal suspend fun runRfcommStreamSession(
             input: InputStream,
             output: OutputStream,
@@ -159,7 +192,7 @@ internal class BluetoothRfcommConnector(
             }
         ) = withContext(ioDispatcher) {
             val writeMutex = Mutex()
-            val reader = BufferedReader(InputStreamReader(input, StandardCharsets.UTF_8))
+            val bufferedInput = input.buffered()
 
             suspend fun sendLine(rawJson: String): Boolean {
                 val sanitized = rawJson.replace("\r", " ").replace("\n", " ").trim()
@@ -173,7 +206,7 @@ internal class BluetoothRfcommConnector(
                 }
             }
 
-            // 1. Mandatory first-frame Bearer token handshake
+            // 1. Mandatory first-frame Bearer token handshake (with 5s timeout matching Rust host)
             val authPayload = JSONObject()
                 .put("type", "auth")
                 .put("token", config.authToken.trim())
@@ -181,8 +214,10 @@ internal class BluetoothRfcommConnector(
                 throw IOException("Failed to send Bluetooth RFCOMM auth frame.")
             }
 
-            val authReplyRaw = runCancellableBlockingIo(onCancel = onCancelClose) {
-                reader.readLine()
+            val authReplyRaw = withTimeout(BT_AUTH_TIMEOUT_MS) {
+                runCancellableBlockingIo(onCancel = onCancelClose) {
+                    readBoundedLine(bufferedInput)
+                }
             } ?: throw IOException("Host closed Bluetooth RFCOMM channel during authentication.")
             val authReply = runCatching { JSONObject(authReplyRaw) }.getOrElse {
                 throw IOException("Malformed Bluetooth RFCOMM auth_ack JSON.")
@@ -208,7 +243,7 @@ internal class BluetoothRfcommConnector(
             try {
                 while (isActive) {
                     val line = runCancellableBlockingIo(onCancel = onCancelClose) {
-                        reader.readLine()
+                        readBoundedLine(bufferedInput)
                     } ?: break
                     val trimmed = line.trim()
                     if (trimmed.isEmpty()) continue

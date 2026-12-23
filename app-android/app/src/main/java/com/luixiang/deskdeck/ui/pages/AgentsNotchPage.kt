@@ -42,6 +42,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -170,6 +171,7 @@ fun NotchControlsPage(
     state: DeskUiState,
     onTriggerNotchControl: (NotchControlAction, String?) -> Unit,
     onPushShelfItem: (String, String, String) -> Unit,
+    onConsumePendingShelfDraft: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val space = DeskSpace
@@ -200,6 +202,8 @@ fun NotchControlsPage(
                 )
                 ShelfQuickSendCard(
                     onPushShelfItem = onPushShelfItem,
+                    pendingDraft = state.pendingShelfDraft,
+                    onConsumePendingDraft = onConsumePendingShelfDraft,
                     modifier = Modifier
                         .weight(0.92f)
                         .fillMaxHeight()
@@ -222,6 +226,8 @@ fun NotchControlsPage(
                 )
                 ShelfQuickSendCard(
                     onPushShelfItem = onPushShelfItem,
+                    pendingDraft = state.pendingShelfDraft,
+                    onConsumePendingDraft = onConsumePendingShelfDraft,
                     modifier = Modifier.fillMaxWidth()
                 )
                 Spacer(modifier = Modifier.height(space.bottomScrollPadding))
@@ -651,10 +657,18 @@ private fun NotchActionsCard(
 @Composable
 private fun ShelfQuickSendCard(
     onPushShelfItem: (String, String, String) -> Unit,
+    pendingDraft: String? = null,
+    onConsumePendingDraft: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val space = DeskSpace
     var shelfInput by remember { mutableStateOf("") }
+    LaunchedEffect(pendingDraft) {
+        if (!pendingDraft.isNullOrBlank()) {
+            shelfInput = pendingDraft
+            onConsumePendingDraft()
+        }
+    }
 
     DeskCard(modifier = modifier, cornerRadius = space.cardCornerRadius) {
         Column(

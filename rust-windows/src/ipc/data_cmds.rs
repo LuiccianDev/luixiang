@@ -406,7 +406,7 @@ fn strip_win32_verbatim_prefix(path: &std::path::Path) -> Result<std::path::Path
     Ok(path.to_path_buf())
 }
 
-fn has_explicit_non_drive_scheme(raw: &str) -> bool {
+pub(crate) fn has_explicit_non_drive_scheme(raw: &str) -> bool {
     if raw.contains("://") {
         return true;
     }
