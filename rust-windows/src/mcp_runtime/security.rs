@@ -504,7 +504,7 @@ fn verify_authenticode_offline(file_path: &str) -> bool {
 pub fn build_user_sid_sddl(user_sid: &str) -> String {
     let clean = user_sid.trim();
     if clean.starts_with("S-1-") {
-        format!("D:P(A;;GA;;;{clean})")
+        format!("O:{clean}D:P(A;;GA;;;{clean})")
     } else {
         // Fallback only when SID lookup failed in non-standard environments: restrict to current user.
         "D:P(A;;GA;;;OW)".to_string()
@@ -754,11 +754,11 @@ mod tests {
     fn build_user_sid_sddl_formats_valid_sid_and_falls_back_to_owner_rights() {
         assert_eq!(
             build_user_sid_sddl("S-1-5-21-100-200-300-1001"),
-            "D:P(A;;GA;;;S-1-5-21-100-200-300-1001)"
+            "O:S-1-5-21-100-200-300-1001D:P(A;;GA;;;S-1-5-21-100-200-300-1001)"
         );
         assert_eq!(
             build_user_sid_sddl("  S-1-5-18  "),
-            "D:P(A;;GA;;;S-1-5-18)"
+            "O:S-1-5-18D:P(A;;GA;;;S-1-5-18)"
         );
         assert_eq!(build_user_sid_sddl(""), "D:P(A;;GA;;;OW)");
         assert_eq!(build_user_sid_sddl("local-user"), "D:P(A;;GA;;;OW)");

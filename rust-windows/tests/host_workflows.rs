@@ -429,7 +429,7 @@ async fn mcp_manager_disabled_by_default_and_transport_security_helpers_work_tog
     // Verify SDDL and pipe path formatting invariants.
     assert_eq!(
         build_user_sid_sddl("S-1-5-21-100-200-300-1001"),
-        "D:P(A;;GA;;;S-1-5-21-100-200-300-1001)"
+        "O:S-1-5-21-100-200-300-1001D:P(A;;GA;;;S-1-5-21-100-200-300-1001)"
     );
     assert!(default_user_pipe_path().starts_with(r"\\.\pipe\luixiang-mcp-"));
 

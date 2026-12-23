@@ -282,7 +282,8 @@ async fn luixiang_mcp_rejects_rogue_named_pipe_before_sending_jsonrpc_in_stdio_a
             "Expected non-zero exit code for rogue pipe in {mode_flag} mode"
         );
         assert!(
-            stderr.contains("Refused connection") && stderr.contains("luixiang.exe"),
+            stderr.contains("Refused connection")
+                && (stderr.contains("luixiang.exe") || stderr.contains("owner SID mismatch")),
             "Expected clear rejection error on stderr in {mode_flag} mode, got: {stderr}"
         );
         assert!(

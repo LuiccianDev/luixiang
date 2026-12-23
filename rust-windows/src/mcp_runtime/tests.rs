@@ -127,7 +127,7 @@
         let sid = current_user_sid();
         assert!(sid.starts_with("S-1-"), "expected Windows SID, got {sid}");
         let sddl = build_user_sid_sddl(&sid);
-        assert_eq!(sddl, format!("D:P(A;;GA;;;{sid})"));
+        assert_eq!(sddl, format!("O:{sid}D:P(A;;GA;;;{sid})"));
     }
 
     #[cfg(windows)]
