@@ -6,7 +6,6 @@ authors = ["Luixiang Studio"]
 description = "Native Windows 10/11 Dynamic Notch, Floating Island, local MCP Server & DeskDeck Android Bridge Studio"
 license = "MIT"
 repository = "https://github.com/LuiccianDev/luixiang"
-homepage = "https://github.com/LuiccianDev/luixiang"
 default-run = "luixiang"
 
 [lib]
