@@ -101,6 +101,7 @@ fn default_timeout_secs() -> u32 {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct PendingApproval {
     pub request_id: String,
     pub channel: CommandChannel,
@@ -303,10 +304,11 @@ struct CoordinatorInner {
     active: Option<ActiveGate>,
     always_allowed_actions: HashSet<(String, String)>,
     recent_resolved: VecDeque<String>,
+    workstation_locked: bool,
 }
 
 /// Unified 120s Notch Approval Gate shared idempotently between MCP, Notch UI, DeskDeck Android,
-/// and Win32 `WTS_SESSION_LOCK`.
+/// and Win32 `WTS_SESSION_LOCK` / `WTS_SESSION_UNLOCK`.
 pub struct ApprovalCoordinator {
     gate_mutex: Arc<AsyncMutex<()>>,
     inner: Mutex<CoordinatorInner>,
@@ -326,6 +328,7 @@ impl ApprovalCoordinator {
                 active: None,
                 always_allowed_actions: HashSet::new(),
                 recent_resolved: VecDeque::with_capacity(64),
+                workstation_locked: false,
             }),
         }
     }
@@ -360,6 +363,13 @@ impl ApprovalCoordinator {
         }
     }
 
+    pub fn is_workstation_locked(&self) -> bool {
+        self.inner
+            .lock()
+            .map(|g| g.workstation_locked)
+            .unwrap_or(false)
+    }
+
     pub fn open_gate(
         &self,
         prompt: PendingApproval,
@@ -369,6 +379,18 @@ impl ApprovalCoordinator {
     ) -> oneshot::Receiver<ApprovalResolutionOutcome> {
         let (tx, rx) = oneshot::channel();
         if let Ok(mut guard) = self.inner.lock() {
+            if guard.workstation_locked {
+                let req_id = prompt.request_id.clone();
+                record_recent_id(&mut guard.recent_resolved, req_id.clone());
+                let outcome = ApprovalResolutionOutcome {
+                    request_id: req_id,
+                    state: ApprovalState::LockedOut,
+                    choice_label: None,
+                    source: ResolutionSource::System,
+                };
+                let _ = tx.send(outcome);
+                return rx;
+            }
             guard.active = Some(ActiveGate {
                 prompt,
                 client_key: client_key.into(),
@@ -500,10 +522,12 @@ impl ApprovalCoordinator {
         Ok(outcome)
     }
 
-    /// Immediately clears session-scoped `AlwaysAllow` grants and resolves any active pending
-    /// prompt as `LockedOut` when Windows broadcasts `WTS_SESSION_LOCK`.
+    /// Marks the workstation as locked, immediately clears session-scoped `AlwaysAllow` grants,
+    /// and resolves any active pending prompt as `LockedOut` when Windows broadcasts
+    /// `WTS_SESSION_LOCK`.
     pub fn on_workstation_locked(&self) -> Option<ApprovalResolutionOutcome> {
         let mut guard = self.inner.lock().ok()?;
+        guard.workstation_locked = true;
         guard.always_allowed_actions.clear();
 
         let should_lock = guard
@@ -529,6 +553,13 @@ impl ApprovalCoordinator {
             let _ = tx.send(outcome.clone());
         }
         Some(outcome)
+    }
+
+    /// Clears the persistent workstation-locked flag when Windows broadcasts `WTS_SESSION_UNLOCK`.
+    pub fn on_workstation_unlocked(&self) {
+        if let Ok(mut guard) = self.inner.lock() {
+            guard.workstation_locked = false;
+        }
     }
 }
 
@@ -833,5 +864,135 @@ mod tests {
             !coord.is_always_allowed("c:\\program files\\nodejs\\node.exe", "screen_capture_ocr"),
             "Degraded decision must never populate always_allowed_actions cache"
         );
+    }
+
+    #[tokio::test]
+    async fn open_gate_fails_closed_while_workstation_locked_and_recovers_after_unlock() {
+        let coord = ApprovalCoordinator::new();
+        assert!(!coord.is_workstation_locked());
+
+        // Lock workstation with no active prompt
+        assert!(coord.on_workstation_locked().is_none());
+        assert!(coord.is_workstation_locked());
+
+        // Attempting to open a new gate while locked must fail closed as LockedOut
+        // without storing an ActiveGate.
+        let blocked_prompt = PendingApproval::new_permission(
+            "req-while-locked-1",
+            "Claude Code",
+            "Inspect shelf",
+            true,
+            false,
+            true,
+        );
+        let rx_blocked = coord.open_gate(blocked_prompt, "claude_code", "shelf_list", true);
+        assert!(
+            coord.current_prompt().is_none(),
+            "open_gate while locked must not store an ActiveGate"
+        );
+        let blocked_out = rx_blocked.await.expect("locked outcome");
+        assert_eq!(blocked_out.request_id, "req-while-locked-1");
+        assert_eq!(blocked_out.state, ApprovalState::LockedOut);
+        assert_eq!(blocked_out.source, ResolutionSource::System);
+
+        // Unlocking restores normal gate admission
+        coord.on_workstation_unlocked();
+        assert!(!coord.is_workstation_locked());
+
+        let normal_prompt = PendingApproval::new_permission(
+            "req-after-unlock-1",
+            "Claude Code",
+            "Inspect shelf",
+            true,
+            false,
+            true,
+        );
+        let rx_normal = coord.open_gate(normal_prompt, "claude_code", "shelf_list", true);
+        assert_eq!(
+            coord.current_prompt().as_ref().map(|p| p.request_id.as_str()),
+            Some("req-after-unlock-1")
+        );
+        let resolved = coord
+            .resolve(
+                "req-after-unlock-1",
+                ApprovalState::Allowed,
+                None,
+                ResolutionSource::Notch,
+            )
+            .expect("resolve after unlock");
+        assert_eq!(resolved.state, ApprovalState::Allowed);
+        assert_eq!(rx_normal.await.expect("rx_normal").state, ApprovalState::Allowed);
+    }
+
+    #[test]
+    fn pending_approval_serializes_camel_case_keys_and_round_trips() {
+        let mut prompt = PendingApproval::new_permission(
+            "mcp-1734120000000-1",
+            "Claude Desktop",
+            "List items currently stored in the Notch File Tray (Shelf).",
+            true,
+            false,
+            true,
+        );
+        prompt.client_executable = "C:\\Users\\Dev\\AppData\\Local\\Claude\\claude.exe".to_string();
+        prompt.signer_label = "Authenticode verificado (claude.exe)".to_string();
+        prompt.title = "Herramienta MCP: shelf_list".to_string();
+        prompt.command_preview = Some("shelf_list(limit)".to_string());
+        prompt.remaining_secs = 118;
+
+        let val = serde_json::to_value(&prompt).expect("serialize PendingApproval");
+        let obj = val.as_object().expect("JSON object");
+
+        for expected_key in [
+            "requestId",
+            "channel",
+            "clientName",
+            "signerVerified",
+            "isScriptRunner",
+            "kind",
+            "summary",
+            "choices",
+            "selectedChoice",
+            "remainingSecs",
+            "mirroredToAndroid",
+            "state",
+            "clientExecutable",
+            "signerLabel",
+            "title",
+            "commandPreview",
+            "timeoutSecs",
+        ] {
+            assert!(
+                obj.contains_key(expected_key),
+                "Missing expected camelCase key `{expected_key}` in serialized PendingApproval"
+            );
+        }
+
+        for forbidden_snake_key in [
+            "request_id",
+            "client_name",
+            "signer_verified",
+            "is_script_runner",
+            "selected_choice",
+            "remaining_secs",
+            "mirrored_to_android",
+            "client_executable",
+            "signer_label",
+            "command_preview",
+            "timeout_secs",
+        ] {
+            assert!(
+                !obj.contains_key(forbidden_snake_key),
+                "Unexpected snake_case key `{forbidden_snake_key}` in serialized PendingApproval"
+            );
+        }
+
+        let round_tripped: PendingApproval =
+            serde_json::from_value(val).expect("deserialize camelCase PendingApproval");
+        assert_eq!(round_tripped.request_id, prompt.request_id);
+        assert_eq!(round_tripped.client_name, prompt.client_name);
+        assert_eq!(round_tripped.remaining_secs, 118);
+        assert_eq!(round_tripped.timeout_secs, APPROVAL_TIMEOUT_SECS);
+        assert_eq!(round_tripped.command_preview.as_deref(), Some("shelf_list(limit)"));
     }
 }

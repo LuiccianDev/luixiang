@@ -112,6 +112,140 @@
     }
 
     #[test]
+    fn caches_brightness_backend_per_topology_and_skips_failed_probes() {
+        let mut cache: Option<CachedBrightnessBackend> = None;
+        let mut wmi_calls = 0usize;
+        let mut ddc_calls = 0usize;
+
+        // 1) Desktop topology where WMI fails and DDC/CI succeeds -> caches DdcCi
+        let dto1 = resolve_cached_brightness_backend(
+            &mut cache,
+            &[101, 202],
+            false,
+            || {
+                wmi_calls += 1;
+                None
+            },
+            || {
+                ddc_calls += 1;
+                Some(65)
+            },
+        );
+        assert_eq!(dto1.backend, "ddc_ci");
+        assert_eq!(dto1.percent, 65);
+        assert!(dto1.supported);
+        assert_eq!((wmi_calls, ddc_calls), (1, 1));
+
+        // 2) Same topology -> skips WMI completely and queries DDC/CI directly
+        let dto2 = resolve_cached_brightness_backend(
+            &mut cache,
+            &[101, 202],
+            false,
+            || {
+                wmi_calls += 1;
+                None
+            },
+            || {
+                ddc_calls += 1;
+                Some(72)
+            },
+        );
+        assert_eq!(dto2.backend, "ddc_ci");
+        assert_eq!(dto2.percent, 72);
+        assert_eq!((wmi_calls, ddc_calls), (1, 2));
+
+        // 3) Topology changes to unsupported monitor -> re-probes once and caches Unsupported
+        let dto3 = resolve_cached_brightness_backend(
+            &mut cache,
+            &[303],
+            false,
+            || {
+                wmi_calls += 1;
+                None
+            },
+            || {
+                ddc_calls += 1;
+                None
+            },
+        );
+        assert_eq!(dto3.backend, "unsupported");
+        assert!(!dto3.supported);
+        assert_eq!((wmi_calls, ddc_calls), (2, 3));
+
+        // 4) Subsequent calls on unsupported topology invoke neither WMI nor DDC/CI
+        let dto4 = resolve_cached_brightness_backend(
+            &mut cache,
+            &[303],
+            false,
+            || {
+                wmi_calls += 1;
+                Some(50)
+            },
+            || {
+                ddc_calls += 1;
+                Some(50)
+            },
+        );
+        assert_eq!(dto4.backend, "unsupported");
+        assert!(!dto4.supported);
+        assert_eq!((wmi_calls, ddc_calls), (2, 3));
+
+        // 5) force_refresh bypasses cached Unsupported and detects WMI
+        let dto5 = resolve_cached_brightness_backend(
+            &mut cache,
+            &[303],
+            true,
+            || {
+                wmi_calls += 1;
+                Some(88)
+            },
+            || {
+                ddc_calls += 1;
+                None
+            },
+        );
+        assert_eq!(dto5.backend, "wmi");
+        assert_eq!(dto5.percent, 88);
+        assert_eq!((wmi_calls, ddc_calls), (3, 3));
+    }
+
+    #[test]
+    fn pid_exe_cache_reuses_entries_until_ttl_expires() {
+        use std::time::{Duration, Instant};
+
+        let mut cache = PidExeCache::new(Duration::from_secs(30));
+        let t0 = Instant::now();
+        let mut resolver_calls = 0usize;
+
+        let name1 = cache.get_or_resolve(4242, t0, |_| {
+            resolver_calls += 1;
+            Some("Spotify".to_string())
+        });
+        assert_eq!(name1, "Spotify");
+        assert_eq!(resolver_calls, 1);
+
+        // Within TTL -> returns cached value without invoking resolver
+        let name2 = cache.get_or_resolve(4242, t0 + Duration::from_secs(10), |_| {
+            resolver_calls += 1;
+            Some("Other".to_string())
+        });
+        assert_eq!(name2, "Spotify");
+        assert_eq!(resolver_calls, 1);
+
+        // Past TTL -> re-resolves
+        let name3 = cache.get_or_resolve(4242, t0 + Duration::from_secs(31), |_| {
+            resolver_calls += 1;
+            Some("SpotifyNew".to_string())
+        });
+        assert_eq!(name3, "SpotifyNew");
+        assert_eq!(resolver_calls, 2);
+
+        // Fallback when process name cannot be resolved
+        let fallback = cache.get_or_resolve(9999, t0 + Duration::from_secs(31), |_| None);
+        assert_eq!(fallback, "PID 9999");
+    }
+
+    #[test]
     fn resolves_brightness_target_selection_respecting_unsupported_monitors() {
         let monitors = vec![
             BrightnessMonitorDto {
@@ -308,4 +442,166 @@
             "[probe] wallpaper_exists={} path={} autostart_enabled={}",
             wallpaper.exists, wallpaper.path, autostart.enabled
         );
+    }
+
+    #[test]
+    fn formats_uptime_network_throughput_and_kelvin_tenths() {
+        assert_eq!(format_uptime_duration(0), "0m");
+        assert_eq!(format_uptime_duration(45 * 60 * 1_000), "45m");
+        assert_eq!(format_uptime_duration((3 * 3600 + 25 * 60) * 1_000), "3h 25m");
+        assert_eq!(
+            format_uptime_duration((2 * 86_400 + 4 * 3600 + 18 * 60) * 1_000),
+            "2d 4h 18m"
+        );
+
+        // 2048 KiB over 2.0s = 1024.0 KB/s; 512 KiB over 2.0s = 256.0 KB/s
+        let (down, up) = compute_network_throughput_kbps(1024, 512, 1024 + 2_097_152, 512 + 524_288, 2.0);
+        assert!((down - 1024.0).abs() < 0.01);
+        assert!((up - 256.0).abs() < 0.01);
+        assert_eq!(compute_network_throughput_kbps(100, 100, 50, 50, 1.0), (0.0, 0.0));
+        assert_eq!(compute_network_throughput_kbps(0, 0, 1024, 1024, 0.0), (0.0, 0.0));
+
+        // 3352 tenths of Kelvin = 335.2 K = 62.05 C -> 62
+        assert_eq!(kelvin_tenths_to_celsius(3352), Some(62));
+        assert_eq!(kelvin_tenths_to_celsius(0), None);
+        assert_eq!(kelvin_tenths_to_celsius(9999), None);
+    }
+
+    #[test]
+    fn parses_battery_status_and_power_scheme_guids() {
+        // Desktop without battery (BatteryFlag 128 or BatteryLifePercent 255)
+        assert_eq!(parse_system_power_status(1, 128, 255), (None, None));
+        assert_eq!(parse_system_power_status(1, 0, 255), (None, None));
+        // Laptop plugged in at 84%
+        assert_eq!(parse_system_power_status(1, 8, 84), (Some(84), Some(true)));
+        // Laptop on battery at 42%
+        assert_eq!(parse_system_power_status(0, 1, 42), (Some(42), Some(false)));
+
+        assert_eq!(
+            map_power_guid_to_profile("Power Scheme GUID: a1841308-3541-4fab-bc81-f71556f20b4a (Power saver)"),
+            Some("silent")
+        );
+        assert_eq!(
+            map_power_guid_to_profile("Power Scheme GUID: 381b4222-f694-41f0-9685-ff5bb260df2e (Balanced)"),
+            Some("silent")
+        );
+        assert_eq!(
+            map_power_guid_to_profile("Power Scheme GUID: 8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c (High performance)"),
+            Some("performance")
+        );
+        assert_eq!(
+            map_power_guid_to_profile("Power Scheme GUID: e9a42b02-d5df-448d-aa00-03f14749eb61 (Ultimate Performance)"),
+            Some("performance")
+        );
+        assert_eq!(map_power_guid_to_profile("unknown output"), None);
+    }
+
+    #[test]
+    fn classifies_and_ranks_top_processes() {
+        assert_eq!(classify_process_category("Code.exe"), "Dev");
+        assert_eq!(classify_process_category("rust-analyzer"), "Dev");
+        assert_eq!(classify_process_category("chrome.exe"), "Browser");
+        assert_eq!(classify_process_category("Spotify.exe"), "Media");
+        assert_eq!(classify_process_category("steam.exe"), "Gaming");
+        assert_eq!(classify_process_category("notepad.exe"), "App");
+
+        let ranked = rank_top_processes(
+            vec![
+                ProcessInfoDto {
+                    pid: 1,
+                    name: "idle_app".to_string(),
+                    cpu_percent: 0.0,
+                    memory_mb: 120,
+                    category: "App".to_string(),
+                },
+                ProcessInfoDto {
+                    pid: 2,
+                    name: "Code".to_string(),
+                    cpu_percent: 12.5,
+                    memory_mb: 900,
+                    category: "Dev".to_string(),
+                },
+                ProcessInfoDto {
+                    pid: 3,
+                    name: "chrome".to_string(),
+                    cpu_percent: 12.5,
+                    memory_mb: 1800,
+                    category: "Web".to_string(),
+                },
+                ProcessInfoDto {
+                    pid: 4,
+                    name: "obs64".to_string(),
+                    cpu_percent: 24.0,
+                    memory_mb: 650,
+                    category: "Media".to_string(),
+                },
+            ],
+            3,
+        );
+        assert_eq!(ranked.len(), 3);
+        assert_eq!(ranked[0].pid, 4);
+        assert_eq!(ranked[1].pid, 3);
+        assert_eq!(ranked[2].pid, 2);
+    }
+
+    #[test]
+    fn matches_audio_output_devices_by_id_exact_or_substring() {
+        let devices = vec![
+            AudioOutputDeviceDto {
+                id: "{0.0.0.00000000}.{aaa}".to_string(),
+                name: "Speakers (Realtek Audio)".to_string(),
+                is_default: true,
+            },
+            AudioOutputDeviceDto {
+                id: "{0.0.0.00000000}.{bbb}".to_string(),
+                name: "Headphones (USB DAC)".to_string(),
+                is_default: false,
+            },
+        ];
+
+        assert_eq!(
+            match_audio_output_device(&devices, "{0.0.0.00000000}.{bbb}").map(|d| d.name.as_str()),
+            Some("Headphones (USB DAC)")
+        );
+        assert_eq!(
+            match_audio_output_device(&devices, "speakers (realtek audio)").map(|d| d.id.as_str()),
+            Some("{0.0.0.00000000}.{aaa}")
+        );
+        assert_eq!(
+            match_audio_output_device(&devices, "USB DAC").map(|d| d.name.as_str()),
+            Some("Headphones (USB DAC)")
+        );
+        assert!(match_audio_output_device(&devices, "").is_none());
+        assert!(match_audio_output_device(&devices, "Nonexistent HDMI").is_none());
+    }
+
+    #[test]
+    fn stay_awake_manager_parks_when_disabled_and_wakes_immediately_on_enable() {
+        struct NoopSink;
+        impl crate::command_bus::RuntimeEventSink for NoopSink {
+            fn emit_json(&self, _event: &str, _payload: serde_json::Value) {}
+        }
+
+        let active_flag = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let (outbound_tx, _) = tokio::sync::broadcast::channel::<String>(8);
+        let mgr = StayAwakeManager::spawn(
+            std::sync::Arc::clone(&active_flag),
+            std::sync::Arc::new(NoopSink),
+            outbound_tx,
+        );
+
+        assert!(!mgr.snapshot().enabled);
+        assert!(!active_flag.load(std::sync::atomic::Ordering::Acquire));
+
+        let enabled_snap = mgr.set(true, Some(15)).expect("enable stay awake");
+        assert!(enabled_snap.enabled);
+        assert_eq!(enabled_snap.duration_minutes, 15);
+        assert_eq!(enabled_snap.remaining_seconds, 15 * 60);
+        assert!(active_flag.load(std::sync::atomic::Ordering::Acquire));
+
+        let disabled_snap = mgr.set(false, None).expect("disable stay awake");
+        assert!(!disabled_snap.enabled);
+        assert!(!active_flag.load(std::sync::atomic::Ordering::Acquire));
+
+        mgr.shutdown();
     }

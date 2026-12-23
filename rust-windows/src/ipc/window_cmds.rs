@@ -44,6 +44,85 @@ pub struct SyncHotkeysData {
     pub failed: Vec<String>,
 }
 
+pub(super) fn audit_list_in_db(
+    db: &Mutex<LocalDatabase>,
+    channel: Option<&str>,
+    outcome: Option<&str>,
+    limit: Option<usize>,
+) -> IpcEnvelope<AuditListData> {
+    let Ok(guard) = db.lock() else {
+        return IpcEnvelope::err("STORAGE_IO_ERROR", "SQLite lock poisoned", false);
+    };
+    match guard.list_audit(
+        channel.unwrap_or("all"),
+        outcome.unwrap_or("all"),
+        limit.unwrap_or(200),
+    ) {
+        Ok(entries) => IpcEnvelope::ok(AuditListData { entries }),
+        Err(e) => IpcEnvelope::err("STORAGE_IO_ERROR", e, true),
+    }
+}
+
+pub(super) fn audit_clear_in_db(db: &Mutex<LocalDatabase>) -> IpcEnvelope<ClearedData> {
+    let Ok(guard) = db.lock() else {
+        return IpcEnvelope::err("STORAGE_IO_ERROR", "SQLite lock poisoned", false);
+    };
+    match guard.clear_audit() {
+        Ok(()) => IpcEnvelope::ok(ClearedData { cleared: true }),
+        Err(e) => IpcEnvelope::err("STORAGE_IO_ERROR", e, true),
+    }
+}
+
+pub(super) fn audit_record_in_db(
+    db: &Mutex<LocalDatabase>,
+    channel: &str,
+    client: &str,
+    action: &str,
+    outcome: &str,
+) -> IpcEnvelope<StoredAuditEntry> {
+    let parsed_channel = match channel {
+        "mcp" => CommandChannel::Mcp,
+        "android" => CommandChannel::Android,
+        _ => return IpcEnvelope::err("INVALID_PAYLOAD", "Canal de auditoría inválido", true),
+    };
+    let parsed_outcome = match outcome {
+        "ok" => AuditOutcome::Ok,
+        "denied" => AuditOutcome::Denied,
+        "expired" => AuditOutcome::Expired,
+        "blocked" => AuditOutcome::Blocked,
+        _ => return IpcEnvelope::err("INVALID_PAYLOAD", "Outcome de auditoría inválido", true),
+    };
+
+    let Ok(guard) = db.lock() else {
+        return IpcEnvelope::err("STORAGE_IO_ERROR", "SQLite lock poisoned", false);
+    };
+    match guard.append_audit(parsed_channel, client, action, parsed_outcome) {
+        Ok(entry) => IpcEnvelope::ok(entry),
+        Err(e) => IpcEnvelope::err("STORAGE_IO_ERROR", e, true),
+    }
+}
+
+pub(super) fn validate_settings_relay(
+    target: &str,
+    event_name: &str,
+) -> Result<(), IpcEnvelope<SavedData>> {
+    if !matches!(target, "main" | "settings") {
+        return Err(IpcEnvelope::err(
+            "INVALID_TARGET",
+            "Unsupported relay target",
+            true,
+        ));
+    }
+    if !event_name.starts_with("settings:") {
+        return Err(IpcEnvelope::err(
+            "INVALID_EVENT",
+            "Unsupported relay event",
+            true,
+        ));
+    }
+    Ok(())
+}
+
 #[tauri::command]
 pub async fn audit_list(
     state: State<'_, AppRuntimeState>,
@@ -53,17 +132,7 @@ pub async fn audit_list(
 ) -> Result<IpcEnvelope<AuditListData>, String> {
     let db = Arc::clone(&state.db);
     run_blocking_ipc(move || {
-        let Ok(guard) = db.lock() else {
-            return IpcEnvelope::err("STORAGE_IO_ERROR", "SQLite lock poisoned", false);
-        };
-        match guard.list_audit(
-            channel.as_deref().unwrap_or("all"),
-            outcome.as_deref().unwrap_or("all"),
-            limit.unwrap_or(200),
-        ) {
-            Ok(entries) => IpcEnvelope::ok(AuditListData { entries }),
-            Err(e) => IpcEnvelope::err("STORAGE_IO_ERROR", e, true),
-        }
+        audit_list_in_db(&db, channel.as_deref(), outcome.as_deref(), limit)
     })
     .await
 }
@@ -73,16 +142,7 @@ pub async fn audit_clear(
     state: State<'_, AppRuntimeState>,
 ) -> Result<IpcEnvelope<ClearedData>, String> {
     let db = Arc::clone(&state.db);
-    run_blocking_ipc(move || {
-        let Ok(guard) = db.lock() else {
-            return IpcEnvelope::err("STORAGE_IO_ERROR", "SQLite lock poisoned", false);
-        };
-        match guard.clear_audit() {
-            Ok(()) => IpcEnvelope::ok(ClearedData { cleared: true }),
-            Err(e) => IpcEnvelope::err("STORAGE_IO_ERROR", e, true),
-        }
-    })
-    .await
+    run_blocking_ipc(move || audit_clear_in_db(&db)).await
 }
 
 #[tauri::command]
@@ -96,29 +156,11 @@ pub async fn audit_record(
 ) -> Result<IpcEnvelope<StoredAuditEntry>, String> {
     let db = Arc::clone(&state.db);
     run_blocking_ipc(move || {
-        let parsed_channel = match channel.as_str() {
-            "mcp" => CommandChannel::Mcp,
-            "android" => CommandChannel::Android,
-            _ => return IpcEnvelope::err("INVALID_PAYLOAD", "Canal de auditoría inválido", true),
-        };
-        let parsed_outcome = match outcome.as_str() {
-            "ok" => AuditOutcome::Ok,
-            "denied" => AuditOutcome::Denied,
-            "expired" => AuditOutcome::Expired,
-            "blocked" => AuditOutcome::Blocked,
-            _ => return IpcEnvelope::err("INVALID_PAYLOAD", "Outcome de auditoría inválido", true),
-        };
-
-        let Ok(guard) = db.lock() else {
-            return IpcEnvelope::err("STORAGE_IO_ERROR", "SQLite lock poisoned", false);
-        };
-        match guard.append_audit(parsed_channel, &client, &action, parsed_outcome) {
-            Ok(entry) => {
-                let _ = app.emit("audit:entry_appended", serde_json::json!({ "entry": entry }));
-                IpcEnvelope::ok(entry)
-            }
-            Err(e) => IpcEnvelope::err("STORAGE_IO_ERROR", e, true),
+        let env = audit_record_in_db(&db, &channel, &client, &action, &outcome);
+        if let Some(ref entry) = env.data {
+            let _ = app.emit("audit:entry_appended", serde_json::json!({ "entry": entry }));
         }
+        env
     })
     .await
 }
@@ -132,13 +174,15 @@ pub async fn notch_get_settings(
         let Ok(cfg) = settings.lock() else {
             return IpcEnvelope::err("STORAGE_IO_ERROR", "Settings lock poisoned", false);
         };
-        IpcEnvelope::ok(cfg.clone())
+        IpcEnvelope::ok(cfg.sanitized_for_ipc())
     })
     .await
 }
 
 pub(super) fn apply_settings_patch_with_hello_gate<F>(
     settings: &Mutex<AppPersistedSettings>,
+    policy_write_lock: &Mutex<()>,
+    hello_unlock_lease: &HelloUnlockLease,
     paths: &StoragePaths,
     patch: serde_json::Value,
     hello_verifier: F,
@@ -146,7 +190,25 @@ pub(super) fn apply_settings_patch_with_hello_gate<F>(
 where
     F: FnOnce(&str) -> Result<HelloVerifyData, VaultError>,
 {
-    let needs_hello_verification = {
+    if let Some(obj) = patch.as_object() {
+        for forbidden in ["androidBridge", "mcpServer"] {
+            if obj.contains_key(forbidden) {
+                return IpcEnvelope::err(
+                    "INVALID_PAYLOAD",
+                    format!(
+                        "Domain `{forbidden}` must be modified via its dedicated IPC command."
+                    ),
+                    true,
+                );
+            }
+        }
+    }
+
+    let Ok(_policy_guard) = policy_write_lock.lock() else {
+        return IpcEnvelope::err("STORAGE_IO_ERROR", "Settings policy lock poisoned", false);
+    };
+
+    let (needs_vault_downgrade, needs_clipboard_downgrade) = {
         let Ok(cfg) = settings.lock() else {
             return IpcEnvelope::err("STORAGE_IO_ERROR", "Settings lock poisoned", false);
         };
@@ -158,12 +220,30 @@ where
             return IpcEnvelope::err("INVALID_PAYLOAD", "Invalid AppPersistedSettings patch", true);
         };
         preview_next.enforce_invariants();
-        cfg.vault_policy.require_windows_hello && !preview_next.vault_policy.require_windows_hello
+        (
+            cfg.vault_policy.require_windows_hello
+                && !preview_next.vault_policy.require_windows_hello,
+            cfg.face_id_hello_config.protect_clipboard
+                && !preview_next.face_id_hello_config.protect_clipboard,
+        )
     };
 
-    if needs_hello_verification {
-        match hello_verifier("Desactivar protección Windows Hello para la bóveda DPAPI") {
-            Ok(res) if res.verified => {}
+    let mut verified_vault_downgrade = false;
+    let mut verified_clipboard_downgrade = false;
+    if needs_vault_downgrade || needs_clipboard_downgrade {
+        let reason = match (needs_vault_downgrade, needs_clipboard_downgrade) {
+            (true, true) => {
+                "Desactivar protección Windows Hello para la bóveda DPAPI y el portapapeles"
+            }
+            (true, false) => "Desactivar protección Windows Hello para la bóveda DPAPI",
+            (false, true) => "Desactivar protección Windows Hello para el portapapeles",
+            (false, false) => unreachable!(),
+        };
+        match hello_verifier(reason) {
+            Ok(res) if res.verified => {
+                verified_vault_downgrade = needs_vault_downgrade;
+                verified_clipboard_downgrade = needs_clipboard_downgrade;
+            }
             Ok(_) => {
                 return IpcEnvelope::err(
                     "VAULT_HELLO_CANCELLED",
@@ -188,10 +268,33 @@ where
         return IpcEnvelope::err("INVALID_PAYLOAD", "Invalid AppPersistedSettings patch", true);
     };
     next.enforce_invariants();
+
+    let rechecked_vault_downgrade =
+        cfg.vault_policy.require_windows_hello && !next.vault_policy.require_windows_hello;
+    let rechecked_clipboard_downgrade = cfg.face_id_hello_config.protect_clipboard
+        && !next.face_id_hello_config.protect_clipboard;
+    if (rechecked_vault_downgrade && !verified_vault_downgrade)
+        || (rechecked_clipboard_downgrade && !verified_clipboard_downgrade)
+    {
+        return IpcEnvelope::err(
+            "VAULT_HELLO_CANCELLED",
+            "La política de seguridad cambió antes de guardar; se requiere verificación de Windows Hello.",
+            true,
+        );
+    }
+
     if let Err(e) = save_settings_to(paths, &next) {
         return IpcEnvelope::err("STORAGE_IO_ERROR", e, true);
     }
+    let protect_clipboard_toggled =
+        cfg.face_id_hello_config.protect_clipboard != next.face_id_hello_config.protect_clipboard;
     *cfg = next;
+    drop(cfg);
+
+    if protect_clipboard_toggled {
+        hello_unlock_lease.revoke();
+    }
+
     IpcEnvelope::ok(SavedData { saved: true })
 }
 
@@ -203,10 +306,14 @@ pub async fn notch_patch_settings(
 ) -> Result<IpcEnvelope<SavedData>, String> {
     let should_refresh_tray = patch.get("language").is_some();
     let settings = Arc::clone(&state.settings);
+    let policy_write_lock = Arc::clone(&state.settings_policy_write_lock);
+    let hello_unlock_lease = Arc::clone(&state.hello_unlock_lease);
     let paths = state.paths.clone();
     let envelope = run_blocking_ipc(move || {
         apply_settings_patch_with_hello_gate(
             &settings,
+            &policy_write_lock,
+            &hello_unlock_lease,
             &paths,
             patch,
             vault::request_windows_hello_verification,
@@ -630,11 +737,8 @@ pub async fn window_settings_relay(
     payload: serde_json::Value,
 ) -> Result<IpcEnvelope<SavedData>, String> {
     use tauri::Manager;
-    if !matches!(target.as_str(), "main" | "settings") {
-        return Ok(IpcEnvelope::err("INVALID_TARGET", "Unsupported relay target", true));
-    }
-    if !event_name.starts_with("settings:") {
-        return Ok(IpcEnvelope::err("INVALID_EVENT", "Unsupported relay event", true));
+    if let Err(env) = validate_settings_relay(&target, &event_name) {
+        return Ok(env);
     }
     if target == "settings" && app.get_webview_window("settings").is_none() {
         return Ok(IpcEnvelope::ok(SavedData { saved: false }));
@@ -643,7 +747,288 @@ pub async fn window_settings_relay(
     Ok(IpcEnvelope::ok(SavedData { saved: true }))
 }
 
-// ============================================================================
-// Domain 6 — Live Windows Hardware (Telemetry, Stay Awake, WASAPI, GSMTC, Clipboard)
-// ============================================================================
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::AtomicUsize;
+    use std::sync::Barrier;
+
+    #[test]
+    fn audit_helpers_validate_channel_and_outcome_and_roundtrip_db() {
+        let dir = std::env::temp_dir().join(format!(
+            "luixiang-ipc-win-audit-{}-{}",
+            std::process::id(),
+            unix_timestamp_ms()
+        ));
+        let _ = std::fs::create_dir_all(&dir);
+        let db = Mutex::new(LocalDatabase::open(&dir.join("audit.db")).expect("open db"));
+
+        let bad_channel = audit_record_in_db(&db, "unknown", "client", "act", "ok");
+        assert!(!bad_channel.ok);
+        assert_eq!(
+            bad_channel.error.as_ref().map(|e| e.code.as_str()),
+            Some("INVALID_PAYLOAD")
+        );
+
+        let bad_outcome = audit_record_in_db(&db, "mcp", "client", "act", "weird");
+        assert!(!bad_outcome.ok);
+        assert_eq!(
+            bad_outcome.error.as_ref().map(|e| e.code.as_str()),
+            Some("INVALID_PAYLOAD")
+        );
+
+        let rec = audit_record_in_db(&db, "mcp", "Claude", "shelf_list", "ok");
+        assert!(rec.ok);
+        assert_eq!(rec.data.as_ref().map(|e| e.action.as_str()), Some("shelf_list"));
+
+        let listed = audit_list_in_db(&db, Some("mcp"), Some("ok"), Some(10));
+        assert!(listed.ok);
+        assert_eq!(listed.data.as_ref().map(|d| d.entries.len()), Some(1));
+
+        let cleared = audit_clear_in_db(&db);
+        assert!(cleared.ok);
+        assert_eq!(cleared.data.as_ref().map(|d| d.cleared), Some(true));
+
+        let empty = audit_list_in_db(&db, None, None, None);
+        assert!(empty.ok);
+        assert_eq!(empty.data.as_ref().map(|d| d.entries.len()), Some(0));
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn validate_settings_relay_accepts_main_and_settings_and_rejects_invalid() {
+        assert!(validate_settings_relay("main", "settings:updated").is_ok());
+        assert!(validate_settings_relay("settings", "settings:tab").is_ok());
+
+        let bad_target = validate_settings_relay("popup", "settings:updated").unwrap_err();
+        assert!(!bad_target.ok);
+        assert_eq!(
+            bad_target.error.as_ref().map(|e| e.code.as_str()),
+            Some("INVALID_TARGET")
+        );
+
+        let bad_event = validate_settings_relay("main", "evil:event").unwrap_err();
+        assert!(!bad_event.ok);
+        assert_eq!(
+            bad_event.error.as_ref().map(|e| e.code.as_str()),
+            Some("INVALID_EVENT")
+        );
+    }
+
+    fn temp_storage_paths(tag: &str) -> (std::path::PathBuf, StoragePaths) {
+        let dir = std::env::temp_dir().join(format!(
+            "luixiang-window-cmds-{tag}-{}",
+            crate::storage::unix_timestamp_ms()
+        ));
+        let paths = StoragePaths::in_directory(&dir);
+        (dir, paths)
+    }
+
+    #[test]
+    fn patch_settings_requires_windows_hello_when_disabling_protect_clipboard_and_revokes_lease() {
+        let (dir, paths) = temp_storage_paths("protect-clipboard");
+        let settings = Mutex::new(AppPersistedSettings::default());
+        let policy_lock = Mutex::new(());
+        let lease = HelloUnlockLease::new();
+        lease.grant_for_minutes(5);
+        assert!(settings.lock().unwrap().face_id_hello_config.protect_clipboard);
+        assert!(lease.is_unlocked());
+
+        let disable_patch = serde_json::json!({
+            "faceIdHelloConfig": { "protectClipboard": false }
+        });
+
+        let rejected = apply_settings_patch_with_hello_gate(
+            &settings,
+            &policy_lock,
+            &lease,
+            &paths,
+            disable_patch.clone(),
+            |_| Err(VaultError::hello_cancelled("User cancelled")),
+        );
+        assert!(!rejected.ok);
+        assert_eq!(
+            rejected.error.as_ref().map(|e| e.code.as_str()),
+            Some("VAULT_HELLO_CANCELLED")
+        );
+        assert!(settings.lock().unwrap().face_id_hello_config.protect_clipboard);
+        assert!(lease.is_unlocked(), "Rejected patch should not mutate state");
+
+        let allowed = apply_settings_patch_with_hello_gate(
+            &settings,
+            &policy_lock,
+            &lease,
+            &paths,
+            disable_patch,
+            |_| {
+                Ok(HelloVerifyData {
+                    verified: true,
+                    message: "Verified".to_string(),
+                })
+            },
+        );
+        assert!(allowed.ok);
+        assert!(!settings.lock().unwrap().face_id_hello_config.protect_clipboard);
+        assert!(
+            !lease.is_unlocked(),
+            "Toggling protect_clipboard off must immediately revoke the unlock lease"
+        );
+
+        // Re-enabling protect_clipboard must also clear any existing lease
+        lease.grant_for_minutes(5);
+        assert!(lease.is_unlocked());
+        let re_enabled = apply_settings_patch_with_hello_gate(
+            &settings,
+            &policy_lock,
+            &lease,
+            &paths,
+            serde_json::json!({ "faceIdHelloConfig": { "protectClipboard": true } }),
+            |_| panic!("Enabling protect_clipboard should not require Windows Hello"),
+        );
+        assert!(re_enabled.ok);
+        assert!(settings.lock().unwrap().face_id_hello_config.protect_clipboard);
+        assert!(
+            !lease.is_unlocked(),
+            "Toggling protect_clipboard on must immediately revoke the unlock lease"
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn recheck_under_second_lock_rejects_unverified_downgrade_if_policy_changed_mid_prompt() {
+        let (dir, paths) = temp_storage_paths("mid-prompt-recheck");
+        let mut initial = AppPersistedSettings::default();
+        initial.vault_policy.require_windows_hello = true;
+        initial.face_id_hello_config.protect_clipboard = false;
+        let settings = Arc::new(Mutex::new(initial));
+        let policy_lock = Mutex::new(());
+        let lease = HelloUnlockLease::new();
+
+        // Patch attempts to disable both, but initially only require_windows_hello is true.
+        // While the Windows Hello prompt is open (settings lock is NOT held), another writer
+        // enables protect_clipboard = true. The second lock re-check must reject the patch
+        // because protect_clipboard downgrade was never verified.
+        let settings_for_mutator = Arc::clone(&settings);
+        let res = apply_settings_patch_with_hello_gate(
+            &settings,
+            &policy_lock,
+            &lease,
+            &paths,
+            serde_json::json!({
+                "vaultPolicy": { "requireWindowsHello": false },
+                "faceIdHelloConfig": { "protectClipboard": false }
+            }),
+            |_| {
+                let mut guard = settings_for_mutator
+                    .lock()
+                    .expect("settings lock must not be held during Windows Hello prompt");
+                guard.face_id_hello_config.protect_clipboard = true;
+                Ok(HelloVerifyData {
+                    verified: true,
+                    message: "Verified vault only".to_string(),
+                })
+            },
+        );
+
+        assert!(!res.ok);
+        assert_eq!(
+            res.error.as_ref().map(|e| e.code.as_str()),
+            Some("VAULT_HELLO_CANCELLED")
+        );
+        let final_cfg = settings.lock().unwrap();
+        assert!(final_cfg.vault_policy.require_windows_hello);
+        assert!(final_cfg.face_id_hello_config.protect_clipboard);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn concurrent_enable_and_disable_patches_never_persist_unverified_downgrade() {
+        let (dir, paths) = temp_storage_paths("concurrent-race");
+        let mut initial = AppPersistedSettings::default();
+        initial.vault_policy.require_windows_hello = false;
+        initial.face_id_hello_config.protect_clipboard = false;
+        let settings = Arc::new(Mutex::new(initial));
+        let policy_lock = Arc::new(Mutex::new(()));
+        let lease = Arc::new(HelloUnlockLease::new());
+
+        for _ in 0..25 {
+            {
+                let mut cfg = settings.lock().unwrap();
+                cfg.vault_policy.require_windows_hello = false;
+                cfg.face_id_hello_config.protect_clipboard = false;
+            }
+
+            let barrier = Arc::new(Barrier::new(2));
+            let hello_calls = Arc::new(AtomicUsize::new(0));
+
+            let s1 = Arc::clone(&settings);
+            let p1 = Arc::clone(&policy_lock);
+            let l1 = Arc::clone(&lease);
+            let paths1 = paths.clone();
+            let b1 = Arc::clone(&barrier);
+            let t_enable = std::thread::spawn(move || {
+                b1.wait();
+                apply_settings_patch_with_hello_gate(
+                    &s1,
+                    &p1,
+                    &l1,
+                    &paths1,
+                    serde_json::json!({
+                        "vaultPolicy": { "requireWindowsHello": true },
+                        "faceIdHelloConfig": { "protectClipboard": true }
+                    }),
+                    |_| panic!("enabling protection must not prompt"),
+                )
+            });
+
+            let s2 = Arc::clone(&settings);
+            let p2 = Arc::clone(&policy_lock);
+            let l2 = Arc::clone(&lease);
+            let paths2 = paths.clone();
+            let b2 = Arc::clone(&barrier);
+            let hc2 = Arc::clone(&hello_calls);
+            let t_disable = std::thread::spawn(move || {
+                b2.wait();
+                apply_settings_patch_with_hello_gate(
+                    &s2,
+                    &p2,
+                    &l2,
+                    &paths2,
+                    serde_json::json!({
+                        "vaultPolicy": { "requireWindowsHello": false },
+                        "faceIdHelloConfig": { "protectClipboard": false }
+                    }),
+                    |_| {
+                        hc2.fetch_add(1, Ordering::SeqCst);
+                        Err(VaultError::hello_cancelled("Cancelled"))
+                    },
+                )
+            });
+
+            let enable_res = t_enable.join().unwrap();
+            let disable_res = t_disable.join().unwrap();
+            assert!(enable_res.ok);
+
+            let final_cfg = settings.lock().unwrap();
+            // Because enable always succeeds and disable's verifier always rejects,
+            // final state MUST ALWAYS have both protections enabled regardless of scheduling order!
+            assert!(
+                final_cfg.vault_policy.require_windows_hello,
+                "Concurrent race bypassed require_windows_hello gate (disable_res={disable_res:?})"
+            );
+            assert!(
+                final_cfg.face_id_hello_config.protect_clipboard,
+                "Concurrent race bypassed protect_clipboard gate (disable_res={disable_res:?})"
+            );
+            if !disable_res.ok {
+                assert_eq!(hello_calls.load(Ordering::SeqCst), 1);
+            }
+        }
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
 

@@ -30,20 +30,50 @@ pub struct McpConnectClientData {
     pub cli_command_preview: Option<String>,
 }
 
+pub const DEFAULT_MCP_HELPER_FALLBACK_PATH: &str =
+    r"C:\Program Files\Luixiang Notch\luixiang-mcp.exe";
+
 pub fn resolve_mcp_helper_path() -> String {
-    if let Ok(exe) = std::env::current_exe() {
-        if let Some(dir) = exe.parent() {
-            let sibling = dir.join("luixiang-mcp.exe");
-            if sibling.exists() {
-                return sibling.to_string_lossy().to_string();
-            }
-            let helpers = dir.join("helpers").join("luixiang-mcp.exe");
-            if helpers.exists() {
-                return helpers.to_string_lossy().to_string();
-            }
+    let current_exe = std::env::current_exe().ok();
+    let local_app_data = std::env::var_os("LOCALAPPDATA").map(PathBuf::from);
+    let program_files = std::env::var_os("ProgramFiles").map(PathBuf::from);
+    resolve_mcp_helper_path_with(
+        current_exe.as_deref(),
+        local_app_data.as_deref(),
+        program_files.as_deref(),
+    )
+}
+
+pub(crate) fn resolve_mcp_helper_path_with(
+    current_exe: Option<&Path>,
+    local_app_data: Option<&Path>,
+    program_files: Option<&Path>,
+) -> String {
+    if let Some(dir) = current_exe.and_then(|exe| exe.parent()) {
+        let sibling = dir.join("luixiang-mcp.exe");
+        if sibling.exists() {
+            return sibling.to_string_lossy().to_string();
         }
     }
-    r"C:\Program Files\Luixiang\helpers\luixiang-mcp.exe".to_string()
+
+    if let Some(local) = local_app_data {
+        let per_user = local
+            .join("Programs")
+            .join("Luixiang Notch")
+            .join("luixiang-mcp.exe");
+        if per_user.exists() {
+            return per_user.to_string_lossy().to_string();
+        }
+    }
+
+    if let Some(pf) = program_files {
+        let per_machine = pf.join("Luixiang Notch").join("luixiang-mcp.exe");
+        if per_machine.exists() {
+            return per_machine.to_string_lossy().to_string();
+        }
+    }
+
+    DEFAULT_MCP_HELPER_FALLBACK_PATH.to_string()
 }
 
 pub fn resolve_default_client_config_path(client_id: &str) -> Result<PathBuf, String> {
@@ -412,6 +442,59 @@ args = ["-y", "@upstash/context7-mcp"]
             );
             assert!(disconnected["mcpServers"].get("luixiang").is_none());
         }
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn resolve_mcp_helper_path_prefers_sibling_and_uses_luixiang_notch_fallbacks_without_helpers() {
+        let dir = temp_dir("resolve-helper");
+
+        // 1. Sibling luixiang-mcp.exe next to current_exe is preferred
+        let app_dir = dir.join("app");
+        fs::create_dir_all(&app_dir).expect("create app dir");
+        let exe_path = app_dir.join("luixiang.exe");
+        let sibling_helper = app_dir.join("luixiang-mcp.exe");
+        fs::write(&sibling_helper, b"").expect("write sibling helper");
+        assert_eq!(
+            resolve_mcp_helper_path_with(Some(&exe_path), None, None),
+            sibling_helper.to_string_lossy()
+        );
+
+        // 2. Nonexistent helpers\ segment is ignored when sibling is absent
+        fs::remove_file(&sibling_helper).expect("remove sibling");
+        let legacy_helpers_dir = app_dir.join("helpers");
+        fs::create_dir_all(&legacy_helpers_dir).expect("create helpers dir");
+        fs::write(legacy_helpers_dir.join("luixiang-mcp.exe"), b"").expect("write legacy helper");
+        let fallback = resolve_mcp_helper_path_with(Some(&exe_path), None, None);
+        assert_eq!(fallback, DEFAULT_MCP_HELPER_FALLBACK_PATH);
+        assert!(fallback.contains("Luixiang Notch"));
+        assert!(!fallback.contains("helpers"));
+
+        // 3. Per-user %LOCALAPPDATA%\Programs\Luixiang Notch\luixiang-mcp.exe is resolved
+        let local_app_data = dir.join("LocalAppData");
+        let per_user_helper = local_app_data
+            .join("Programs")
+            .join("Luixiang Notch")
+            .join("luixiang-mcp.exe");
+        fs::create_dir_all(per_user_helper.parent().unwrap()).expect("create per-user dir");
+        fs::write(&per_user_helper, b"").expect("write per-user helper");
+        assert_eq!(
+            resolve_mcp_helper_path_with(None, Some(&local_app_data), None),
+            per_user_helper.to_string_lossy()
+        );
+
+        // 4. Per-machine %ProgramFiles%\Luixiang Notch\luixiang-mcp.exe is resolved
+        let program_files = dir.join("ProgramFiles");
+        let per_machine_helper = program_files
+            .join("Luixiang Notch")
+            .join("luixiang-mcp.exe");
+        fs::create_dir_all(per_machine_helper.parent().unwrap()).expect("create per-machine dir");
+        fs::write(&per_machine_helper, b"").expect("write per-machine helper");
+        assert_eq!(
+            resolve_mcp_helper_path_with(None, None, Some(&program_files)),
+            per_machine_helper.to_string_lossy()
+        );
 
         let _ = fs::remove_dir_all(&dir);
     }

@@ -11,15 +11,15 @@ use tauri::{Emitter, Manager};
 use tokio::sync::{broadcast, RwLock};
 
 use luixiang_desktop_notch::bridge_server::{
-    AuthRejectAuditLimiter, BridgeEventSink, BridgeRuntimeDeps, BridgeServerManager,
-    PomodoroStateSnapshot,
+    AuthRateLimiter, AuthRejectAuditLimiter, BridgeEventSink, BridgeRuntimeDeps,
+    BridgeServerManager, PomodoroStateSnapshot,
 };
 use luixiang_desktop_notch::command_bus::ApprovalCoordinator;
 use luixiang_desktop_notch::desktop_window::{
-    apply_notch_overlay_window_styles, configure_webview2_media_permissions,
-    ensure_toolwindow_ex_style, enumerate_windows_monitors, resolve_target_monitor,
-    reveal_main_overlay_window, spawn_click_through_tracker, spawn_hotkey_and_session_thread,
-    ClickThroughState,
+    apply_notch_compact_top_strip, apply_notch_overlay_chrome_styles,
+    configure_webview2_media_permissions, ensure_toolwindow_ex_style, enumerate_windows_monitors,
+    resolve_target_monitor, reveal_main_overlay_window, spawn_click_through_tracker,
+    spawn_hotkey_and_session_thread, ClickThroughState,
 };
 use luixiang_desktop_notch::hardware_audio::{CpuTimesSample, StayAwakeManager};
 use luixiang_desktop_notch::ipc::{
@@ -29,6 +29,7 @@ use luixiang_desktop_notch::ipc::{
 use luixiang_desktop_notch::mcp_runtime::{default_plugins, McpRuntimeDeps, McpServerManager};
 use luixiang_desktop_notch::media_service::MediaServiceHandle;
 use luixiang_desktop_notch::storage::{AppPersistedSettings, LocalDatabase, StoragePaths};
+use luixiang_desktop_notch::vault::HelloUnlockLease;
 
 struct TauriBridgeEventSink(tauri::AppHandle);
 
@@ -145,11 +146,13 @@ fn main() {
     let approval = Arc::new(ApprovalCoordinator::new());
     let auto_deny_on_session_lock =
         Arc::new(AtomicBool::new(settings.mcp_server.auto_deny_on_session_lock));
+    let hello_unlock_lease = Arc::new(HelloUnlockLease::new());
     let (android_outbound_tx, _) = broadcast::channel::<String>(64);
 
     let run_res = tauri::Builder::default()
         .setup(move |app| {
             let app_handle = app.handle().clone();
+            let shared_settings = Arc::new(Mutex::new(settings.clone()));
             let hotkeys = spawn_hotkey_and_session_thread(
                 app_handle.clone(),
                 initial_shortcuts,
@@ -157,6 +160,8 @@ fn main() {
                 Arc::clone(&auto_deny_on_session_lock),
                 android_outbound_tx.clone(),
                 Arc::clone(&db),
+                Arc::clone(&hello_unlock_lease),
+                Arc::clone(&shared_settings),
             );
 
             let prev_cpu: Arc<Mutex<Option<CpuTimesSample>>> = Arc::new(Mutex::new(None));
@@ -174,11 +179,31 @@ fn main() {
                 MediaServiceHandle::spawn(Arc::clone(&events), android_outbound_tx.clone());
             let pomodoro_state = Arc::new(Mutex::new(PomodoroStateSnapshot::default()));
 
+            let paired_settings = Arc::clone(&shared_settings);
+            let paired_paths = paths.clone();
+            let on_device_paired: Arc<dyn Fn(luixiang_desktop_notch::storage::PairedAndroidDeviceRecord) + Send + Sync> =
+                Arc::new(move |record| {
+                    if let Ok(mut cfg) = paired_settings.lock() {
+                        if let Some(existing) = cfg
+                            .android_bridge
+                            .paired_devices
+                            .iter_mut()
+                            .find(|d| d.id == record.id)
+                        {
+                            *existing = record;
+                        } else {
+                            cfg.android_bridge.paired_devices.insert(0, record);
+                        }
+                        let _ = cfg.save_atomic(&paired_paths.config_file);
+                    }
+                });
+
             let bridge_deps = BridgeRuntimeDeps {
                 config: Arc::clone(&android_config),
                 shell_style: Arc::new(RwLock::new(settings.shell.style.clone())),
                 db: Arc::clone(&db),
                 approval: Arc::clone(&approval),
+                auto_deny_on_session_lock: Arc::clone(&auto_deny_on_session_lock),
                 outbound_tx: android_outbound_tx.clone(),
                 stay_awake_active: Arc::clone(&stay_awake_active),
                 stay_awake_manager: stay_awake_manager.clone(),
@@ -190,9 +215,15 @@ fn main() {
                 last_now_playing: Arc::clone(&last_now_playing),
                 events: Arc::clone(&events),
                 token_reader: BridgeRuntimeDeps::dpapi_token_reader(),
+                hmac_key_reader: BridgeRuntimeDeps::dpapi_hmac_key_reader(),
+                session_registry: Arc::new(
+                    luixiang_desktop_notch::bridge_server::ActiveSessionRegistry::new(),
+                ),
+                on_device_paired: Some(on_device_paired),
                 certs_dir: paths.certs_dir.clone(),
                 qr_session: Arc::new(Mutex::new(None)),
                 auth_reject_limiter: Arc::new(Mutex::new(AuthRejectAuditLimiter::new())),
+                auth_rate_limiter: Arc::new(Mutex::new(AuthRateLimiter::new())),
             };
             let bridge_manager = match BridgeServerManager::new(bridge_deps) {
                 Ok(mgr) => Arc::new(mgr),
@@ -211,7 +242,6 @@ fn main() {
                 }
             }
 
-            let shared_settings = Arc::new(Mutex::new(settings.clone()));
             let mcp_deps = McpRuntimeDeps {
                 config: Arc::new(std::sync::RwLock::new(settings.mcp_server.clone())),
                 android_config,
@@ -219,6 +249,7 @@ fn main() {
                 paths: paths.clone(),
                 db: Arc::clone(&db),
                 approval: Arc::clone(&approval),
+                hello_unlock_lease: Arc::clone(&hello_unlock_lease),
                 stay_awake_active: Arc::clone(&stay_awake_active),
                 prev_cpu: Arc::clone(&prev_cpu),
                 last_now_playing,
@@ -250,6 +281,7 @@ fn main() {
             let startup_tray_strings = tray_localization_strings(settings.language.as_deref());
             let startup_target = resolve_target_monitor(&startup_monitors, startup_display_index);
             click_through.set_active_monitor(startup_target.clone());
+            click_through.set_compact_idle_strip(true);
 
             let hwnd_raw = AtomicIsize::new(0);
             if let Some(window) = app.get_webview_window("main") {
@@ -257,7 +289,8 @@ fn main() {
                 if let Ok(hwnd) = window.hwnd() {
                     let raw = hwnd.0 as isize;
                     hwnd_raw.store(raw, Ordering::Release);
-                    apply_notch_overlay_window_styles(raw, Some(&startup_target));
+                    apply_notch_overlay_chrome_styles(raw);
+                    apply_notch_compact_top_strip(raw, &startup_target, true);
                     let _ = window.set_focusable(false);
                     ensure_toolwindow_ex_style(raw);
                     configure_webview2_media_permissions(&window);
@@ -354,6 +387,8 @@ fn main() {
             app.manage(AppRuntimeState {
                 paths,
                 settings: shared_settings,
+                settings_policy_write_lock: Arc::new(Mutex::new(())),
+                hello_unlock_lease,
                 db,
                 approval,
                 auto_deny_on_session_lock,

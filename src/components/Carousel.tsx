@@ -3,7 +3,7 @@ import {
   ChevronLeft,
   ChevronRight,
 } from 'lucide-react';
-import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
+import { AnimatePresence, m, useReducedMotion } from 'motion/react';
 import type { ModuleId, ViewId } from '../config/types';
 import { MODULE_ORDER } from '../config/data';
 import { resolveNotchStageMetrics } from '../engine/stage';
@@ -292,7 +292,7 @@ export const CarouselChrome = memo(function CarouselChrome({
           }}
         >
           <AnimatePresence mode="wait" initial={false}>
-            <motion.div
+            <m.div
               key={activeView}
               initial={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, x: slideDir * 12 }}
               animate={{ opacity: 1, x: 0 }}
@@ -301,7 +301,7 @@ export const CarouselChrome = memo(function CarouselChrome({
               className="h-full w-full"
             >
               {children}
-            </motion.div>
+            </m.div>
           </AnimatePresence>
         </div>
 

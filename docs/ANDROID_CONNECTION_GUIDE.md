@@ -39,7 +39,7 @@ Abre **Windows PowerShell como Administrador** (clic derecho en Inicio → *Term
 Get-NetConnectionProfile | Set-NetConnectionProfile -NetworkCategory Private
 
 # 2. Permitir el puerto TCP 8765 únicamente en redes Privadas
-netsh advfirewall firewall add rule name="Luixiang Android Bridge (WSS 8765)" dir=in action=allow protocol=TCP localport=8765 profile=private
+netsh advfirewall firewall add rule name="Luixiang Android Bridge (LAN Privada TLS)" dir=in action=allow protocol=TCP localport=8765 profile=private
 ```
 
 Deberías ver `Aceptar` (u `Ok.`).
@@ -54,7 +54,7 @@ Deberías ver `Aceptar` (u `Ok.`).
    - Elige **Puerto** → **Siguiente** → **TCP**, marca **Puertos locales específicos** y escribe `8765` → **Siguiente**.
    - Deja **Permitir la conexión** → **Siguiente**.
    - Marca únicamente **Privado** (desmarca *Dominio* y *Público*) → **Siguiente**.
-   - Asigna el nombre `Luixiang Android Bridge (WSS 8765)` → **Finalizar**.
+   - Asigna el nombre `Luixiang Android Bridge (LAN Privada TLS)` → **Finalizar**.
 
 ### Modo Desarrollo (`npm run dev:desktop` y `cargo test`): bloqueos ocultos y limpieza
 
@@ -71,7 +71,7 @@ Durante el desarrollo local, cada compilación en `rust-windows\target\debug\` (
    ```
 3. **Limpiar el Firewall al terminar el desarrollo o pasar al instalador de producción (PowerShell como Administrador):**
    ```powershell
-   Remove-NetFirewallRule -DisplayName "Luixiang Studio (Debug LAN)", "Luixiang Android Bridge (WSS 8765)" -ErrorAction SilentlyContinue
+   Remove-NetFirewallRule -DisplayName "Luixiang Studio (Debug LAN)", "Luixiang Android Bridge (LAN Privada TLS)" -ErrorAction SilentlyContinue
    ```
 
 > **Nota para usuarios finales e instaladores de producción (MSI / NSIS):** El usuario final no debe ejecutar comandos de PowerShell. En las compilaciones finales de distribución (`npm run build:installer`), la regla de perfil Privado para el `luixiang.exe` instalado se integra en el instalador y se elimina al desinstalar (ver `docs/PACKAGING_AND_RELEASE.md`).
@@ -162,7 +162,7 @@ El cliente móvil refuerza tres invariantes locales sin depender de servidores e
 ## 6. Checklist Rápido de Verificación (1 Minuto)
 
 - [ ] `Luixiang Desktop` está abierto y el **Puente Android** está encendido en el transporte elegido (`USB`, `Wi-Fi LAN` o `Bluetooth RFCOMM`).
-- [ ] En modo Wi-Fi: la red de Windows está en perfil **Privado**, existe la regla `Luixiang Android Bridge (WSS 8765)` para TCP `8765` y `ping -n 2 <IP_DEL_TELEFONO>` responde con `0% perdidos`.
+- [ ] En modo Wi-Fi: la red de Windows está en perfil **Privado**, existe la regla `Luixiang Android Bridge (LAN Privada TLS)` para TCP `8765` y `ping -n 2 <IP_DEL_TELEFONO>` responde con `0% perdidos`.
 - [ ] En modo USB: `npm run android:adb-reverse` terminó sin errores.
 - [ ] En modo Bluetooth RFCOMM: el teléfono y el PC están emparejados en Windows y el permiso `BLUETOOTH_CONNECT` está concedido en Android.
 - [ ] En DeskDeck Android está seleccionada la pestaña correspondiente con el mismo **Bearer Auth Token** y la sesión queda activa.

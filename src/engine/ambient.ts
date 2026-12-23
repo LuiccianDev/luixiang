@@ -343,9 +343,14 @@ export function createWebGLAmbientBackdrop(
     canvas.removeEventListener('webglcontextlost', handleContextLost, false);
     canvas.removeEventListener('webglcontextrestored', handleContextRestored, false);
     if (resources) {
+      const activeGl = resources.gl;
       disposeResources(resources);
       resources = null;
+      const loseExt = activeGl.getExtension('WEBGL_lose_context');
+      loseExt?.loseContext();
     }
+    canvas.width = 0;
+    canvas.height = 0;
   };
 
   return {

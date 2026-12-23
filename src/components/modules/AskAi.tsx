@@ -100,7 +100,7 @@ export function AskAiView({
   };
 
   const glassCircleBtn =
-    'flex h-[25px] w-[25px] shrink-0 items-center justify-center rounded-full border border-white/[0.13] bg-black/38 shadow-[inset_0_1px_0_rgba(255,255,255,0.09)] backdrop-blur-md transition-all hover:border-white/[0.24] hover:bg-white/[0.15] active:scale-95 focus-visible:outline-2 focus-visible:outline-white/60';
+    'flex h-[25px] w-[25px] shrink-0 items-center justify-center rounded-full border border-white/[0.13] bg-black/38 shadow-[inset_0_1px_0_rgba(255,255,255,0.09)] transition-all hover:border-white/[0.24] hover:bg-white/[0.15] active:scale-95 focus-visible:outline-2 focus-visible:outline-white/60';
 
   const bodyTintAlpha = isStreaming ? 0.16 : isComposing ? 0.14 : 0.09;
   const horizonTintAlpha = isStreaming ? 0.22 : isComposing ? 0.18 : 0.12;
@@ -313,7 +313,7 @@ export function AskAiView({
             type="button"
             onClick={onCycleAgent}
             aria-label={t('ai.cycleModeAria', { mode: agentMode })}
-            className="inline-flex h-[25px] items-center gap-1 rounded-full border border-white/[0.13] bg-black/38 px-2.5 text-[10.5px] font-medium whitespace-nowrap shadow-[inset_0_1px_0_rgba(255,255,255,0.09)] backdrop-blur-md transition-colors hover:border-white/[0.24] hover:bg-white/[0.15] focus-visible:outline-2 focus-visible:outline-white/60"
+            className="inline-flex h-[25px] items-center gap-1 rounded-full border border-white/[0.13] bg-black/38 px-2.5 text-[10.5px] font-medium whitespace-nowrap shadow-[inset_0_1px_0_rgba(255,255,255,0.09)] transition-colors hover:border-white/[0.24] hover:bg-white/[0.15] focus-visible:outline-2 focus-visible:outline-white/60"
             style={{ color: 'rgba(255,255,255,0.92)' }}
           >
             <span>{agentMode}</span>

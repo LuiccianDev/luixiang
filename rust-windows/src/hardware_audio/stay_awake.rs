@@ -92,13 +92,14 @@ impl StayAwakeManager {
                 let mut expires_at: Option<std::time::Instant> = None;
 
                 loop {
-                    let wait = if current.enabled {
-                        std::time::Duration::from_secs(1)
+                    let next_cmd = if current.enabled {
+                        rx.recv_timeout(std::time::Duration::from_secs(1))
                     } else {
-                        std::time::Duration::from_secs(5)
+                        rx.recv()
+                            .map_err(|_| std::sync::mpsc::RecvTimeoutError::Disconnected)
                     };
 
-                    match rx.recv_timeout(wait) {
+                    match next_cmd {
                         Ok(StayAwakeCmd::Shutdown) => {
                             if current.enabled {
                                 let _ = apply_stay_awake(false);

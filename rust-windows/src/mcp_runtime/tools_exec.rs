@@ -19,6 +19,22 @@ pub(super) fn execute_mcp_tool(
 ) -> Result<serde_json::Value, String> {
     match tool_name {
         "clipboard_search" => {
+            if deps.approval.is_workstation_locked() {
+                return Err(
+                    "WORKSTATION_LOCKED: clipboard access denied while session is locked"
+                        .to_string(),
+                );
+            }
+            let protect_clipboard = deps
+                .settings
+                .lock()
+                .map(|s| s.face_id_hello_config.protect_clipboard)
+                .unwrap_or(true);
+            if protect_clipboard && !deps.hello_unlock_lease.is_unlocked() {
+                return Err(
+                    "CLIPBOARD_LOCKED: Windows Hello unlock lease required".to_string(),
+                );
+            }
             let query = args
                 .get("query")
                 .and_then(|v| v.as_str())
@@ -33,6 +49,22 @@ pub(super) fn execute_mcp_tool(
             Ok(json!({ "entries": entries }))
         }
         "clipboard_recent" => {
+            if deps.approval.is_workstation_locked() {
+                return Err(
+                    "WORKSTATION_LOCKED: clipboard access denied while session is locked"
+                        .to_string(),
+                );
+            }
+            let protect_clipboard = deps
+                .settings
+                .lock()
+                .map(|s| s.face_id_hello_config.protect_clipboard)
+                .unwrap_or(true);
+            if protect_clipboard && !deps.hello_unlock_lease.is_unlocked() {
+                return Err(
+                    "CLIPBOARD_LOCKED: Windows Hello unlock lease required".to_string(),
+                );
+            }
             let limit = args.get("limit").and_then(|v| v.as_u64()).unwrap_or(20) as usize;
             let db = deps.db.lock().map_err(|_| "SQLite lock poisoned".to_string())?;
             let entries = db.list_clipboard(limit)?;
@@ -249,7 +281,10 @@ pub(super) fn execute_mcp_tool(
                     if !is_allowed_http_url(target) {
                         return Err("`open_target` URL is invalid".to_string());
                     }
-                } else if target.contains("://") || is_blocked_windows_unc_or_device_path(target) {
+                } else if target.contains("://")
+                    || crate::ipc::has_explicit_non_drive_scheme(target)
+                    || is_blocked_windows_unc_or_device_path(target)
+                {
                     return Err(
                         "`open_target` must be an http(s):// URL or a safe local filesystem path"
                             .to_string(),
@@ -289,6 +324,13 @@ pub(super) fn execute_mcp_tool(
                     "createdAtMs": stored.created_at_ms,
                 }),
             );
+            if let Some(ws_json) = crate::bridge_server::build_notify_ws_json(
+                &stored.title,
+                &stored.message,
+                &stored.level,
+            ) {
+                let _ = deps.android_outbound_tx.send(ws_json);
+            }
             Ok(json!({
                 "displayed": true,
                 "id": stored.id,
@@ -387,6 +429,27 @@ pub(super) fn execute_mcp_tool(
                 .lock()
                 .map_err(|_| "Settings lock poisoned".to_string())?;
             if let Some(shell_patch) = patch.get("shell") {
+                if let Some(obj) = shell_patch.as_object() {
+                    if let Some(style) = obj.get("style").and_then(|v| v.as_str()) {
+                        if !matches!(style, "notch" | "island") {
+                            return Err("`shell.style` must be 'notch' or 'island'".to_string());
+                        }
+                    }
+                    if let Some(theme) = obj.get("theme").and_then(|v| v.as_str()) {
+                        if !matches!(theme, "oled" | "liquid_glass") {
+                            return Err(
+                                "`shell.theme` must be 'oled' or 'liquid_glass'".to_string(),
+                            );
+                        }
+                    }
+                    if let Some(edge) = obj.get("sideNotchEdge").and_then(|v| v.as_str()) {
+                        if !matches!(edge, "left" | "right") {
+                            return Err(
+                                "`shell.sideNotchEdge` must be 'left' or 'right'".to_string(),
+                            );
+                        }
+                    }
+                }
                 let mut shell_val = serde_json::to_value(&cfg.shell).map_err(|e| e.to_string())?;
                 merge_json_object_safe(&mut shell_val, shell_patch.clone());
                 cfg.shell = serde_json::from_value(shell_val)
@@ -486,7 +549,6 @@ pub(super) fn execute_mcp_tool(
                             | "open_camera"
                             | "toggle_expand"
                             | "play_pause"
-                            | "open_ring"
                             | "start_dictation"
                             | "toggle_clipboard"
                     )
@@ -839,5 +901,149 @@ fn capture_primary_screen_and_ocr(max_chars: usize) -> Result<String, String> {
     {
         let _ = max_chars;
         Err("Windows Media OCR is only available on Windows".to_string())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn build_sanitized_command_preview_includes_only_parameter_names_never_values() {
+        let def = find_tool_definition("shelf_add").expect("shelf_add definition");
+
+        let empty_preview = build_sanitized_command_preview(&def, &json!({}));
+        assert_eq!(empty_preview, "shelf_add()");
+
+        let non_obj_preview = build_sanitized_command_preview(&def, &json!("secret-value"));
+        assert_eq!(non_obj_preview, "shelf_add()");
+
+        let args = json!({
+            "kind": "link",
+            "title": "Top Secret Spec",
+            "ref_value": "https://private.internal/token=12345"
+        });
+        let preview = build_sanitized_command_preview(&def, &args);
+        assert!(preview.starts_with("shelf_add(") && preview.ends_with(')'));
+        assert!(preview.contains("kind"));
+        assert!(preview.contains("title"));
+        assert!(preview.contains("ref_value"));
+        assert!(!preview.contains("Top Secret Spec"));
+        assert!(!preview.contains("12345"));
+    }
+
+    #[test]
+    fn execute_mcp_tool_validates_inputs_and_persists_to_isolated_sqlite() {
+        let (dir, deps, events, _approval, db, _tx) =
+            super::super::tests::make_isolated_mcp_deps("tools-exec", true);
+
+        // SEC-H2: clipboard_search and clipboard_recent fail closed without HelloUnlockLease or during WTS lock.
+        db.lock()
+            .unwrap()
+            .insert_clipboard_if_allowed("c-1", "text", "rust windows test", false, &[])
+            .unwrap();
+        assert!(execute_mcp_tool(&deps, "clipboard_search", &json!({ "query": "rust" }))
+            .unwrap_err()
+            .contains("CLIPBOARD_LOCKED"));
+        assert!(execute_mcp_tool(&deps, "clipboard_recent", &json!({ "limit": 5 }))
+            .unwrap_err()
+            .contains("CLIPBOARD_LOCKED"));
+
+        deps.hello_unlock_lease.grant_for_minutes(5);
+        deps.approval.on_workstation_locked();
+        assert!(execute_mcp_tool(&deps, "clipboard_search", &json!({ "query": "rust" }))
+            .unwrap_err()
+            .contains("WORKSTATION_LOCKED"));
+        deps.approval.on_workstation_unlocked();
+
+        // clipboard_search rejects blank query and returns matching rows once unlocked
+        assert!(execute_mcp_tool(&deps, "clipboard_search", &json!({ "query": "  " })).is_err());
+        let search = execute_mcp_tool(&deps, "clipboard_search", &json!({ "query": "rust" }))
+            .expect("clipboard_search ok");
+        assert_eq!(search["entries"].as_array().unwrap().len(), 1);
+
+        // notch_notify rejects non-drive schemes like javascript:
+        assert!(execute_mcp_tool(
+            &deps,
+            "notch_notify",
+            &json!({ "title": "XSS", "message": "Hi", "open_target": "javascript:alert(1)" })
+        )
+        .is_err());
+
+        // shelf_add rejects UNC file paths and allows valid https link
+        assert!(execute_mcp_tool(
+            &deps,
+            "shelf_add",
+            &json!({ "kind": "file", "title": "Bad", "ref_value": r"\\evil\share\x.txt" })
+        )
+        .is_err());
+
+        let added = execute_mcp_tool(
+            &deps,
+            "shelf_add",
+            &json!({ "kind": "link", "title": "Docs", "ref_value": "https://example.com" }),
+        )
+        .expect("shelf_add ok");
+        let item_id = added["item"]["itemId"].as_str().unwrap().to_string();
+
+        let listed = execute_mcp_tool(&deps, "shelf_list", &json!({ "limit": 10 })).unwrap();
+        assert_eq!(listed["items"].as_array().unwrap().len(), 1);
+
+        let inspected =
+            execute_mcp_tool(&deps, "shelf_inspect", &json!({ "item_id": item_id })).unwrap();
+        assert_eq!(inspected["item"]["title"], "Docs");
+
+        // pomodoro_control validates command enum and emits event
+        assert!(execute_mcp_tool(&deps, "pomodoro_control", &json!({ "command": "explode" })).is_err());
+        let pomo = execute_mcp_tool(
+            &deps,
+            "pomodoro_control",
+            &json!({ "command": "start", "duration_minutes": 25 }),
+        )
+        .expect("pomodoro start");
+        assert_eq!(pomo["ok"], true);
+        assert_eq!(pomo["command"], "start");
+
+        // water_log adds and resets hydration
+        let w1 = execute_mcp_tool(&deps, "water_log", &json!({ "amount_ml": 300 })).unwrap();
+        assert_eq!(w1["totalMl"], 300);
+        let w2 = execute_mcp_tool(&deps, "water_log", &json!({ "reset": true })).unwrap();
+        assert_eq!(w2["totalMl"], 0);
+
+        // notch_notify rejects invalid open_target and emits valid alert
+        assert!(execute_mcp_tool(
+            &deps,
+            "notch_notify",
+            &json!({ "title": "Hi", "message": "Bad URL", "open_target": "https://bad host" })
+        )
+        .is_err());
+        let notified = execute_mcp_tool(
+            &deps,
+            "notch_notify",
+            &json!({ "title": "Build", "message": "Green", "level": "success" }),
+        )
+        .expect("notch_notify ok");
+        assert_eq!(notified["displayed"], true);
+
+        // settings_patch blocks privileged security domains while allowing shell style
+        assert!(execute_mcp_tool(
+            &deps,
+            "settings_patch",
+            &json!({ "patch": { "vaultPolicy": { "requireWindowsHello": false } } })
+        )
+        .is_err());
+        let patched = execute_mcp_tool(
+            &deps,
+            "settings_patch",
+            &json!({ "patch": { "shell": { "style": "island" } } }),
+        )
+        .expect("settings_patch shell ok");
+        assert_eq!(patched["shell"]["style"], "island");
+
+        let emitted = events.0.lock().unwrap().clone();
+        assert!(emitted.iter().any(|(e, _)| e == "bridge:pomodoro_control"));
+        assert!(emitted.iter().any(|(e, _)| e == "mcp:water_logged"));
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

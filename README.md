@@ -1,6 +1,6 @@
 <div align="center">
   <br />
-  <img src="./public/assets/luixiang-logo-editorial.png" alt="Luixiang" width="144" height="144" />
+  <img src="./docs/assets/luixiang-logo-editorial.png" alt="Luixiang" width="144" height="144" />
   <br />
   <br />
 

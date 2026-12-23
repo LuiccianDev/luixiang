@@ -221,7 +221,7 @@ export const NotchPopups = memo(function NotchPopups({
               type="button"
               onClick={onCycleDictAgent}
               aria-label={t('dictation.cycleAgentAria', { mode: dictAgentMode })}
-              className="inline-flex h-[26px] shrink-0 items-center gap-1 rounded-[8px] border border-white/[0.11] bg-white/[0.075] px-2.5 text-[10.5px] font-medium whitespace-nowrap backdrop-blur-md transition-colors hover:bg-white/[0.14] focus-visible:outline-2 focus-visible:outline-white/60"
+              className="inline-flex h-[26px] shrink-0 items-center gap-1 rounded-[8px] border border-white/[0.11] bg-white/[0.075] px-2.5 text-[10.5px] font-medium whitespace-nowrap transition-colors hover:bg-white/[0.14] focus-visible:outline-2 focus-visible:outline-white/60"
               style={{ color: 'rgba(255,255,255,0.88)' }}
             >
               <span>{dictAgentMode}</span>
@@ -347,7 +347,7 @@ export const NotchPopups = memo(function NotchPopups({
             onClick={onStopDictation}
             aria-label={t('dictation.compactStopAria')}
             title={t('dictation.compactStopTitle')}
-            className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full border border-white/[0.12] bg-white/[0.12] backdrop-blur-md transition-all hover:bg-white/[0.22] active:scale-95 focus-visible:outline-2 focus-visible:outline-white/60"
+            className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full border border-white/[0.12] bg-white/[0.12] transition-all hover:bg-white/[0.22] active:scale-95 focus-visible:outline-2 focus-visible:outline-white/60"
             style={{ color: '#ffffff' }}
           >
             <Square className="h-[8.5px] w-[8.5px] fill-current rounded-[1.5px]" />

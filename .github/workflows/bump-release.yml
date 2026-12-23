@@ -40,6 +40,12 @@ jobs:
     outputs:
       branch: ${{ steps.version.outputs.branch }}
     steps:
+      - name: Enforce master branch dispatch
+        if: ${{ github.ref != 'refs/heads/master' }}
+        run: |
+          echo "Error: bump-release.yml must only be dispatched from refs/heads/master (got ${{ github.ref }})." >&2
+          exit 1
+
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0

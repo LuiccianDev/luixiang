@@ -14,7 +14,7 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
+import { AnimatePresence, m, useReducedMotion } from 'motion/react';
 import type { RichClipboardCard, RichClipboardKind } from '../config/types';
 import type { TranslationKey } from '../i18n';
 import { useI18n } from '../i18n/I18nContext';
@@ -102,7 +102,7 @@ export function ClipboardStrip({
   return (
     <AnimatePresence>
       {open && (
-        <motion.section
+        <m.section
           role="dialog"
           aria-label={t('clipboard.dialogAria')}
           data-testid="clipboard-strip"
@@ -281,7 +281,7 @@ export function ClipboardStrip({
                               className="absolute inset-0 h-full w-full object-cover"
                             />
                           )}
-                          <div className="relative z-10 mt-auto rounded-lg bg-black/65 px-2 py-1 text-[10px] font-medium text-white backdrop-blur-xs">
+                          <div className="relative z-10 mt-auto rounded-lg bg-black/75 px-2 py-1 text-[10px] font-medium text-white">
                             {card.title}
                           </div>
                         </>
@@ -361,7 +361,7 @@ export function ClipboardStrip({
             )}
           </div>
           )}
-        </motion.section>
+        </m.section>
       )}
     </AnimatePresence>
   );

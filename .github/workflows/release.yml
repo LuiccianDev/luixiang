@@ -10,6 +10,11 @@ on:
         description: "Release tag to verify and publish (e.g. v0.1.0)"
         required: true
         type: string
+      allow_unsigned_prerelease:
+        description: "Allow debug-signed localRelease APK when Android signing secrets are absent"
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -25,10 +30,11 @@ jobs:
     timeout-minutes: 5
     outputs:
       tag: ${{ steps.state.outputs.tag }}
+      commit_sha: ${{ steps.state.outputs.commit_sha }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ inputs.tag || github.ref_name }}
+          ref: refs/tags/${{ inputs.tag || github.ref_name }}
           persist-credentials: false
           fetch-depth: 0
 
@@ -42,8 +48,11 @@ jobs:
         env:
           TAG: ${{ inputs.tag || github.ref_name }}
         run: |
+          set -euo pipefail
+          COMMIT_SHA=$(git rev-parse --verify "refs/tags/${TAG}^{commit}")
           node scripts/release.mjs --check --expect-tag "$TAG"
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "commit_sha=$COMMIT_SHA" >> "$GITHUB_OUTPUT"
 
   verify-ci:
     name: Verify full CI suite on release tag
@@ -52,17 +61,18 @@ jobs:
       contents: read
     uses: ./.github/workflows/ci.yml
     with:
-      ref: ${{ needs.verify-tag.outputs.tag }}
+      ref: ${{ needs.verify-tag.outputs.commit_sha }}
 
   build-windows:
     name: Build Windows Installers (MSI & NSIS)
     needs: [verify-tag, verify-ci]
+    environment: release
     runs-on: windows-latest
     timeout-minutes: 35
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ needs.verify-tag.outputs.tag }}
+          ref: ${{ needs.verify-tag.outputs.commit_sha }}
           persist-credentials: false
 
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -129,12 +139,13 @@ jobs:
   build-android:
     name: Build Android Companion APK
     needs: [verify-tag, verify-ci]
+    environment: release
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ needs.verify-tag.outputs.tag }}
+          ref: ${{ needs.verify-tag.outputs.commit_sha }}
           persist-credentials: false
 
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -157,6 +168,7 @@ jobs:
           KEYSTORE_PATH: ${{ secrets.KEYSTORE_PATH }}
           STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          ALLOW_UNSIGNED_PRERELEASE: ${{ inputs.allow_unsigned_prerelease || false }}
         run: |
           set -euo pipefail
           if [[ -n "${ANDROID_KEYSTORE_BASE64}" && -n "${STORE_PASSWORD}" && -n "${KEY_PASSWORD}" ]]; then
@@ -169,9 +181,12 @@ jobs:
           elif [[ -n "${KEYSTORE_PATH}" && -f "${KEYSTORE_PATH}" && -n "${STORE_PASSWORD}" && -n "${KEY_PASSWORD}" ]]; then
             echo "Building signed Android release APK from KEYSTORE_PATH..."
             node scripts/run-android.mjs :app:assembleRelease
+          elif [[ "${ALLOW_UNSIGNED_PRERELEASE}" == "true" ]]; then
+            echo "ALLOW_UNSIGNED_PRERELEASE=true: building debug-signed localRelease APK..."
+            npm run android:build-local-release
           else
-            echo "Android release keystore secrets not configured; building localRelease APK..."
-            npm run android:build-release
+            echo "Error: Android release signing secrets are missing. Failing closed (set allow_unsigned_prerelease=true only for explicit prereleases)." >&2
+            exit 1
           fi
 
       - name: Clean up decoded keystore
@@ -201,6 +216,7 @@ jobs:
   github-release:
     name: Publish GitHub Release
     needs: [verify-tag, build-windows, build-android]
+    environment: release
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -210,7 +226,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ needs.verify-tag.outputs.tag }}
+          ref: ${{ needs.verify-tag.outputs.commit_sha }}
           persist-credentials: false
 
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -256,12 +272,12 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: ${{ needs.verify-tag.outputs.tag }}
         run: |
+          set -euo pipefail
           if gh release view "$TAG" >/dev/null 2>&1; then
-            echo "Release $TAG already exists. Updating assets..."
-            gh release upload "$TAG" dist-release/* --clobber
-          else
-            gh release create "$TAG" dist-release/* \
-              --title "Luixiang $TAG" \
-              --notes-file release_body.md \
-              --latest
+            echo "Error: Release $TAG already exists. Refusing to overwrite published assets." >&2
+            exit 1
           fi
+          gh release create "$TAG" dist-release/* \
+            --title "Luixiang $TAG" \
+            --notes-file release_body.md \
+            --latest

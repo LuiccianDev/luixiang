@@ -22,7 +22,7 @@ import {
   VolumeX,
   X,
 } from 'lucide-react';
-import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
+import { AnimatePresence, m, useReducedMotion } from 'motion/react';
 import type {
   AudioSimMode,
   BackdropMode,
@@ -119,15 +119,19 @@ function LateralWaveformBars({
 
     let rafId = 0;
     let cancelled = false;
-    const t0 = performance.now();
+    let lastTs = performance.now();
+    let elapsedSec = 0;
 
     const tick = (now: number) => {
+      rafId = 0;
       if (cancelled) return;
       if (typeof document !== 'undefined' && document.hidden) {
-        rafId = window.requestAnimationFrame(tick);
         return;
       }
-      const t = (now - t0) / 1000;
+      const dt = Math.min(0.05, Math.max(0.001, (now - lastTs) / 1000));
+      lastTs = now;
+      elapsedSec += dt;
+      const t = elapsedSec;
       const { audioMode: curAudio, micActive: curMic } = audioStateRef.current;
 
       let energy = 0.55;
@@ -172,10 +176,35 @@ function LateralWaveformBars({
       }
     };
 
-    rafId = window.requestAnimationFrame(tick);
+    const handleVisibilityChange = () => {
+      if (cancelled || typeof document === 'undefined') return;
+      if (document.hidden) {
+        if (rafId !== 0) {
+          window.cancelAnimationFrame(rafId);
+          rafId = 0;
+        }
+      } else if (rafId === 0) {
+        lastTs = performance.now();
+        rafId = window.requestAnimationFrame(tick);
+      }
+    };
+
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', handleVisibilityChange);
+    }
+
+    if (typeof document === 'undefined' || !document.hidden) {
+      rafId = window.requestAnimationFrame(tick);
+    }
     return () => {
       cancelled = true;
-      window.cancelAnimationFrame(rafId);
+      if (rafId !== 0) {
+        window.cancelAnimationFrame(rafId);
+        rafId = 0;
+      }
+      if (typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', handleVisibilityChange);
+      }
     };
   }, [audioMode, micActive, readMicRmsRef, reducedMotion]);
 
@@ -501,7 +530,7 @@ export const SideNotch = memo(function SideNotch({
             }`}
           />
 
-          <motion.aside
+          <m.aside
             ref={asideRef}
             key={edge}
             data-testid="side-notch"
@@ -531,7 +560,7 @@ export const SideNotch = memo(function SideNotch({
             <div className="relative flex items-center">
               {isStandbyDict ? (
                 /* LATERAL DICTATION STANDBY CAPSULE (Single record trigger + discrete cancel X) */
-                <motion.div
+                <m.div
                   key="side-dict-standby"
                   data-testid="side-dictation-standby"
                   initial={
@@ -592,11 +621,11 @@ export const SideNotch = memo(function SideNotch({
                       strokeWidth={2.2}
                     />
                   </button>
-                </motion.div>
+                </m.div>
               ) : (
                 <>
                   {/* Top Continuous Liquid S-Curve Concave Ear */}
-                  <motion.svg
+                  <m.svg
                     aria-hidden="true"
                     viewBox="0 0 28 22"
                     preserveAspectRatio="none"
@@ -612,10 +641,10 @@ export const SideNotch = memo(function SideNotch({
                     }`}
                   >
                     <path d="M0 0V22H28C13 22 0 14 0 0Z" fill="#000000" />
-                  </motion.svg>
+                  </m.svg>
 
                   {/* Bottom Continuous Liquid S-Curve Concave Ear */}
-                  <motion.svg
+                  <m.svg
                     aria-hidden="true"
                     viewBox="0 0 28 22"
                     preserveAspectRatio="none"
@@ -631,10 +660,10 @@ export const SideNotch = memo(function SideNotch({
                     }`}
                   >
                     <path d="M0 0V22H28C13 22 0 14 0 0Z" fill="#000000" />
-                  </motion.svg>
+                  </m.svg>
 
                   {/* Pure OLED Side Notch Body (auto-hides to an 8px edge lip, glides open on hover or dictation) */}
-                  <motion.div
+                  <m.div
                     animate={{
                       width: targetW,
                       borderTopLeftRadius: isRight ? cornerR : 0,
@@ -665,7 +694,7 @@ export const SideNotch = memo(function SideNotch({
                       </div>
                     ) : isDictating ? (
                       /* LATERAL DICTATION ACTIVE / CLEANUP / PASTED OLED PILL */
-                      <motion.div
+                      <m.div
                         key={dictationPhase}
                         data-testid={`side-dictation-${dictationPhase}`}
                         initial={{ opacity: 0 }}
@@ -783,7 +812,7 @@ export const SideNotch = memo(function SideNotch({
 
                         {dictationPhase === 'pasted' && (
                           <div className="flex flex-1 flex-col items-center justify-center gap-2 py-2">
-                            <motion.div
+                            <m.div
                               initial={prefersReducedMotion ? { opacity: 0 } : { scale: 0.72, opacity: 0 }}
                               animate={{ scale: 1, opacity: 1 }}
                               transition={{ type: 'spring', stiffness: 460, damping: 24 }}
@@ -800,7 +829,7 @@ export const SideNotch = memo(function SideNotch({
                                 }}
                                 strokeWidth={2.8}
                               />
-                            </motion.div>
+                            </m.div>
                           </div>
                         )}
 
@@ -850,9 +879,9 @@ export const SideNotch = memo(function SideNotch({
                             </button>
                           </>
                         )}
-                      </motion.div>
+                      </m.div>
                     ) : (
-                      <motion.div
+                      <m.div
                         initial={{ opacity: 0 }}
                         animate={{ opacity: 1 }}
                         transition={{ duration: 0.14 }}
@@ -861,7 +890,7 @@ export const SideNotch = memo(function SideNotch({
                         {/* Scroll-driven vertical module stage */}
                         <div className="w-full overflow-hidden">
                           <AnimatePresence mode="wait" initial={false}>
-                            <motion.div
+                            <m.div
                               key={mode}
                               initial={
                                 prefersReducedMotion
@@ -880,7 +909,7 @@ export const SideNotch = memo(function SideNotch({
                           {/* MODE 1: VERTICAL VOLUME / BRIGHTNESS HUD */}
                           {mode === 'hud' && (
                             <div className="flex w-full flex-col items-center gap-1.5 py-2.5">
-                              <motion.div
+                              <m.div
                                 ref={sliderTrackRef}
                                 role="slider"
                                 tabIndex={0}
@@ -949,7 +978,7 @@ export const SideNotch = memo(function SideNotch({
                                     <Sun className="h-[11px] w-[11px]" strokeWidth={2.1} />
                                   )}
                                 </div>
-                              </motion.div>
+                              </m.div>
 
                               <button
                                 type="button"
@@ -1057,12 +1086,12 @@ export const SideNotch = memo(function SideNotch({
                               </div>
                             )
                           )}
-                            </motion.div>
+                            </m.div>
                           </AnimatePresence>
                         </div>
-                      </motion.div>
+                      </m.div>
                     )}
-                  </motion.div>
+                  </m.div>
                 </>
               )}
 
@@ -1073,7 +1102,7 @@ export const SideNotch = memo(function SideNotch({
               {/* 0. Lateral Voice Dictation Floating Readout */}
               <AnimatePresence mode="wait">
                 {isDictating && (
-                  <motion.div
+                  <m.div
                     key={dictationPhase}
                     initial={{ opacity: 0, x: isRight ? 6 : -6 }}
                     animate={{ opacity: 1, x: 0 }}
@@ -1114,14 +1143,14 @@ export const SideNotch = memo(function SideNotch({
                               ? t('side.callout.error')
                               : t('side.callout.copied', { count: Math.max(1, dictWordCount) })}
                     </span>
-                  </motion.div>
+                  </m.div>
                 )}
               </AnimatePresence>
 
               {/* 1. HUD Percentage Floating Label */}
               <AnimatePresence>
                 {!isDictating && isRevealed && mode === 'hud' && (
-                  <motion.div
+                  <m.div
                     initial={{ opacity: 0, x: isRight ? 6 : -6 }}
                     animate={{
                       opacity: 1,
@@ -1147,14 +1176,14 @@ export const SideNotch = memo(function SideNotch({
                     >
                       {hudChannel === 'volume' ? t('side.hud.volShort') : t('side.hud.briShort')} {hudValue}%
                     </div>
-                  </motion.div>
+                  </m.div>
                 )}
               </AnimatePresence>
 
               {/* 3. Focus / Do-Not-Disturb + Stay Awake Floating Label */}
               <AnimatePresence mode="wait">
                 {!isDictating && isRevealed && mode === 'focus' && (
-                  <motion.div
+                  <m.div
                     key={
                       isNativeDesktopHost
                         ? `${focusMode === 'silent' || focusMode === 'sleep' ? 'dnd1' : 'dnd0'}-${stayAwake ? 'aw1' : 'aw0'}`
@@ -1207,11 +1236,11 @@ export const SideNotch = memo(function SideNotch({
                         {activeFocus.label}
                       </span>
                     )}
-                  </motion.div>
+                  </m.div>
                 )}
               </AnimatePresence>
             </div>
-          </motion.aside>
+          </m.aside>
         </>
       )}
     </AnimatePresence>

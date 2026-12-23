@@ -34,7 +34,10 @@ pub(super) fn inbound_request_meta(msg: &BridgeInboundMessage) -> (Option<&str>,
         BridgeInboundMessage::ShelfPush { request_id, .. } => {
             (Some(request_id.as_str()), "shelf_push")
         }
-        BridgeInboundMessage::PhoneStatus { .. } => (None, "phone_status"),
+        BridgeInboundMessage::PhoneStatus { request_id, .. } => (
+            request_id.as_deref().filter(|s| !s.trim().is_empty()),
+            "phone_status",
+        ),
         BridgeInboundMessage::Action { request_id, .. } => (Some(request_id.as_str()), "action"),
         BridgeInboundMessage::Obs { request_id, .. } => (Some(request_id.as_str()), "obs"),
         BridgeInboundMessage::Rule { request_id, .. } => (Some(request_id.as_str()), "rule"),
@@ -80,6 +83,14 @@ pub(super) async fn process_inbound_message(
         };
     }
 
+    // SEC-M9: Refuse all inbound commands once the bridge has been disabled.
+    if !cfg.enabled {
+        return InboundProcessResult {
+            outbound_json,
+            interval_changed,
+        };
+    }
+
     match msg {
         BridgeInboundMessage::Hello {
             request_id,
@@ -88,26 +99,51 @@ pub(super) async fn process_inbound_message(
             mode: _,
             capabilities,
             pairing_session_id,
+            device_id: requested_device_id,
         } => {
-            session.client_name = if client.trim().is_empty() {
-                "DeskDeck-Android".to_string()
-            } else {
-                client.trim().to_string()
+            session.client_name = {
+                let cleaned: String = client
+                    .trim()
+                    .chars()
+                    .filter(|c| !c.is_control())
+                    .take(64)
+                    .collect();
+                let cleaned = cleaned.trim();
+                if cleaned.is_empty() {
+                    "DeskDeck Android".to_string()
+                } else {
+                    cleaned.to_string()
+                }
             };
 
-            if let (AndroidTransportMode::WifiLanWss, Some(sid)) =
-                (cfg.transport, pairing_session_id.as_deref())
+            let non_empty_sid = pairing_session_id
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty());
+
+            // SEC-05: Wi-Fi LAN bootstrap enrollment strictly requires a valid, single-use 60s QR session.
+            if cfg.transport == AndroidTransportMode::WifiLanWss
+                && (session.authenticated_via_bootstrap || non_empty_sid.is_some())
             {
-                let valid = deps
-                    .qr_session
-                    .lock()
-                    .ok()
-                    .and_then(|guard| {
-                        guard
-                            .as_ref()
-                            .map(|qr| qr.validate_pairing_attempt(sid, Instant::now()))
-                    })
-                    .unwrap_or(Err(BridgeGuardError::QrSessionExpired));
+                let valid = match non_empty_sid {
+                    Some(sid) => deps
+                        .qr_session
+                        .lock()
+                        .ok()
+                        .and_then(|mut guard| {
+                            let res = guard
+                                .as_ref()
+                                .map(|qr| qr.validate_pairing_attempt(sid, Instant::now()))
+                                .unwrap_or(Err(BridgeGuardError::QrSessionExpired));
+                            if res.is_ok() {
+                                // Consume atomically so a QR session can enroll exactly one device.
+                                *guard = None;
+                            }
+                            Some(res)
+                        })
+                        .unwrap_or(Err(BridgeGuardError::QrSessionExpired)),
+                    None => Err(BridgeGuardError::QrSessionExpired),
+                };
 
                 if let Err(err) = valid {
                     let (_, code) = err.http_status_and_code();
@@ -134,20 +170,13 @@ pub(super) async fn process_inbound_message(
                 AndroidTransportMode::WifiLanWss => "wifi_wss",
                 AndroidTransportMode::BluetoothRfcomm => "bluetooth_rfcomm",
             };
-            let hello_ack = build_hello_ack(
+            let mut hello_ack = build_hello_ack(
                 &protocol_version,
                 &capabilities,
                 &cfg.capabilities,
                 bind_mode,
                 &style,
             );
-            session.hello_negotiated = true;
-            session.protocol_v12 = hello_ack.protocol_version == "1.2";
-            session.negotiated_caps = hello_ack.enabled_capabilities.iter().cloned().collect();
-
-            if let Ok(s) = serde_json::to_string(&hello_ack) {
-                outbound_json.push(s);
-            }
 
             let fp_prefix = match cfg.transport {
                 AndroidTransportMode::UsbAdbLoopback => Some("USB-ADB".to_string()),
@@ -163,23 +192,167 @@ pub(super) async fn process_inbound_message(
                 AndroidTransportMode::BluetoothRfcomm => Some("BT-RFCOMM".to_string()),
             };
 
-            // Record paired device presence
-            let device = PairedAndroidDeviceRecord {
-                id: format!(
-                    "dev-{}",
-                    session.client_name.to_ascii_lowercase().replace(' ', "-")
-                ),
-                name: session.client_name.clone(),
-                model: "Android".to_string(),
-                transport: cfg.transport,
-                protocol_version: hello_ack.protocol_version.clone(),
-                last_seen_iso: format!("{ts_ms}"),
-                fingerprint_prefix: fp_prefix,
-            };
-            deps.events
-                .emit_json("bridge:device_paired", serde_json::json!({ "device": device }));
+            let (resolved_device, minted_token): (PairedAndroidDeviceRecord, Option<String>) =
+                if let Some(auth_dev_id) = session.authenticated_device_id.clone() {
+                    // Authenticated via per-device token: verify the device still exists in paired_devices.
+                    let existing = cfg.paired_devices.iter().find(|d| d.id == auth_dev_id).cloned();
+                    let Some(mut record) = existing else {
+                        deps.record_audit(&auth_dev_id, "hello:device_revoked", AuditOutcome::Blocked);
+                        let req_id = if request_id.is_empty() {
+                            "hello".to_string()
+                        } else {
+                            request_id
+                        };
+                        push_ack(
+                            &mut outbound_json,
+                            BridgeAck::failure(req_id, "hello", "DEVICE_REVOKED", ts_ms),
+                        );
+                        return InboundProcessResult {
+                            outbound_json,
+                            interval_changed,
+                        };
+                    };
+                    record.name = session.client_name.clone();
+                    record.transport = cfg.transport;
+                    record.protocol_version = hello_ack.protocol_version.clone();
+                    record.last_seen_iso = format!("{ts_ms}");
+                    if fp_prefix.is_some() {
+                        record.fingerprint_prefix = fp_prefix;
+                    }
+                    (record, None)
+                } else if session.authenticated_via_bootstrap {
+                    // Authorized bootstrap pairing or one-time legacy upgrade: mint a per-device token.
+                    let sanitized_requested_id = requested_device_id
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|id| {
+                            !id.is_empty()
+                                && id.len() <= 64
+                                && id
+                                    .bytes()
+                                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+                        })
+                        .map(str::to_string);
+
+                    let device_id = match sanitized_requested_id {
+                        Some(req_id)
+                            if !cfg
+                                .paired_devices
+                                .iter()
+                                .any(|d| d.id == req_id && d.token_hash.is_some()) =>
+                        {
+                            req_id
+                        }
+                        _ => generate_unique_device_id(&session.client_name),
+                    };
+
+                    let mut token_hash = None;
+                    let mut token_created_at_iso = None;
+                    let mut provisioned_token = None;
+
+                    if let Some(hmac_key) = deps.resolve_hmac_key() {
+                        if let Ok(raw_token) = mint_device_token() {
+                            let digest = compute_device_token_hash(&hmac_key, &device_id, &raw_token);
+                            token_hash = Some(digest);
+                            token_created_at_iso = Some(format!("{ts_ms}"));
+                            provisioned_token = Some(raw_token.to_string());
+                        }
+                    }
+
+                    let record = PairedAndroidDeviceRecord {
+                        id: device_id.clone(),
+                        name: session.client_name.clone(),
+                        model: "Android".to_string(),
+                        transport: cfg.transport,
+                        protocol_version: hello_ack.protocol_version.clone(),
+                        last_seen_iso: format!("{ts_ms}"),
+                        fingerprint_prefix: fp_prefix,
+                        token_hash,
+                        token_created_at_iso,
+                    };
+
+                    session.authenticated_device_id = Some(device_id.clone());
+                    session.authenticated_via_bootstrap = false;
+                    deps.session_registry
+                        .bind_device(session.session_id, device_id);
+
+                    (record, provisioned_token)
+                } else {
+                    deps.record_audit(&session.client_name, "hello:unauthorized", AuditOutcome::Blocked);
+                    let req_id = if request_id.is_empty() {
+                        "hello".to_string()
+                    } else {
+                        request_id
+                    };
+                    push_ack(
+                        &mut outbound_json,
+                        BridgeAck::failure(req_id, "hello", "UNAUTHORIZED", ts_ms),
+                    );
+                    return InboundProcessResult {
+                        outbound_json,
+                        interval_changed,
+                    };
+                };
+
+            // Upsert device record in live runtime config (capped at 16 devices) and notify persistence callback.
+            const MAX_PAIRED_DEVICES: usize = 16;
+            {
+                let mut live_cfg = deps.config.write().await;
+                if let Some(slot) = live_cfg
+                    .paired_devices
+                    .iter_mut()
+                    .find(|d| d.id == resolved_device.id)
+                {
+                    *slot = resolved_device.clone();
+                } else {
+                    if live_cfg.paired_devices.len() >= MAX_PAIRED_DEVICES {
+                        deps.record_audit(
+                            &session.client_name,
+                            "hello:device_limit",
+                            AuditOutcome::Blocked,
+                        );
+                        let req_id = if request_id.is_empty() {
+                            "hello".to_string()
+                        } else {
+                            request_id
+                        };
+                        push_ack(
+                            &mut outbound_json,
+                            BridgeAck::failure(req_id, "hello", "PairedDeviceLimitReached", ts_ms),
+                        );
+                        return InboundProcessResult {
+                            outbound_json,
+                            interval_changed,
+                        };
+                    }
+                    live_cfg.paired_devices.insert(0, resolved_device.clone());
+                }
+            }
+            if let Some(cb) = deps.on_device_paired.as_ref() {
+                cb(resolved_device.clone());
+            }
+
+            hello_ack.device_id = Some(resolved_device.id.clone());
+            hello_ack.device_token = minted_token;
+
+            session.hello_negotiated = true;
+            session.protocol_v12 = hello_ack.protocol_version == "1.2";
+            session.negotiated_caps = hello_ack.enabled_capabilities.iter().cloned().collect();
+
+            if let Ok(s) = serde_json::to_string(&hello_ack) {
+                outbound_json.push(s);
+            }
+
+            deps.events.emit_json(
+                "bridge:device_paired",
+                serde_json::json!({ "device": resolved_device.without_token_hash() }),
+            );
+            deps.events.emit_json(
+                "bridge:device_presence",
+                serde_json::json!({ "deviceId": resolved_device.id, "connected": true }),
+            );
             deps.record_audit(
-                &session.client_name,
+                &resolved_device.id,
                 &format!("hello:v{}", hello_ack.protocol_version),
                 AuditOutcome::Ok,
             );
@@ -206,7 +379,7 @@ pub(super) async fn process_inbound_message(
             if session.allows(&cfg, "media_lyrics") {
                 let np = deps.media_service.now_playing();
                 if let Some(media_json) = build_media_ws_json(&np) {
-                    session.last_media_json = Some(media_json.clone());
+                    session.last_media_snapshot = Some(np);
                     outbound_json.push(media_json);
                 }
             }
@@ -265,20 +438,56 @@ pub(super) async fn process_inbound_message(
                     .filter(|s| !s.is_empty());
                 match selected {
                     Some(dev) => {
-                        deps.events.emit_json(
-                            "bridge:audio_output_selected",
-                            serde_json::json!({ "outputDevice": dev }),
-                        );
-                        deps.record_audit(&session.client_name, "audio:output_device", AuditOutcome::Ok);
-                        push_ack(
-                            &mut outbound_json,
-                            BridgeAck::success(
-                                request_id,
-                                "audio",
-                                format!("Output device selected: {dev}"),
-                                ts_ms,
-                            ),
-                        );
+                        let media_svc = deps.media_service.clone();
+                        let dev_owned = dev.to_string();
+                        let switch_res = tokio::task::spawn_blocking(move || {
+                            media_svc.set_audio_output_device(&dev_owned)
+                        })
+                        .await
+                        .unwrap_or_else(|e| Err(format!("Audio output switch task failed: {e}")));
+                        match switch_res {
+                            Ok(updated_np) => {
+                                let selected_label = updated_np
+                                    .output_device
+                                    .as_deref()
+                                    .unwrap_or(dev)
+                                    .to_string();
+                                deps.events.emit_json(
+                                    "bridge:audio_output_selected",
+                                    serde_json::json!({ "outputDevice": selected_label }),
+                                );
+                                *deps.last_now_playing.write().await = Some(updated_np.clone());
+                                if let Some(media_json) = build_media_ws_json(&updated_np) {
+                                    session.last_media_snapshot = Some(updated_np.clone());
+                                    let _ = deps.outbound_tx.send(media_json);
+                                }
+                                deps.record_audit(
+                                    &session.client_name,
+                                    "audio:output_device",
+                                    AuditOutcome::Ok,
+                                );
+                                push_ack(
+                                    &mut outbound_json,
+                                    BridgeAck::success(
+                                        request_id,
+                                        "audio",
+                                        format!("Output device selected: {selected_label}"),
+                                        ts_ms,
+                                    ),
+                                );
+                            }
+                            Err(e) => {
+                                deps.record_audit(
+                                    &session.client_name,
+                                    "audio:output_device",
+                                    AuditOutcome::Denied,
+                                );
+                                push_ack(
+                                    &mut outbound_json,
+                                    BridgeAck::failure(request_id, "audio", e, ts_ms),
+                                );
+                            }
+                        }
                     }
                     None => {
                         deps.record_audit(&session.client_name, "audio:output_device", AuditOutcome::Denied);
@@ -403,6 +612,10 @@ pub(super) async fn process_inbound_message(
                 .unwrap_or_else(|e| Err(format!("Brightness task failed: {e}")));
                 match res {
                     Ok(dto) => {
+                        crate::hardware_audio::update_cached_brightness_percent(Some(dto.percent));
+                        if let Some(ws_json) = build_brightness_ws_json(dto.percent) {
+                            let _ = deps.outbound_tx.send(ws_json);
+                        }
                         deps.events
                             .emit_json("brightness:updated", serde_json::json!(&dto));
                         deps.record_audit(&session.client_name, "system_brightness", AuditOutcome::Ok);
@@ -429,6 +642,11 @@ pub(super) async fn process_inbound_message(
                     }
                 }
             } else {
+                let clamped = brightness_percent.min(100);
+                crate::hardware_audio::update_cached_brightness_percent(Some(clamped));
+                if let Some(ws_json) = build_brightness_ws_json(clamped) {
+                    let _ = deps.outbound_tx.send(ws_json);
+                }
                 deps.record_audit(&session.client_name, "system_brightness", AuditOutcome::Ok);
                 push_ack(
                     &mut outbound_json,
@@ -442,28 +660,118 @@ pub(super) async fn process_inbound_message(
             }
         }
         BridgeInboundMessage::SystemPower { request_id, action } => {
+            if !cap_enabled("notch_controls") {
+                deps.record_audit(&session.client_name, "system_power", AuditOutcome::Blocked);
+                push_ack(
+                    &mut outbound_json,
+                    BridgeAck::failure(
+                        request_id,
+                        "system_power",
+                        "notch_controls disabled",
+                        ts_ms,
+                    ),
+                );
+                return InboundProcessResult {
+                    outbound_json,
+                    interval_changed,
+                };
+            }
+            if deps.auto_deny_on_session_lock.load(Ordering::Acquire)
+                && deps.approval.is_workstation_locked()
+            {
+                deps.record_audit(&session.client_name, "system_power", AuditOutcome::Blocked);
+                push_ack(
+                    &mut outbound_json,
+                    BridgeAck::failure(
+                        request_id,
+                        "system_power",
+                        "Workstation locked (WTS_SESSION_LOCK)",
+                        ts_ms,
+                    ),
+                );
+                return InboundProcessResult {
+                    outbound_json,
+                    interval_changed,
+                };
+            }
+            let normalized = action.trim().to_ascii_lowercase();
+            if !matches!(
+                normalized.as_str(),
+                "lock" | "display_off" | "sleep" | "restart" | "shutdown"
+            ) {
+                deps.record_audit(
+                    &session.client_name,
+                    "system_power:invalid",
+                    AuditOutcome::Denied,
+                );
+                push_ack(
+                    &mut outbound_json,
+                    BridgeAck::failure(
+                        request_id,
+                        "system_power",
+                        "Invalid system_power action",
+                        ts_ms,
+                    ),
+                );
+                return InboundProcessResult {
+                    outbound_json,
+                    interval_changed,
+                };
+            }
             if cfg.require_notch_confirm_for_power_and_kill {
-                queue_critical_notch_gate(
+                match queue_critical_notch_gate(
                     deps,
                     &session.client_name,
                     &request_id,
                     "system_power",
-                    format!("Solicitud de energía desde Android: {action}"),
+                    format!("Solicitud de energía desde Android: {normalized}"),
+                ) {
+                    Ok(()) => push_ack(
+                        &mut outbound_json,
+                        BridgeAck::success(
+                            request_id,
+                            "system_power",
+                            "Awaiting Notch confirmation (120s gate)",
+                            ts_ms,
+                        ),
+                    ),
+                    Err(ApprovalState::LockedOut) => push_ack(
+                        &mut outbound_json,
+                        BridgeAck::failure(
+                            request_id,
+                            "system_power",
+                            "Workstation locked (WTS_SESSION_LOCK)",
+                            ts_ms,
+                        ),
+                    ),
+                    Err(_) => push_ack(
+                        &mut outbound_json,
+                        BridgeAck::failure(
+                            request_id,
+                            "system_power",
+                            "Approval gate busy",
+                            ts_ms,
+                        ),
+                    ),
+                }
+            } else {
+                deps.events.emit_json(
+                    "bridge:system_power",
+                    serde_json::json!({ "action": normalized }),
+                );
+                deps.record_audit(
+                    &session.client_name,
+                    &format!("system_power:{normalized}"),
+                    AuditOutcome::Ok,
                 );
                 push_ack(
                     &mut outbound_json,
                     BridgeAck::success(
                         request_id,
                         "system_power",
-                        "Awaiting Notch confirmation (120s gate)",
+                        format!("System power dispatched: {normalized}"),
                         ts_ms,
                     ),
-                );
-            } else {
-                deps.record_audit(&session.client_name, "system_power", AuditOutcome::Blocked);
-                push_ack(
-                    &mut outbound_json,
-                    BridgeAck::failure(request_id, "system_power", "Notch confirmation required", ts_ms),
                 );
             }
         }
@@ -472,28 +780,113 @@ pub(super) async fn process_inbound_message(
             pid,
             name,
         } => {
+            if !cap_enabled("notch_controls") {
+                deps.record_audit(&session.client_name, "process_kill", AuditOutcome::Blocked);
+                push_ack(
+                    &mut outbound_json,
+                    BridgeAck::failure(
+                        request_id,
+                        "process_kill",
+                        "notch_controls disabled",
+                        ts_ms,
+                    ),
+                );
+                return InboundProcessResult {
+                    outbound_json,
+                    interval_changed,
+                };
+            }
+            if deps.auto_deny_on_session_lock.load(Ordering::Acquire)
+                && deps.approval.is_workstation_locked()
+            {
+                deps.record_audit(&session.client_name, "process_kill", AuditOutcome::Blocked);
+                push_ack(
+                    &mut outbound_json,
+                    BridgeAck::failure(
+                        request_id,
+                        "process_kill",
+                        "Workstation locked (WTS_SESSION_LOCK)",
+                        ts_ms,
+                    ),
+                );
+                return InboundProcessResult {
+                    outbound_json,
+                    interval_changed,
+                };
+            }
+            if pid == 0 {
+                deps.record_audit(
+                    &session.client_name,
+                    "process_kill:invalid",
+                    AuditOutcome::Denied,
+                );
+                push_ack(
+                    &mut outbound_json,
+                    BridgeAck::failure(
+                        request_id,
+                        "process_kill",
+                        "Invalid process_kill pid (must be > 0)",
+                        ts_ms,
+                    ),
+                );
+                return InboundProcessResult {
+                    outbound_json,
+                    interval_changed,
+                };
+            }
             if cfg.require_notch_confirm_for_power_and_kill {
-                queue_critical_notch_gate(
+                match queue_critical_notch_gate(
                     deps,
                     &session.client_name,
                     &request_id,
                     "process_kill",
                     format!("Finalizar proceso {name} (PID {pid})"),
+                ) {
+                    Ok(()) => push_ack(
+                        &mut outbound_json,
+                        BridgeAck::success(
+                            request_id,
+                            "process_kill",
+                            "Awaiting Notch confirmation (120s gate)",
+                            ts_ms,
+                        ),
+                    ),
+                    Err(ApprovalState::LockedOut) => push_ack(
+                        &mut outbound_json,
+                        BridgeAck::failure(
+                            request_id,
+                            "process_kill",
+                            "Workstation locked (WTS_SESSION_LOCK)",
+                            ts_ms,
+                        ),
+                    ),
+                    Err(_) => push_ack(
+                        &mut outbound_json,
+                        BridgeAck::failure(
+                            request_id,
+                            "process_kill",
+                            "Approval gate busy",
+                            ts_ms,
+                        ),
+                    ),
+                }
+            } else {
+                deps.events.emit_json(
+                    "bridge:process_kill",
+                    serde_json::json!({
+                        "pid": pid,
+                        "name": name,
+                    }),
                 );
+                deps.record_audit(&session.client_name, "process_kill", AuditOutcome::Ok);
                 push_ack(
                     &mut outbound_json,
                     BridgeAck::success(
                         request_id,
                         "process_kill",
-                        "Awaiting Notch confirmation (120s gate)",
+                        format!("Process kill dispatched: PID {pid}"),
                         ts_ms,
                     ),
-                );
-            } else {
-                deps.record_audit(&session.client_name, "process_kill", AuditOutcome::Blocked);
-                push_ack(
-                    &mut outbound_json,
-                    BridgeAck::failure(request_id, "process_kill", "Notch confirmation required", ts_ms),
                 );
             }
         }
@@ -810,16 +1203,21 @@ pub(super) async fn process_inbound_message(
             }
         }
         BridgeInboundMessage::PhoneStatus {
-            device_id,
+            request_id,
+            device_id: _,
             battery_percent,
             is_charging,
         } => {
-            let id = device_id.unwrap_or_else(|| {
-                format!(
-                    "dev-{}",
-                    session.client_name.to_ascii_lowercase().replace(' ', "-")
-                )
-            });
+            // SEC-L3: Derive presence identity from the authenticated session, never untrusted payload.
+            let id = session
+                .authenticated_device_id
+                .clone()
+                .unwrap_or_else(|| {
+                    format!(
+                        "dev-{}",
+                        session.client_name.to_ascii_lowercase().replace(' ', "-")
+                    )
+                });
             deps.events.emit_json(
                 "bridge:device_presence",
                 serde_json::json!({
@@ -829,6 +1227,12 @@ pub(super) async fn process_inbound_message(
                     "isCharging": is_charging,
                 }),
             );
+            if let Some(req_id) = request_id.filter(|s| !s.trim().is_empty()) {
+                push_ack(
+                    &mut outbound_json,
+                    BridgeAck::success(req_id, "phone_status", "Phone status updated", ts_ms),
+                );
+            }
         }
         BridgeInboundMessage::Action {
             request_id,
@@ -859,6 +1263,47 @@ pub(super) async fn process_inbound_message(
                     interval_changed,
                 };
             }
+            if deps.auto_deny_on_session_lock.load(Ordering::Acquire)
+                && deps.approval.is_workstation_locked()
+            {
+                deps.record_audit(&session.client_name, "action", AuditOutcome::Blocked);
+                push_ack(
+                    &mut outbound_json,
+                    BridgeAck::failure(
+                        request_id,
+                        "action",
+                        "Workstation locked (WTS_SESSION_LOCK)",
+                        ts_ms,
+                    ),
+                );
+                return InboundProcessResult {
+                    outbound_json,
+                    interval_changed,
+                };
+            }
+            // SEC-M7: Validate macro against whitelist BEFORE emitting UI events.
+            let classified = match macro_exec::classify_whitelisted_macro(&action_type, &payload) {
+                Ok(c) => c,
+                Err(err_msg) => {
+                    deps.record_audit(
+                        &session.client_name,
+                        &format!("action:{}:denied", action_type.trim()),
+                        AuditOutcome::Denied,
+                    );
+                    push_ack(
+                        &mut outbound_json,
+                        BridgeAck::failure(request_id, "action", err_msg, ts_ms),
+                    );
+                    return InboundProcessResult {
+                        outbound_json,
+                        interval_changed,
+                    };
+                }
+            };
+            let power_plan_target = match classified {
+                macro_exec::WhitelistedMacro::PowerPlan(plan) => Some(plan),
+                _ => None,
+            };
             deps.events.emit_json(
                 "bridge:macro_action",
                 serde_json::json!({
@@ -879,6 +1324,12 @@ pub(super) async fn process_inbound_message(
                 .unwrap_or_else(|e| Err(format!("Macro task error: {e}")));
                 match exec_res {
                     Ok(msg) => {
+                        if let Some(plan) = power_plan_target {
+                            crate::hardware_audio::update_cached_power_profile(Some(plan));
+                            if let Some(ws_json) = build_power_profile_ws_json(plan) {
+                                let _ = deps.outbound_tx.send(ws_json);
+                            }
+                        }
                         deps.record_audit(
                             &session.client_name,
                             &format!("action:{}", action_type.trim()),
@@ -902,6 +1353,12 @@ pub(super) async fn process_inbound_message(
                     }
                 }
             } else {
+                if let Some(plan) = power_plan_target {
+                    crate::hardware_audio::update_cached_power_profile(Some(plan));
+                    if let Some(ws_json) = build_power_profile_ws_json(plan) {
+                        let _ = deps.outbound_tx.send(ws_json);
+                    }
+                }
                 deps.record_audit(
                     &session.client_name,
                     &format!("action:{}", action_type.trim()),
@@ -931,6 +1388,9 @@ pub(super) async fn process_inbound_message(
                     "onAir": on_air,
                 }),
             );
+            if let Some(ws_json) = build_obs_ws_json(on_air, None) {
+                let _ = deps.outbound_tx.send(ws_json);
+            }
             deps.record_audit(&session.client_name, "obs", AuditOutcome::Ok);
             push_ack(
                 &mut outbound_json,
@@ -1032,6 +1492,10 @@ pub(super) async fn process_inbound_message(
                 .unwrap_or_else(|e| Err(format!("Power profile task error: {e}")));
                 match power_res {
                     Ok(msg) => {
+                        crate::hardware_audio::update_cached_power_profile(Some(normalized));
+                        if let Some(ws_json) = build_power_profile_ws_json(normalized) {
+                            let _ = deps.outbound_tx.send(ws_json);
+                        }
                         deps.record_audit(
                             &session.client_name,
                             &format!("power_profile:{normalized}"),
@@ -1055,6 +1519,10 @@ pub(super) async fn process_inbound_message(
                     }
                 }
             } else {
+                crate::hardware_audio::update_cached_power_profile(Some(normalized));
+                if let Some(ws_json) = build_power_profile_ws_json(normalized) {
+                    let _ = deps.outbound_tx.send(ws_json);
+                }
                 deps.record_audit(
                     &session.client_name,
                     &format!("power_profile:{normalized}"),
@@ -1076,6 +1544,124 @@ pub(super) async fn process_inbound_message(
     InboundProcessResult {
         outbound_json,
         interval_changed,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn inbound_request_meta_maps_request_ids_and_action_labels() {
+        let hello: BridgeInboundMessage = serde_json::from_str(
+            r#"{"type":"hello","requestId":"r-hello","client":"Pixel","protocolVersion":"1.2","mode":"USB_ADB","capabilities":[]}"#,
+        )
+        .unwrap();
+        assert_eq!(inbound_request_meta(&hello), (Some("r-hello"), "hello"));
+
+        let sub: BridgeInboundMessage =
+            serde_json::from_str(r#"{"type":"subscribe_metrics","intervalMs":1500}"#).unwrap();
+        assert_eq!(inbound_request_meta(&sub), (None, "subscribe_metrics"));
+
+        let shelf: BridgeInboundMessage = serde_json::from_str(
+            r#"{"type":"shelf_push","requestId":"r-sh","kind":"text","title":"T","content":"Body"}"#,
+        )
+        .unwrap();
+        assert_eq!(inbound_request_meta(&shelf), (Some("r-sh"), "shelf_push"));
+
+        let power: BridgeInboundMessage = serde_json::from_str(
+            r#"{"type":"system_power","requestId":"r-pwr","action":"sleep"}"#,
+        )
+        .unwrap();
+        assert_eq!(inbound_request_meta(&power), (Some("r-pwr"), "system_power"));
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn process_inbound_message_requires_hello_negotiates_caps_and_routes_commands() {
+        let dir = std::env::temp_dir().join(format!(
+            "luixiang-bridge-dispatch-unit-{}-{}",
+            std::process::id(),
+            unix_timestamp_ms()
+        ));
+        let _ = std::fs::create_dir_all(&dir);
+        let (deps, events) = super::super::tests::make_test_deps(&dir, "tok-dispatch");
+        let mut session = WsClientSessionState::new(1, &BridgeAuthContext::BootstrapToken);
+
+        // 1. Pre-hello command is rejected with hello_required audit and failure ack
+        let pre_hello_msg: BridgeInboundMessage = serde_json::from_str(
+            r#"{"type":"shelf_push","requestId":"r-pre","kind":"text","title":"T","content":"Early"}"#,
+        )
+        .unwrap();
+        let pre_res = process_inbound_message(&deps, &mut session, pre_hello_msg).await;
+        assert!(!session.hello_negotiated);
+        assert_eq!(pre_res.outbound_json.len(), 1);
+        let pre_ack: serde_json::Value = serde_json::from_str(&pre_res.outbound_json[0]).unwrap();
+        assert_eq!(pre_ack["ok"], false);
+        assert_eq!(pre_ack["requestId"], "r-pre");
+
+        // 2. Hello negotiates v1.2 capabilities and emits bridge:device_paired
+        {
+            let mut cfg = deps.config.write().await;
+            cfg.capabilities.insert("notch_controls".to_string(), true);
+            cfg.capabilities.insert("notes_sync".to_string(), true);
+            cfg.capabilities.insert("system_stats".to_string(), true);
+            cfg.capabilities.insert("agents_mirror".to_string(), true);
+            cfg.capabilities.insert("power_processes".to_string(), true);
+            cfg.require_notch_confirm_for_power_and_kill = true;
+        }
+        let hello_msg: BridgeInboundMessage = serde_json::from_str(
+            r#"{"type":"hello","requestId":"r-h1","client":"Pixel-9","protocolVersion":"1.2","mode":"USB_ADB","capabilities":["notch_controls","notes_sync","system_stats","agents_mirror","power_processes"]}"#,
+        )
+        .unwrap();
+        let hello_res = process_inbound_message(&deps, &mut session, hello_msg).await;
+        assert!(session.hello_negotiated);
+        assert!(session.protocol_v12);
+        assert_eq!(session.client_name, "Pixel-9");
+        assert!(hello_res.outbound_json.iter().any(|s| s.contains("\"type\":\"hello_ack\"")));
+
+        // 3. SubscribeMetrics clamps interval and flags interval_changed
+        let sub_msg: BridgeInboundMessage =
+            serde_json::from_str(r#"{"type":"subscribe_metrics","intervalMs":2500}"#).unwrap();
+        let sub_res = process_inbound_message(&deps, &mut session, sub_msg).await;
+        assert!(sub_res.interval_changed);
+        assert_eq!(session.metrics_interval_ms, 2500);
+
+        // 4. ShelfPush persists item to SQLite and returns success ack
+        let shelf_msg: BridgeInboundMessage = serde_json::from_str(
+            r#"{"type":"shelf_push","requestId":"r-sh1","kind":"text","title":"Clip","content":"Saved via WS"}"#,
+        )
+        .unwrap();
+        let shelf_res = process_inbound_message(&deps, &mut session, shelf_msg).await;
+        assert_eq!(shelf_res.outbound_json.len(), 1);
+        let shelf_ack: serde_json::Value = serde_json::from_str(&shelf_res.outbound_json[0]).unwrap();
+        assert_eq!(shelf_ack["ok"], true);
+        assert_eq!(deps.db.lock().unwrap().list_shelf_items().unwrap().len(), 1);
+
+        // 5. SystemPower queues critical Notch approval gate instead of executing immediately
+        let power_msg: BridgeInboundMessage = serde_json::from_str(
+            r#"{"type":"system_power","requestId":"r-pwr1","action":"sleep"}"#,
+        )
+        .unwrap();
+        let _power_res = process_inbound_message(&deps, &mut session, power_msg).await;
+        let pending = deps
+            .approval
+            .current_prompt()
+            .expect("system_power must queue critical Notch gate");
+        assert_eq!(pending.request_id, "ab-r-pwr1");
+
+        // Cleanly deny the pending gate so background task finishes
+        let _ = deps.approval.resolve(
+            "ab-r-pwr1",
+            ApprovalState::Denied,
+            None,
+            ResolutionSource::Notch,
+        );
+
+        let emitted = events.0.lock().unwrap().clone();
+        assert!(emitted.iter().any(|(e, _)| e == "bridge:device_paired"));
+        assert!(emitted.iter().any(|(e, _)| e == "bridge:shelf_push"));
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
 

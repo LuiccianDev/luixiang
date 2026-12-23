@@ -1,7 +1,7 @@
 //! Customizable Click-to-Record Quick Action Shortcuts (`RegisterHotKey` / `WH_KEYBOARD_LL` bridge).
 //!
 //! Supports `Ctrl`, `Alt`, `Ctrl+Shift`, and `Alt+Shift` + any letter (`A-Z`) or digit (`0-9`)
-//! with automatic collision-free swap across all 7 notch quick actions.
+//! with automatic collision-free swap across all 6 active notch quick actions.
 
 use serde::{Deserialize, Serialize};
 
@@ -21,20 +21,17 @@ pub enum NotchQuickActionId {
     ToggleExpand = 3,
     /// Play or pause active music (`Alt+P` default)
     PlayPause = 4,
-    /// Deploy concentric Action Ring (`Alt+R` default)
-    OpenRing = 5,
     /// Start AI voice dictation (`Alt+D` default)
     StartDictation = 6,
     /// Show or hide visual Clipboard Strip (`Ctrl+Shift+V` default)
     ToggleClipboard = 7,
 }
 
-pub const ALL_QUICK_ACTIONS: [NotchQuickActionId; 7] = [
+pub const ALL_QUICK_ACTIONS: [NotchQuickActionId; 6] = [
     NotchQuickActionId::CameraVoice,
     NotchQuickActionId::OpenCamera,
     NotchQuickActionId::ToggleExpand,
     NotchQuickActionId::PlayPause,
-    NotchQuickActionId::OpenRing,
     NotchQuickActionId::StartDictation,
     NotchQuickActionId::ToggleClipboard,
 ];
@@ -53,7 +50,6 @@ pub struct QuickActionShortcutMap {
     pub open_camera: String,
     pub toggle_expand: String,
     pub play_pause: String,
-    pub open_ring: String,
     pub start_dictation: String,
     pub toggle_clipboard: String,
 }
@@ -65,7 +61,6 @@ impl Default for QuickActionShortcutMap {
             open_camera: "Alt+F".to_string(),
             toggle_expand: "Alt+N".to_string(),
             play_pause: "Alt+P".to_string(),
-            open_ring: "Alt+R".to_string(),
             start_dictation: "Alt+D".to_string(),
             toggle_clipboard: "Ctrl+Shift+V".to_string(),
         }
@@ -79,7 +74,6 @@ impl QuickActionShortcutMap {
             NotchQuickActionId::OpenCamera => &self.open_camera,
             NotchQuickActionId::ToggleExpand => &self.toggle_expand,
             NotchQuickActionId::PlayPause => &self.play_pause,
-            NotchQuickActionId::OpenRing => &self.open_ring,
             NotchQuickActionId::StartDictation => &self.start_dictation,
             NotchQuickActionId::ToggleClipboard => &self.toggle_clipboard,
         }
@@ -91,7 +85,6 @@ impl QuickActionShortcutMap {
             NotchQuickActionId::OpenCamera => self.open_camera = combo,
             NotchQuickActionId::ToggleExpand => self.toggle_expand = combo,
             NotchQuickActionId::PlayPause => self.play_pause = combo,
-            NotchQuickActionId::OpenRing => self.open_ring = combo,
             NotchQuickActionId::StartDictation => self.start_dictation = combo,
             NotchQuickActionId::ToggleClipboard => self.toggle_clipboard = combo,
         }
@@ -120,7 +113,7 @@ impl QuickActionShortcutMap {
         swapped_with
     }
 
-    /// Exports all 7 quick actions as Win32 `RegisterHotKey` parameter structs.
+    /// Exports all 6 active quick actions as Win32 `RegisterHotKey` parameter structs.
     pub fn to_win32_bindings(&self) -> Vec<Win32HotKeyBinding> {
         ALL_QUICK_ACTIONS
             .iter()
@@ -193,4 +186,175 @@ pub fn parse_win32_hotkey(id: i32, raw: &str) -> Option<Win32HotKeyBinding> {
         modifiers,
         vk_code: ch as u32,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn shortcut_map_exposes_exact_six_active_actions_and_accepts_legacy_open_ring() {
+        let defaults = QuickActionShortcutMap::default();
+        let serialized = serde_json::to_value(&defaults).expect("serialize QuickActionShortcutMap");
+        let obj = serialized.as_object().expect("shortcut map JSON object");
+
+        assert_eq!(obj.len(), 6);
+        for key in [
+            "camera_voice",
+            "open_camera",
+            "toggle_expand",
+            "play_pause",
+            "start_dictation",
+            "toggle_clipboard",
+        ] {
+            assert!(obj.contains_key(key), "Missing shortcut key `{key}`");
+        }
+        assert!(
+            !obj.contains_key("open_ring"),
+            "Retired `open_ring` must not be serialized in QuickActionShortcutMap"
+        );
+
+        // Legacy config.json containing `open_ring` still deserializes without error
+        let legacy: QuickActionShortcutMap = serde_json::from_str(
+            r#"{
+                "camera_voice": "Ctrl+K",
+                "open_ring": "Alt+R",
+                "toggle_clipboard": "Ctrl+Shift+V"
+            }"#,
+        )
+        .expect("deserialize legacy QuickActionShortcutMap with open_ring");
+        assert_eq!(legacy.camera_voice, "Ctrl+K");
+        assert_eq!(legacy.open_camera, "Alt+F");
+        assert_eq!(legacy.toggle_clipboard, "Ctrl+Shift+V");
+        assert_eq!(legacy.to_win32_bindings().len(), 6);
+    }
+
+    #[test]
+    fn parse_win32_hotkey_accepts_valid_modifier_combinations_and_alphanumerics() {
+        let ctrl_k = parse_win32_hotkey(1, "Ctrl+K").expect("Ctrl+K");
+        assert_eq!(
+            ctrl_k,
+            Win32HotKeyBinding {
+                id: 1,
+                modifiers: MOD_NOREPEAT_FLAG | MOD_CONTROL_FLAG,
+                vk_code: 'K' as u32,
+            }
+        );
+
+        let control_digit = parse_win32_hotkey(2, " control + 7 ").expect("Control+7");
+        assert_eq!(
+            control_digit,
+            Win32HotKeyBinding {
+                id: 2,
+                modifiers: MOD_NOREPEAT_FLAG | MOD_CONTROL_FLAG,
+                vk_code: '7' as u32,
+            }
+        );
+
+        let alt_shift = parse_win32_hotkey(3, "shift + alt + c").expect("Shift+Alt+C");
+        assert_eq!(
+            alt_shift,
+            Win32HotKeyBinding {
+                id: 3,
+                modifiers: MOD_NOREPEAT_FLAG | MOD_ALT_FLAG | MOD_SHIFT_FLAG,
+                vk_code: 'C' as u32,
+            }
+        );
+
+        let ctrl_shift = parse_win32_hotkey(4, "Ctrl+Shift+V").expect("Ctrl+Shift+V");
+        assert_eq!(
+            ctrl_shift,
+            Win32HotKeyBinding {
+                id: 4,
+                modifiers: MOD_NOREPEAT_FLAG | MOD_CONTROL_FLAG | MOD_SHIFT_FLAG,
+                vk_code: 'V' as u32,
+            }
+        );
+    }
+
+    #[test]
+    fn parse_win32_hotkey_rejects_invalid_combinations() {
+        for invalid in [
+            "",
+            "K",
+            "Shift+K",
+            "Ctrl+Alt+K",
+            "Ctrl+Alt+Shift+K",
+            "Win+K",
+            "Ctrl+F1",
+            "Ctrl+Space",
+            "Alt+!",
+            "Ctrl+",
+            "+K",
+            "Ctrl+Shift+Alt+Z",
+        ] {
+            assert!(
+                parse_win32_hotkey(1, invalid).is_none(),
+                "Expected `{invalid}` to be rejected"
+            );
+        }
+    }
+
+    #[test]
+    fn normalize_shortcut_combo_canonicalizes_and_rejects_invalid() {
+        assert_eq!(
+            normalize_shortcut_combo(" control + k "),
+            Some("Ctrl+K".to_string())
+        );
+        assert_eq!(
+            normalize_shortcut_combo("alt + 1"),
+            Some("Alt+1".to_string())
+        );
+        assert_eq!(
+            normalize_shortcut_combo("shift+ctrl+v"),
+            Some("Ctrl+Shift+V".to_string())
+        );
+        assert_eq!(
+            normalize_shortcut_combo("shift + alt + x"),
+            Some("Alt+Shift+X".to_string())
+        );
+        assert_eq!(normalize_shortcut_combo("Ctrl+Alt+X"), None);
+        assert_eq!(normalize_shortcut_combo("Shift+X"), None);
+    }
+
+    #[test]
+    fn assign_shortcut_swaps_on_collision_and_preserves_state_on_invalid() {
+        let mut map = QuickActionShortcutMap::default();
+        assert_eq!(map.get(NotchQuickActionId::CameraVoice), "Ctrl+K");
+        assert_eq!(map.get(NotchQuickActionId::OpenCamera), "Alt+F");
+
+        let no_swap = map.assign_shortcut(NotchQuickActionId::CameraVoice, "ctrl + shift + 9");
+        assert_eq!(no_swap, None);
+        assert_eq!(map.get(NotchQuickActionId::CameraVoice), "Ctrl+Shift+9");
+
+        let swapped = map.assign_shortcut(NotchQuickActionId::CameraVoice, "alt + f");
+        assert_eq!(swapped, Some(NotchQuickActionId::OpenCamera));
+        assert_eq!(map.get(NotchQuickActionId::CameraVoice), "Alt+F");
+        assert_eq!(map.get(NotchQuickActionId::OpenCamera), "Ctrl+Shift+9");
+
+        let self_assign = map.assign_shortcut(NotchQuickActionId::CameraVoice, "ALT+F");
+        assert_eq!(self_assign, None);
+        assert_eq!(map.get(NotchQuickActionId::CameraVoice), "Alt+F");
+
+        let invalid = map.assign_shortcut(NotchQuickActionId::PlayPause, "Ctrl+Alt+P");
+        assert_eq!(invalid, None);
+        assert_eq!(map.get(NotchQuickActionId::PlayPause), "Alt+P");
+    }
+
+    #[test]
+    fn to_win32_bindings_exports_all_active_defaults_and_skips_corrupt_entries() {
+        let mut map = QuickActionShortcutMap::default();
+        let bindings = map.to_win32_bindings();
+        assert_eq!(bindings.len(), ALL_QUICK_ACTIONS.len());
+        for (binding, action) in bindings.iter().zip(ALL_QUICK_ACTIONS.iter()) {
+            assert_eq!(binding.id, *action as i32);
+            assert_ne!(binding.modifiers & MOD_NOREPEAT_FLAG, 0);
+        }
+        map.set_raw(NotchQuickActionId::ToggleClipboard, "INVALID".to_string());
+        let filtered = map.to_win32_bindings();
+        assert_eq!(filtered.len(), ALL_QUICK_ACTIONS.len() - 1);
+        assert!(!filtered
+            .iter()
+            .any(|b| b.id == NotchQuickActionId::ToggleClipboard as i32));
+    }
 }

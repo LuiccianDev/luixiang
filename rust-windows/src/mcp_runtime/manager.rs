@@ -8,6 +8,7 @@ pub struct McpRuntimeDeps {
     pub paths: StoragePaths,
     pub db: Arc<Mutex<LocalDatabase>>,
     pub approval: Arc<ApprovalCoordinator>,
+    pub hello_unlock_lease: Arc<crate::vault::HelloUnlockLease>,
     pub stay_awake_active: Arc<AtomicBool>,
     pub prev_cpu: Arc<Mutex<Option<CpuTimesSample>>>,
     pub last_now_playing: Arc<RwLock<Option<GsmtcNowPlayingDto>>>,
@@ -54,12 +55,24 @@ struct RunningPipeServer {
 struct ManagedRuntime(Option<tokio::runtime::Runtime>);
 
 impl ManagedRuntime {
-    fn new(rt: tokio::runtime::Runtime) -> Self {
-        Self(Some(rt))
+    fn uninitialized() -> Self {
+        Self(None)
     }
 
-    fn handle(&self) -> &tokio::runtime::Runtime {
-        self.0.as_ref().expect("runtime alive")
+    fn is_initialized(&self) -> bool {
+        self.0.is_some()
+    }
+
+    fn get_or_init_handle(&mut self) -> Result<tokio::runtime::Handle, String> {
+        if self.0.is_none() {
+            let runtime = tokio::runtime::Builder::new_multi_thread()
+                .worker_threads(2)
+                .enable_all()
+                .build()
+                .map_err(|e| format!("Failed to initialize Tokio runtime for MCP: {e}"))?;
+            self.0 = Some(runtime);
+        }
+        Ok(self.0.as_ref().expect("runtime alive").handle().clone())
     }
 }
 
@@ -77,7 +90,7 @@ impl Drop for ManagedRuntime {
 
 /// Idempotent lifecycle owner for the local Windows Named Pipe MCP server.
 pub struct McpServerManager {
-    runtime: ManagedRuntime,
+    runtime: Mutex<ManagedRuntime>,
     deps: McpRuntimeDeps,
     sessions: Arc<Mutex<HashMap<u64, mpsc::UnboundedSender<String>>>>,
     running: Mutex<Option<RunningPipeServer>>,
@@ -85,18 +98,28 @@ pub struct McpServerManager {
 
 impl McpServerManager {
     pub fn new(deps: McpRuntimeDeps) -> Result<Self, String> {
-        let runtime = tokio::runtime::Builder::new_multi_thread()
-            .worker_threads(2)
-            .enable_all()
-            .build()
-            .map_err(|e| format!("Failed to initialize Tokio runtime for MCP: {e}"))?;
-
         Ok(Self {
-            runtime: ManagedRuntime::new(runtime),
+            runtime: Mutex::new(ManagedRuntime::uninitialized()),
             deps,
             sessions: Arc::new(Mutex::new(HashMap::new())),
             running: Mutex::new(None),
         })
+    }
+
+    pub fn is_runtime_initialized(&self) -> bool {
+        self.runtime
+            .lock()
+            .map(|rt| rt.is_initialized())
+            .unwrap_or(false)
+    }
+
+    #[cfg(windows)]
+    fn get_or_init_runtime_handle(&self) -> Result<tokio::runtime::Handle, String> {
+        let mut rt = self
+            .runtime
+            .lock()
+            .map_err(|_| "McpServerManager runtime lock poisoned".to_string())?;
+        rt.get_or_init_handle()
     }
 
     pub fn pipe_path(&self) -> String {
@@ -145,10 +168,11 @@ impl McpServerManager {
 
         #[cfg(windows)]
         {
+            let rt_handle = self.get_or_init_runtime_handle()?;
             let user_sid = current_user_sid();
             let sddl = build_user_sid_sddl(&user_sid);
             let initial_server = {
-                let _rt = self.runtime.handle().enter();
+                let _rt = rt_handle.enter();
                 create_secure_pipe_instance(&pipe_path, &sddl, true)?
             };
 
@@ -160,7 +184,7 @@ impl McpServerManager {
 
             deps_bg.listening.store(true, Ordering::Release);
 
-            let handle = self.runtime.handle().spawn(async move {
+            let handle = rt_handle.spawn(async move {
                 run_pipe_accept_loop(
                     initial_server,
                     pipe_path_bg,

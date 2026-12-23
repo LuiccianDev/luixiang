@@ -303,7 +303,7 @@ export function evaluateNotchEyePose(params: {
         : 1;
 
   const baseScaleY = Math.max(0.08, 1 - Math.max(0, Math.min(1, blinkFactor)) * 0.92);
-  const breatheY = reducedMotion ? 0 : Math.sin(timeSec * 1.45) * 0.25;
+  const breatheY = reducedMotion || mood === 'idle' ? 0 : Math.sin(timeSec * 1.45) * 0.25;
 
   const pose: NotchEyePoseOutput = {
     mood,
@@ -412,4 +412,57 @@ export function resolveCursorTargetForEyes(params: {
   const proximity = Math.max(0, Math.min(1, 1 - dist / 240));
   const biasX = Math.abs(dx) < 8 ? 1 : Math.max(-1, Math.min(1, dx / 120));
   return { x: gaze.x, y: gaze.y, biasX, proximity };
+}
+
+/**
+ * Computes the single timeout delay (in ms) until the next scheduled eye event
+ * (blink, spontaneous gesture, or sleepy idle threshold) during settled resting idle.
+ * Returns `null` when no timed eye event is pending (e.g., reduced motion with sleepy disabled).
+ */
+export function computeNextIdleEyeEventDelayMs(params: {
+  config: NotchEyeConfig;
+  prefersReducedMotion: boolean;
+  blinkCountdownSec: number;
+  spontaneousCountdownSec: number;
+  idleMs: number;
+  hasActivityTracker: boolean;
+  silentFocusActive: boolean;
+  hasActiveManualPreview: boolean;
+}): number | null {
+  const {
+    config,
+    prefersReducedMotion,
+    blinkCountdownSec,
+    spontaneousCountdownSec,
+    idleMs,
+    hasActivityTracker,
+    silentFocusActive,
+    hasActiveManualPreview,
+  } = params;
+
+  let nextDelayMs = Number.POSITIVE_INFINITY;
+
+  if (!prefersReducedMotion) {
+    nextDelayMs = Math.min(nextDelayMs, Math.max(0, blinkCountdownSec * 1000));
+    if (config.enabled) {
+      nextDelayMs = Math.min(nextDelayMs, Math.max(0, spontaneousCountdownSec * 1000));
+    }
+  }
+
+  if (
+    hasActivityTracker &&
+    config.enabled &&
+    config.gestures.sleepy &&
+    config.autoContextReactions &&
+    !hasActiveManualPreview &&
+    !silentFocusActive
+  ) {
+    const remainingToSleepMs = Math.max(0, config.idleSleepSec * 1000 - Math.max(0, idleMs));
+    nextDelayMs = Math.min(nextDelayMs, remainingToSleepMs);
+  }
+
+  if (!Number.isFinite(nextDelayMs)) {
+    return null;
+  }
+  return Math.max(16, Math.ceil(nextDelayMs));
 }

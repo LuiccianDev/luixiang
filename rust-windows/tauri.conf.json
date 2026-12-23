@@ -17,7 +17,7 @@
         "label": "main",
         "title": "Luixiang Desktop Notch",
         "width": 1280,
-        "height": 720,
+        "height": 112,
         "x": 0,
         "y": 0,
         "resizable": false,
@@ -51,18 +51,25 @@
       "icons/icon.ico"
     ],
     "windows": {
+      "signCommand": {
+        "cmd": "node",
+        "args": ["../scripts/sign-windows.mjs", "%1"]
+      },
       "webviewInstallMode": {
         "type": "downloadBootstrapper"
       },
       "wix": {
         "language": ["es-ES", "en-US"],
-        "upgradeCode": "7d3e94c2-8b6a-4f41-9d8c-2f5c1e8b4a10"
+        "upgradeCode": "7d3e94c2-8b6a-4f41-9d8c-2f5c1e8b4a10",
+        "fragmentPaths": ["wix/firewall.wxs"],
+        "componentGroupRefs": ["LuixiangFirewallGroup"]
       },
       "nsis": {
         "installMode": "currentUser",
         "languages": ["Spanish", "English"],
         "displayLanguageSelector": true,
-        "compression": "lzma"
+        "compression": "lzma",
+        "installerHooks": "nsis/hooks.nsh"
       }
     }
   }

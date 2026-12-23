@@ -327,6 +327,8 @@ impl MdnsAdvertiserHandle {
                     let mut buf = [0u8; 1500];
                     let mut tick = tokio::time::interval(Duration::from_secs(15));
                     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+                    // SEC-L2: RFC 6762 §6 minimum 1s suppression interval for multicast query replies.
+                    let mut last_sent = tokio::time::Instant::now() - Duration::from_secs(1);
 
                     loop {
                         tokio::select! {
@@ -335,11 +337,15 @@ impl MdnsAdvertiserHandle {
                             }
                             _ = tick.tick() => {
                                 let _ = udp.send_to(&pkt, multicast_dest).await;
+                                last_sent = tokio::time::Instant::now();
                             }
                             recv_res = udp.recv_from(&mut buf), if can_listen_queries => {
                                 if let Ok((n, _peer)) = recv_res {
-                                    if packet_mentions_luixiang_or_dnssd(&buf[..n]) {
+                                    if packet_mentions_luixiang_or_dnssd(&buf[..n])
+                                        && last_sent.elapsed() >= Duration::from_secs(1)
+                                    {
                                         let _ = udp.send_to(&pkt, multicast_dest).await;
+                                        last_sent = tokio::time::Instant::now();
                                     }
                                 }
                             }

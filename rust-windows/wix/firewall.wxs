@@ -1,0 +1,56 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
+  <Fragment>
+    <!--
+      Configures the Windows Defender Firewall inbound TCP 8765 rule on the
+      Private network profile only for the installed luixiang.exe binary and
+      removes it cleanly on full uninstall without touching user data in
+      %APPDATA%\Luixiang\, %LOCALAPPDATA%\Luixiang\, or Credential Manager.
+    -->
+    <ComponentGroup Id="LuixiangFirewallGroup" Directory="INSTALLDIR">
+      <Component Id="LuixiangFirewallMarker" Guid="A1F2C3D4-5E6F-4789-A0B1-C2D3E4F56789">
+        <RegistryValue
+          Root="HKLM"
+          Key="Software\Luixiang Studio\Luixiang Notch"
+          Name="FirewallRuleInstalled"
+          Type="integer"
+          Value="1"
+          KeyPath="yes"
+        />
+      </Component>
+    </ComponentGroup>
+
+    <CustomAction
+      Id="LuixiangRemoveFirewallRuleOnInstall"
+      Directory="SystemFolder"
+      ExeCommand='"[SystemFolder]netsh.exe" advfirewall firewall delete rule name="Luixiang Android Bridge (LAN Privada TLS)"'
+      Execute="deferred"
+      Impersonate="no"
+      Return="ignore"
+    />
+
+    <CustomAction
+      Id="LuixiangAddFirewallRule"
+      Directory="SystemFolder"
+      ExeCommand='"[SystemFolder]netsh.exe" advfirewall firewall add rule name="Luixiang Android Bridge (LAN Privada TLS)" dir=in action=allow program="[INSTALLDIR]luixiang.exe" protocol=TCP localport=8765 profile=private enable=yes'
+      Execute="deferred"
+      Impersonate="no"
+      Return="ignore"
+    />
+
+    <CustomAction
+      Id="LuixiangRemoveFirewallRuleOnUninstall"
+      Directory="SystemFolder"
+      ExeCommand='"[SystemFolder]netsh.exe" advfirewall firewall delete rule name="Luixiang Android Bridge (LAN Privada TLS)"'
+      Execute="deferred"
+      Impersonate="no"
+      Return="ignore"
+    />
+
+    <InstallExecuteSequence>
+      <Custom Action="LuixiangRemoveFirewallRuleOnInstall" After="InstallFiles">NOT REMOVE="ALL"</Custom>
+      <Custom Action="LuixiangAddFirewallRule" After="LuixiangRemoveFirewallRuleOnInstall">NOT REMOVE="ALL"</Custom>
+      <Custom Action="LuixiangRemoveFirewallRuleOnUninstall" Before="RemoveFiles">REMOVE="ALL" AND NOT UPGRADINGPRODUCTCODE</Custom>
+    </InstallExecuteSequence>
+  </Fragment>
+</Wix>

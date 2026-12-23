@@ -39,7 +39,7 @@ Este documento describe la arquitectura en capas de **DeskDeck (Android)**, sus 
 │   ├─ MediaAndControlsCoord.    │  HostTelemetryRepo     │  1 s WS + HTTP  │
 │   ├─ DeskMacrosAndNotesCoord.  ├─ settingsState sin     ├─ Localizado vía │
 │   ├─ BridgeEventHandler        │  latency/timestamp     │  LocaleContext  │
-│   └─ DeskPageStateDiff (8 pág) └─ AlertThresholds       └─ Dedup notif.   │
+│   └─ DeskPageStateDiff (9 pág) └─ AlertThresholds       └─ Dedup notif.   │
 └────────────────────────────────────┬──────────────────────────────────────┘
                                      │
                                      ▼
@@ -105,11 +105,11 @@ DeskDeck maneja actualizaciones en vivo cada segundo (reloj, progreso multimedia
 
 ## 5. Pirámide de Verificación Automatizada
 
-Todas las pruebas (`107` en total) se ejecutan localmente en la JVM mediante `./gradlew :app:testDebugUnitTest` usando JUnit 4 y Robolectric (`@Config(sdk = [36])`):
+Todas las pruebas se ejecutan localmente en la JVM mediante `./gradlew :app:testDebugUnitTest` (o `npm run android:test` desde la raíz) usando JUnit 4, Robolectric (`@Config(sdk = [36])`) y Kover:
 
 | Conjunto | Cobertura |
 | :--- | :--- |
 | **Pruebas Unitarias de Protocolo y Seguridad** | `BridgeProtocolUnitTest`, `LuixiangV12ProtocolTest`, `BluetoothRfcommConnectorTest`, `DeskDeckClientReconnectTest`, `HostTelemetryRepositoryTest` — validación de endpoints locales y MAC, handshake RFCOMM NDJSON, parseo de QR de 60 s, pinning TLS, backoff exponencial y contratos JSON v1.2 |
 | **Pruebas de UI y Layout (Robolectric)** | `ControlDeckGridRobolectricTest`, `ControlDeckGaugeWidgetsTest`, `NetworkTelemetryGraphWidgetTest`, `LuixiangV12UiRobolectricTest`, `PagesLayoutRobolectricTest`, `DynamicControlCardIconTest` — diseño adaptable móvil/tablet, arcos 240° a 60 fps y alertas, filtrado por capacidades v1.2, flujo QR y selector de iconos |
-| **Pruebas de Paridad i18n (`EN` / `ES`)** | `StringResourcesParityTest` — paridad 1:1 de las `527` claves entre `values/strings.xml` y `values-es/strings.xml`, especificadores de formato y retrocompatibilidad Moshi de `BridgeConfig` |
+| **Pruebas de Paridad i18n (`EN` / `ES`)** | `StringResourcesParityTest` — paridad 1:1 de las `561` claves entre `values/strings.xml` y `values-es/strings.xml`, especificadores de formato y retrocompatibilidad Moshi de `BridgeConfig` |
 | **Pruebas de Regresión de Rendimiento y ANR** | `PerformanceAndAnrOptimizationTest` — repositorio singleton, caché en Keystore, cronómetro con 0 despertares en pausa, suspensión del reloj en segundo plano, cambio de idioma en vivo vía `LocaleContextHelper`, caché diario de fecha por `Locale`, deduplicación de notificaciones y preservación de edición en diálogos |

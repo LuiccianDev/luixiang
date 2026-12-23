@@ -16,6 +16,8 @@ import {
   buildGlowUniforms,
   normalizePointerToRect,
   resolveMiniNotchSpec,
+  shouldHibernateGlowFrame,
+  shouldWakeHibernatedGlow,
 } from '../engine/glow';
 import { sampleMusicRhythmFrame } from '../engine/rhythm';
 import { sampleSyntheticAudio, stepSpring } from '../engine/spring';
@@ -119,8 +121,9 @@ export const LivingGlowLayer = memo(function LivingGlowLayer({
     width: targetWidth,
     height: targetHeight,
   });
+  const visible = collapsedMiniMode !== null || VIEW_CONFIG[view].hasAurora;
   const [webglReady, setWebglReady] = useState(true);
-  const [webglHibernated, setWebglHibernated] = useState(false);
+  const [webglHibernated, setWebglHibernated] = useState(!visible);
   const [reducedMotion, setReducedMotion] = useState(false);
   const wakeLoopRef = useRef<(() => void) | null>(null);
 
@@ -251,7 +254,6 @@ export const LivingGlowLayer = memo(function LivingGlowLayer({
     sim.lobes[idx].liftVel += 2.2;
   }, [aiTypingSignal]);
 
-  const visible = collapsedMiniMode !== null || VIEW_CONFIG[view].hasAurora;
   const isSilentIdleCollapsed =
     collapsedMiniMode === 'ambient_eyes' &&
     !isExpanded &&
@@ -259,20 +261,45 @@ export const LivingGlowLayer = memo(function LivingGlowLayer({
     !micActive &&
     !(isPlaying && !musicEmpty);
   const paletteKey = targetPalette.map((c) => c.join(',')).join('|');
+  const visualKey = `${paletteKey}|${targetWidth}|${targetHeight}|${cornerRadius}|${view}|${collapsedMiniMode ?? ''}|${isExpanded ? 1 : 0}|${aiMode}|${aiComposing ? 1 : 0}|${shellStyle}|${spring.intensity}|${spring.refraction}|${spring.chromaticIntensity}`;
+  const prevVisibleRef = useRef(visible);
+  const prevVisualKeyRef = useRef(visualKey);
 
   useEffect(() => {
+    const wasVisiblePrev = prevVisibleRef.current;
+    const visualPropsChanged = prevVisualKeyRef.current !== visualKey;
+    prevVisibleRef.current = visible;
+    prevVisualKeyRef.current = visualKey;
+
+    if (!visible) {
+      if (!webglHibernated) {
+        setWebglHibernated(true);
+      }
+      const c2d = canvas2dRef.current;
+      const ctx = c2d?.getContext('2d');
+      if (c2d && ctx) {
+        ctx.clearRect(0, 0, c2d.width, c2d.height);
+      }
+      return;
+    }
+
     if (webglHibernated) {
       if (
-        !visible ||
-        !isSilentIdleCollapsed ||
-        engineMode !== 'webgl' ||
-        reducedMotion
+        shouldWakeHibernatedGlow({
+          visible,
+          wasVisible: wasVisiblePrev,
+          engineMode,
+          reducedMotion,
+          isSilentIdleCollapsed,
+          visualPropsChanged,
+        })
       ) {
         setWebglHibernated(false);
       }
       return;
     }
-    if (visible && !isSilentIdleCollapsed) {
+
+    if (visible && (!isSilentIdleCollapsed || visualPropsChanged || !wasVisiblePrev)) {
       wakeLoopRef.current?.();
     }
   }, [
@@ -281,13 +308,8 @@ export const LivingGlowLayer = memo(function LivingGlowLayer({
     isSilentIdleCollapsed,
     engineMode,
     reducedMotion,
+    visualKey,
   ]);
-
-  useEffect(() => {
-    if (webglHibernated && visible) {
-      setWebglHibernated(false);
-    }
-  }, [paletteKey, targetWidth, targetHeight, spring, cornerRadius]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     if (webglHibernated) return;
@@ -441,7 +463,7 @@ export const LivingGlowLayer = memo(function LivingGlowLayer({
           sim.ptrInfluence = 0;
           for (let i = 0; i < 5; i++) {
             const tgt = p.targetPalette[i] ?? p.targetPalette[0];
-            sim.curColors[i] = lerpColor(sim.curColors[i] ?? tgt, tgt, 0.22);
+            sim.curColors[i] = [tgt[0], tgt[1], tgt[2]];
             sim.lobes[i].lift = restAmp;
             sim.lobes[i].liftVel = 0;
           }
@@ -657,13 +679,16 @@ export const LivingGlowLayer = memo(function LivingGlowLayer({
           });
           didWebglDraw = true;
 
-          // Deferred hibernation: after 12s in silent collapsed idle, snapshot exact WebGL frame
-          // onto the 2D canvas (204x34 ~27 KB) and release the WebGL context & GPU buffers at 0 FPS.
+          // Hibernation: immediately after 1 static frame under reducedMotion, or after 12s in
+          // silent collapsed idle, snapshot exact WebGL frame onto the 2D canvas and release WebGL2.
           if (
-            silentIdleNow &&
-            !p.reducedMotion &&
-            silentIdleStartTs !== null &&
-            now - silentIdleStartTs >= WEBGL_HIBERNATE_DELAY_MS
+            shouldHibernateGlowFrame({
+              reducedMotion: p.reducedMotion,
+              silentIdleNow,
+              silentIdleStartTs,
+              now,
+              hibernateDelayMs: WEBGL_HIBERNATE_DELAY_MS,
+            })
           ) {
             const snapW = Math.max(1, Math.round(rect.width));
             const snapH = Math.max(1, Math.round(rect.height));
@@ -965,13 +990,16 @@ export const LivingGlowLayer = memo(function LivingGlowLayer({
           wasVisible = false;
           wasTransitioning = false;
           activeTransition = null;
-          glController?.clear();
           ctx2d.clearRect(0, 0, canvas2d.width, canvas2d.height);
         }
+        glController?.dispose();
+        glController = null;
+        cancelScheduledTick();
+        setWebglHibernated(true);
         return;
       }
 
-      if (!cancelled) {
+      if (!cancelled && !p.reducedMotion) {
         if (silentIdleNow) {
           idleTimerId = window.setTimeout(() => {
             idleTimerId = null;
@@ -985,6 +1013,7 @@ export const LivingGlowLayer = memo(function LivingGlowLayer({
 
     const wakeLoop = () => {
       if (cancelled || rafId !== 0) return;
+      if (typeof document !== 'undefined' && document.hidden) return;
       if (idleTimerId !== null) {
         window.clearTimeout(idleTimerId);
         idleTimerId = null;
@@ -995,7 +1024,10 @@ export const LivingGlowLayer = memo(function LivingGlowLayer({
     wakeLoopRef.current = wakeLoop;
 
     const handleVisibilityChange = () => {
-      if (typeof document !== 'undefined' && !document.hidden) {
+      if (typeof document === 'undefined') return;
+      if (document.hidden) {
+        cancelScheduledTick();
+      } else {
         wakeLoop();
       }
     };
@@ -1003,7 +1035,9 @@ export const LivingGlowLayer = memo(function LivingGlowLayer({
       document.addEventListener('visibilitychange', handleVisibilityChange);
     }
 
-    rafId = requestAnimationFrame(tick);
+    if (typeof document === 'undefined' || !document.hidden) {
+      rafId = requestAnimationFrame(tick);
+    }
     return () => {
       cancelled = true;
       wakeLoopRef.current = null;

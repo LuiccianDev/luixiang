@@ -9,7 +9,7 @@
 //! - Routes `system_power` and `process_kill` through `command_bus.rs` 120s Notch gate when guarded.
 
 use std::collections::{HashMap, HashSet};
-use std::net::Ipv4Addr;
+use std::net::{IpAddr, Ipv4Addr};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
@@ -28,9 +28,11 @@ use tower::ServiceExt as _;
 use zeroize::Zeroizing;
 
 use crate::android_bridge::{
-    build_hello_ack, normalize_power_profile, query_contains_token_param, validate_bridge_request,
+    build_hello_ack, compute_device_token_hash, derive_fallback_hmac_key,
+    generate_unique_device_id, mint_device_token, normalize_power_profile,
+    query_contains_token_param, validate_bridge_transport_and_extract_bearer, verify_device_token,
     ActiveQrSession, AndroidBridgeConfig, AndroidTransportMode, BluetoothAdapterStatusDto,
-    BridgeAck, BridgeGuardError, BridgeInboundMessage, PairRequest, QrPairingSessionDto,
+    BridgeAck, BridgeGuardError, BridgeInboundMessage, QrPairingSessionDto, DEVICE_TOKEN_PREFIX,
 };
 use crate::bridge_mdns::{
     detect_lan_host_hint, detect_primary_lan_ipv4, local_mdns_hostname, MdnsAdvertiserHandle,
@@ -43,10 +45,11 @@ use crate::command_bus::{
 };
 use crate::hardware_audio::{
     sample_windows_telemetry, set_display_brightness, CpuTimesSample, GsmtcNowPlayingDto,
-    StayAwakeManager, StayAwakeStateSnapshot,
+    StayAwakeManager, StayAwakeStateSnapshot, WindowsTelemetrySnapshot,
 };
 use crate::media_service::{
-    build_audio_mixer_ws_json, build_media_ws_json, MediaServiceHandle,
+    build_audio_mixer_ws_json, build_media_position_tick_ws_json, build_media_ws_json,
+    build_media_ws_value, classify_media_change, MediaEmissionKind, MediaServiceHandle,
 };
 use crate::storage::{
     unix_timestamp_ms, LocalDatabase, PairedAndroidDeviceRecord, PersistedAndroidBridgeConfig,
@@ -69,31 +72,49 @@ mod ws;
 #[cfg(test)]
 mod tests;
 
-pub use auth::AuthRejectAuditLimiter;
+pub use auth::{AuthRateLimiter, AuthRejectAuditLimiter};
 pub use bt_rfcomm::{query_local_bluetooth_adapter, BtRfcommListenerHandle};
-pub use deps::{BridgeRuntimeDeps, PomodoroStateSnapshot, TlsConnectionTag};
+pub use deps::{
+    ActiveSessionRegistry, BridgeRuntimeDeps, PeerIpTag, PomodoroStateSnapshot, TlsConnectionTag,
+};
+pub use http_routes::{
+    build_brightness_ws_json, build_devops_ws_json, build_notify_ws_json, build_obs_ws_json,
+    build_power_profile_ws_json, DevOpsStatusSnapshot,
+};
 pub use manager::BridgeServerManager;
 
-use auth::{authorize_http_request, guard_error_response, BridgeErrorBody};
+use auth::{authorize_http_request, retry_after_secs, BridgeAuthContext, BridgeErrorBody};
 use dispatcher::process_inbound_message;
 use gate::{push_ack, queue_critical_notch_gate};
 use http_routes::{
     build_pomodoro_ws_json, build_stay_awake_ws_json, collect_system_snapshot_json, handle_health,
-    handle_metrics, handle_pair, handle_rest_shelf_push, persist_and_emit_shelf_push,
+    handle_metrics, handle_rest_shelf_push, persist_and_emit_shelf_push,
 };
 use ws::{handle_ws_upgrade, InboundProcessResult, WsClientSessionState};
 
 #[cfg(test)]
-use auth::{AUTH_REJECT_AUDIT_BURST, AUTH_REJECT_AUDIT_WINDOW};
+use auth::{
+    AUTH_RATE_LIMIT_BASE_BACKOFF, AUTH_RATE_LIMIT_FAILURE_THRESHOLD, AUTH_RATE_LIMIT_IDLE_TTL,
+    AUTH_RATE_LIMIT_MAX_BACKOFF, AUTH_RATE_LIMIT_MAX_PEERS, AUTH_REJECT_AUDIT_BURST,
+    AUTH_REJECT_AUDIT_WINDOW,
+};
 #[cfg(test)]
 use dispatcher::inbound_request_meta;
+#[cfg(test)]
+use http_routes::build_system_snapshot_json;
+#[cfg(test)]
+use ws::required_capability_for_outbound_type;
+#[cfg(test)]
+use manager::{
+    PerIpConnectionTracker, HTTP_HEADER_READ_TIMEOUT, MAX_CONCURRENT_LAN_CONNECTIONS_PER_IP,
+};
 
 pub fn build_bridge_router(deps: BridgeRuntimeDeps) -> Router {
     Router::new()
         .route("/api/health", get(handle_health))
         .route("/api/metrics", get(handle_metrics))
-        .route("/api/pair", post(handle_pair))
         .route("/api/shelf/push", post(handle_rest_shelf_push))
         .route("/ws", get(handle_ws_upgrade))
+        .layer(axum::extract::DefaultBodyLimit::max(64 * 1024))
         .with_state(deps)
 }

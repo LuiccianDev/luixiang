@@ -425,3 +425,52 @@ export function resolveFixedQuarterFboSize(
   return { canvasW, canvasH, depthW, depthH };
 }
 
+/**
+ * Determines whether LivingGlowLayer should snapshot the current WebGL frame to 2D
+ * and dispose its WebGL2 context after rendering.
+ */
+export function shouldHibernateGlowFrame(params: {
+  reducedMotion: boolean;
+  silentIdleNow: boolean;
+  silentIdleStartTs: number | null;
+  now: number;
+  hibernateDelayMs: number;
+}): boolean {
+  const { reducedMotion, silentIdleNow, silentIdleStartTs, now, hibernateDelayMs } = params;
+  if (reducedMotion) return true;
+  if (silentIdleNow && silentIdleStartTs !== null && now - silentIdleStartTs >= hibernateDelayMs) {
+    return true;
+  }
+  return false;
+}
+
+/**
+ * Determines whether a hibernated LivingGlowLayer should wake up and recreate its WebGL2 context.
+ * Never wakes while `!visible`; wakes when becoming visible again, switching away from WebGL,
+ * entering active (non-reduced, non-silent-idle) rendering, or when visual props change while visible.
+ */
+export function shouldWakeHibernatedGlow(params: {
+  visible: boolean;
+  wasVisible: boolean;
+  engineMode: 'webgl' | 'canvas' | 'css';
+  reducedMotion: boolean;
+  isSilentIdleCollapsed: boolean;
+  visualPropsChanged: boolean;
+}): boolean {
+  const {
+    visible,
+    wasVisible,
+    engineMode,
+    reducedMotion,
+    isSilentIdleCollapsed,
+    visualPropsChanged,
+  } = params;
+  if (!visible) return false;
+  if (!wasVisible) return true;
+  if (engineMode !== 'webgl') return true;
+  if (!reducedMotion && !isSilentIdleCollapsed) return true;
+  if (visualPropsChanged) return true;
+  return false;
+}
+
+

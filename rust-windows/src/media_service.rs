@@ -14,10 +14,13 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc, Mutex, RwLock};
 use std::time::{Duration, Instant};
 
+use serde::{Deserialize, Serialize};
+
 use crate::command_bus::RuntimeEventSink;
 use crate::hardware_audio::{
-    get_display_brightness, list_wasapi_sessions, set_wasapi_session_audio, DisplayBrightnessDto,
-    GsmtcNowPlayingDto, WasapiSessionDto,
+    get_display_brightness, list_audio_output_devices, set_default_audio_output_device,
+    set_wasapi_session_audio, update_cached_brightness_percent, DisplayBrightnessDto,
+    GsmtcNowPlayingDto, WasapiSessionDto, WasapiSessionPoller,
 };
 use crate::lyrics_client::{active_lyric_index, fetch_synced_lyrics, LyricsLookupResult};
 
@@ -26,7 +29,11 @@ const ARTWORK_TARGET_SIZE: u32 = 128;
 const DEFAULT_AMBIENT_RGB: (u8, u8, u8) = (132, 140, 152);
 const LYRICS_CACHE_CAP: usize = 64;
 const SMTC_POLL_INTERVAL: Duration = Duration::from_millis(500);
+const SMTC_PAUSED_POLL_INTERVAL: Duration = Duration::from_millis(1000);
+const SMTC_IDLE_POLL_INTERVAL: Duration = Duration::from_millis(2000);
 const AUDIO_POLL_INTERVAL: Duration = Duration::from_millis(1200);
+const AUDIO_IDLE_POLL_INTERVAL: Duration = Duration::from_millis(4000);
+const BRIGHTNESS_POLL_INTERVAL: Duration = Duration::from_secs(30);
 const COMMAND_WAIT_TIMEOUT: Duration = Duration::from_millis(1500);
 
 pub type TrackArtKey = (String, String, String);
@@ -208,28 +215,153 @@ fn fnv1a_short_hex(bytes: &[u8]) -> String {
     format!("{hash:016x}")
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MediaPositionTickDto {
+    pub position_sec: u32,
+    pub duration_sec: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub active_lyric_index: Option<usize>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MediaEmissionKind {
+    None,
+    PositionTick,
+    Full,
+}
+
+pub fn classify_media_change(
+    prev: Option<&GsmtcNowPlayingDto>,
+    next: &GsmtcNowPlayingDto,
+) -> MediaEmissionKind {
+    let Some(prev) = prev else {
+        return MediaEmissionKind::Full;
+    };
+
+    if prev.active != next.active
+        || prev.title != next.title
+        || prev.artist != next.artist
+        || prev.album != next.album
+        || prev.source_app != next.source_app
+        || prev.is_playing != next.is_playing
+        || prev.duration_sec != next.duration_sec
+        || prev.artwork_hash != next.artwork_hash
+        || prev.artwork_data_url != next.artwork_data_url
+        || prev.dominant_color_hex != next.dominant_color_hex
+        || prev.volume != next.volume
+        || prev.is_muted != next.is_muted
+        || prev.lyrics_status != next.lyrics_status
+        || prev.lyrics != next.lyrics
+        || prev.output_device != next.output_device
+        || prev.available_output_devices != next.available_output_devices
+    {
+        return MediaEmissionKind::Full;
+    }
+
+    if prev.position_sec != next.position_sec || prev.active_lyric_index != next.active_lyric_index
+    {
+        return MediaEmissionKind::PositionTick;
+    }
+
+    MediaEmissionKind::None
+}
+
+pub fn compute_poll_intervals(
+    media_active: bool,
+    media_playing: bool,
+    has_active_audio_sessions: bool,
+) -> (Duration, Duration) {
+    if media_playing {
+        (SMTC_POLL_INTERVAL, AUDIO_POLL_INTERVAL)
+    } else if media_active || has_active_audio_sessions {
+        (SMTC_PAUSED_POLL_INTERVAL, AUDIO_POLL_INTERVAL)
+    } else {
+        (SMTC_IDLE_POLL_INTERVAL, AUDIO_IDLE_POLL_INTERVAL)
+    }
+}
+
+/// Builds the canonical DeskDeck v1.2 `type: "media"` JSON object from a rich `GsmtcNowPlayingDto`.
+pub fn build_media_ws_value(np: &GsmtcNowPlayingDto) -> serde_json::Value {
+    let lyric_strings: Vec<&str> = np.lyrics.iter().map(|l| l.text.as_str()).collect();
+    let mut payload = serde_json::Map::new();
+    payload.insert("type".to_string(), serde_json::json!("media"));
+    payload.insert("active".to_string(), serde_json::json!(np.active));
+    payload.insert("source".to_string(), serde_json::json!(np.source_app));
+    payload.insert("title".to_string(), serde_json::json!(np.title));
+    payload.insert("artist".to_string(), serde_json::json!(np.artist));
+    payload.insert("album".to_string(), serde_json::json!(np.album));
+    payload.insert(
+        "albumArtUrl".to_string(),
+        serde_json::json!(np.artwork_data_url.as_deref().unwrap_or("")),
+    );
+    payload.insert(
+        "dominantColorHex".to_string(),
+        serde_json::json!(np.dominant_color_hex),
+    );
+    payload.insert("isPlaying".to_string(), serde_json::json!(np.is_playing));
+    payload.insert("positionSec".to_string(), serde_json::json!(np.position_sec));
+    payload.insert("durationSec".to_string(), serde_json::json!(np.duration_sec));
+    payload.insert("volume".to_string(), serde_json::json!(np.volume));
+    payload.insert("isMuted".to_string(), serde_json::json!(np.is_muted));
+    payload.insert("lyrics".to_string(), serde_json::json!(lyric_strings));
+    payload.insert("lyricsStatus".to_string(), serde_json::json!(np.lyrics_status));
+    payload.insert(
+        "activeLyricIndex".to_string(),
+        serde_json::json!(np.active_lyric_index.unwrap_or(0)),
+    );
+    if let Some(ref dev) = np.output_device {
+        if !dev.trim().is_empty() {
+            payload.insert("outputDevice".to_string(), serde_json::json!(dev));
+        }
+    }
+    payload.insert(
+        "availableOutputDevices".to_string(),
+        serde_json::json!(np.available_output_devices),
+    );
+    serde_json::Value::Object(payload)
+}
+
 /// Builds the DeskDeck v1.2 `type: "media"` WebSocket JSON frame from a rich `GsmtcNowPlayingDto`.
 pub fn build_media_ws_json(np: &GsmtcNowPlayingDto) -> Option<String> {
-    let lyric_strings: Vec<&str> = np.lyrics.iter().map(|l| l.text.as_str()).collect();
+    serde_json::to_string(&build_media_ws_value(np)).ok()
+}
+
+pub fn build_media_position_tick_ws_json(np: &GsmtcNowPlayingDto) -> Option<String> {
     serde_json::to_string(&serde_json::json!({
         "type": "media",
         "active": np.active,
-        "source": np.source_app,
-        "title": np.title,
-        "artist": np.artist,
-        "album": np.album,
-        "albumArtUrl": np.artwork_data_url.as_deref().unwrap_or(""),
-        "dominantColorHex": np.dominant_color_hex,
         "isPlaying": np.is_playing,
         "positionSec": np.position_sec,
         "durationSec": np.duration_sec,
-        "volume": np.volume,
-        "isMuted": np.is_muted,
-        "lyrics": lyric_strings,
-        "lyricsStatus": np.lyrics_status,
         "activeLyricIndex": np.active_lyric_index.unwrap_or(0),
     }))
     .ok()
+}
+
+pub fn maybe_build_media_ws_json(
+    np: &GsmtcNowPlayingDto,
+    kind: MediaEmissionKind,
+    receiver_count: usize,
+) -> Option<String> {
+    if receiver_count == 0 {
+        return None;
+    }
+    match kind {
+        MediaEmissionKind::None => None,
+        MediaEmissionKind::Full => build_media_ws_json(np),
+        MediaEmissionKind::PositionTick => build_media_position_tick_ws_json(np),
+    }
+}
+
+pub fn maybe_build_audio_mixer_ws_json(
+    sessions: &[WasapiSessionDto],
+    receiver_count: usize,
+) -> Option<String> {
+    if receiver_count == 0 {
+        return None;
+    }
+    build_audio_mixer_ws_json(sessions)
 }
 
 /// Builds the DeskDeck v1.2 `type: "audio"` WebSocket JSON frame (excluding `"master"` from per-app channels).
@@ -430,6 +562,58 @@ impl MediaServiceHandle {
         Ok(())
     }
 
+    /// Switches the active Windows default playback device (when live), updates the cached media
+    /// snapshot, emits desktop `media:updated`, and wakes the worker to refresh WASAPI sessions.
+    pub fn set_audio_output_device(&self, device_query: &str) -> Result<GsmtcNowPlayingDto, String> {
+        let trimmed = device_query.trim();
+        if trimmed.is_empty() {
+            return Err("Missing outputDevice".to_string());
+        }
+        let is_live = self.is_live();
+        let (resolved_name, refreshed_names) = if is_live {
+            let name = set_default_audio_output_device(trimmed)?;
+            let names = list_audio_output_devices()
+                .map(|(_, devs)| devs.into_iter().map(|d| d.name).collect::<Vec<_>>())
+                .unwrap_or_default();
+            (name, Some(names))
+        } else {
+            (trimmed.to_string(), None)
+        };
+
+        let updated_np = if let Ok(mut guard) = self.snapshot.write() {
+            guard.now_playing.output_device = Some(resolved_name.clone());
+            if let Some(names) = refreshed_names {
+                guard.now_playing.available_output_devices = names;
+            } else if !guard
+                .now_playing
+                .available_output_devices
+                .iter()
+                .any(|d| d.eq_ignore_ascii_case(&resolved_name))
+            {
+                guard
+                    .now_playing
+                    .available_output_devices
+                    .push(resolved_name.clone());
+            }
+            guard.now_playing.clone()
+        } else {
+            GsmtcNowPlayingDto {
+                output_device: Some(resolved_name),
+                ..Default::default()
+            }
+        };
+
+        if is_live {
+            if let Some(ref ev) = self.events {
+                ev.emit_json("media:updated", serde_json::json!(&updated_np));
+            }
+        }
+        if let Some(ref tx) = self.cmd_tx {
+            let _ = tx.send(WorkerCommand::WakePoll);
+        }
+        Ok(updated_np)
+    }
+
     pub fn shutdown(&self) {
         self.running.store(false, Ordering::Release);
         if let Some(ref tx) = self.cmd_tx {
@@ -615,24 +799,58 @@ fn decode_smtc_thumbnail_to_jpeg(
 }
 
 #[cfg(windows)]
-fn await_winrt_op<T: windows::core::RuntimeType>(
+fn await_winrt_op<T: windows::core::RuntimeType + 'static>(
     op: &windows::Foundation::IAsyncOperation<T>,
     timeout: Duration,
 ) -> Option<T> {
-    use windows::Foundation::AsyncStatus;
+    use std::sync::{Arc, Condvar, Mutex};
+    use windows::Foundation::{AsyncOperationCompletedHandler, AsyncStatus};
 
-    let deadline = Instant::now() + timeout;
-    loop {
-        match op.Status().ok()? {
-            AsyncStatus::Completed => return op.GetResults().ok(),
-            AsyncStatus::Started => {
-                if Instant::now() >= deadline {
-                    return None;
-                }
-                std::thread::sleep(Duration::from_millis(8));
-            }
-            _ => return None,
+    match op.Status().ok()? {
+        AsyncStatus::Completed => return op.GetResults().ok(),
+        AsyncStatus::Started => {}
+        _ => return None,
+    }
+
+    let pair = Arc::new((Mutex::new(false), Condvar::new()));
+    let pair_cb = Arc::clone(&pair);
+    let handler = AsyncOperationCompletedHandler::new(move |_, _| {
+        let (lock, cvar) = &*pair_cb;
+        if let Ok(mut done) = lock.lock() {
+            *done = true;
+            cvar.notify_one();
         }
+        Ok(())
+    });
+
+    if op.SetCompleted(&handler).is_err() {
+        return match op.Status().ok()? {
+            AsyncStatus::Completed => op.GetResults().ok(),
+            _ => None,
+        };
+    }
+
+    let (lock, cvar) = &*pair;
+    let mut done = lock.lock().ok()?;
+    let deadline = Instant::now() + timeout;
+    while !*done {
+        if op.Status().ok()? != AsyncStatus::Started {
+            break;
+        }
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            return None;
+        }
+        let (guard, wait_res) = cvar.wait_timeout(done, remaining).ok()?;
+        done = guard;
+        if wait_res.timed_out() && !*done {
+            break;
+        }
+    }
+
+    match op.Status().ok()? {
+        AsyncStatus::Completed => op.GetResults().ok(),
+        _ => None,
     }
 }
 
@@ -679,31 +897,48 @@ struct PersistentSmtcClient {
 impl PersistentSmtcClient {
     fn best_session(
         &self,
-    ) -> Option<windows::Media::Control::GlobalSystemMediaTransportControlsSession> {
-        use windows::Media::Control::GlobalSystemMediaTransportControlsSessionPlaybackStatus;
+    ) -> Option<(
+        windows::Media::Control::GlobalSystemMediaTransportControlsSession,
+        Option<windows::Media::Control::GlobalSystemMediaTransportControlsSessionMediaProperties>,
+    )> {
+        use windows::Media::Control::{
+            GlobalSystemMediaTransportControlsSession,
+            GlobalSystemMediaTransportControlsSessionMediaProperties,
+            GlobalSystemMediaTransportControlsSessionPlaybackStatus,
+        };
 
-        let has_non_empty_title =
-            |sess: &windows::Media::Control::GlobalSystemMediaTransportControlsSession| -> bool {
-                sess.TryGetMediaPropertiesAsync()
-                    .ok()
-                    .and_then(|op| await_winrt_op(&op, Duration::from_millis(300)))
-                    .and_then(|p| p.Title().ok())
-                    .is_some_and(|t| !t.to_string_lossy().trim().is_empty())
-            };
-        let is_playing =
-            |sess: &windows::Media::Control::GlobalSystemMediaTransportControlsSession| -> bool {
-                sess.GetPlaybackInfo()
-                    .ok()
-                    .and_then(|info| info.PlaybackStatus().ok())
-                    .is_some_and(|st| {
-                        st == GlobalSystemMediaTransportControlsSessionPlaybackStatus::Playing
-                    })
-            };
+        let fetch_titled_props = |sess: &GlobalSystemMediaTransportControlsSession| -> Option<
+            GlobalSystemMediaTransportControlsSessionMediaProperties,
+        > {
+            let props = sess
+                .TryGetMediaPropertiesAsync()
+                .ok()
+                .and_then(|op| await_winrt_op(&op, Duration::from_millis(350)))?;
+            let has_title = props
+                .Title()
+                .ok()
+                .is_some_and(|t| !t.to_string_lossy().trim().is_empty());
+            if has_title {
+                Some(props)
+            } else {
+                None
+            }
+        };
+        let is_playing = |sess: &GlobalSystemMediaTransportControlsSession| -> bool {
+            sess.GetPlaybackInfo()
+                .ok()
+                .and_then(|info| info.PlaybackStatus().ok())
+                .is_some_and(|st| {
+                    st == GlobalSystemMediaTransportControlsSessionPlaybackStatus::Playing
+                })
+        };
 
         let current = self.manager.GetCurrentSession().ok();
         if let Some(ref cur) = current {
-            if is_playing(cur) && has_non_empty_title(cur) {
-                return Some(cur.clone());
+            if is_playing(cur) {
+                if let Some(props) = fetch_titled_props(cur) {
+                    return Some((cur.clone(), Some(props)));
+                }
             }
         }
 
@@ -712,11 +947,14 @@ impl PersistentSmtcClient {
             let mut paused_with_title = None;
             for idx in 0..count {
                 if let Ok(sess) = sessions.GetAt(idx) {
-                    if is_playing(&sess) && has_non_empty_title(&sess) {
-                        return Some(sess);
-                    }
-                    if paused_with_title.is_none() && has_non_empty_title(&sess) {
-                        paused_with_title = Some(sess);
+                    if is_playing(&sess) {
+                        if let Some(props) = fetch_titled_props(&sess) {
+                            return Some((sess, Some(props)));
+                        }
+                    } else if paused_with_title.is_none() {
+                        if let Some(props) = fetch_titled_props(&sess) {
+                            paused_with_title = Some((sess, Some(props)));
+                        }
                     }
                 }
             }
@@ -725,11 +963,11 @@ impl PersistentSmtcClient {
             }
         }
 
-        current
+        current.map(|s| (s, None))
     }
 
     fn execute_command(&self, command: &str, seek_seconds: Option<u32>) -> Result<bool, String> {
-        let Some(session) = self.best_session() else {
+        let Some((session, _)) = self.best_session() else {
             return Ok(false);
         };
         let timeout = Duration::from_millis(450);
@@ -828,20 +1066,30 @@ fn run_media_worker_loop(
     let lyrics_retry_after: Arc<Mutex<HashMap<LyricsKey, Instant>>> =
         Arc::new(Mutex::new(HashMap::new()));
 
+    let mut wasapi_poller = WasapiSessionPoller::new();
     let mut master_volume: u8 = 75;
     let mut master_muted: bool = false;
+    let mut current_output_device: Option<String> = None;
+    let mut available_output_devices: Vec<String> = Vec::new();
     let mut last_emitted_np: Option<GsmtcNowPlayingDto> = None;
     let mut last_emitted_audio_json: Option<String> = None;
     let mut last_sessions_snapshot: Option<Vec<WasapiSessionDto>> = None;
-    let mut last_brightness: Option<DisplayBrightnessDto> = None;
+    let last_brightness: Arc<Mutex<Option<DisplayBrightnessDto>>> = Arc::new(Mutex::new(None));
+    let brightness_polling = Arc::new(AtomicBool::new(false));
+    let mut has_active_audio_sessions = false;
+    let mut media_active = false;
+    let mut media_playing = false;
 
     let now = Instant::now();
     let mut next_smtc_poll = now;
     let mut next_audio_poll = now;
+    let mut next_brightness_poll = now;
 
     while running.load(Ordering::Acquire) {
         let now = Instant::now();
-        let next_wakeup = next_smtc_poll.min(next_audio_poll);
+        let next_wakeup = next_smtc_poll
+            .min(next_audio_poll)
+            .min(next_brightness_poll);
         let wait_dur = next_wakeup
             .saturating_duration_since(now)
             .min(Duration::from_millis(120));
@@ -883,9 +1131,10 @@ fn run_media_worker_loop(
 
         let tick = Instant::now();
 
-        // 1) Poll WASAPI audio sessions
+        // 1) Poll WASAPI audio sessions using persistent IMMDeviceEnumerator + PID cache
         if tick >= next_audio_poll {
-            if let Ok(sessions) = list_wasapi_sessions() {
+            if let Ok((sessions, active_apps)) = wasapi_poller.list_sessions_with_activity() {
+                has_active_audio_sessions = active_apps;
                 if let Some(master) = sessions.iter().find(|s| s.id == "master") {
                     master_volume = master.volume;
                     master_muted = master.muted;
@@ -894,31 +1143,82 @@ fn run_media_worker_loop(
                     guard.audio_sessions = sessions.clone();
                 }
 
-                let audio_json = build_audio_mixer_ws_json(&sessions);
                 let sessions_changed = last_sessions_snapshot.as_ref() != Some(&sessions);
-                let ws_changed = audio_json
-                    .as_ref()
-                    .is_some_and(|j| last_emitted_audio_json.as_deref() != Some(j.as_str()));
-
-                if sessions_changed || ws_changed {
+                if sessions_changed {
                     last_sessions_snapshot = Some(sessions.clone());
                     events.emit_json("audio:updated", serde_json::json!(sessions));
                 }
 
-                if let Some(audio_json) = audio_json {
-                    if last_emitted_audio_json.as_deref() != Some(&audio_json) {
+                let receiver_count = android_outbound_tx.receiver_count();
+                if receiver_count == 0 {
+                    last_emitted_audio_json = None;
+                } else if let Some(audio_json) =
+                    maybe_build_audio_mixer_ws_json(&sessions, receiver_count)
+                {
+                    if last_emitted_audio_json.as_deref() != Some(audio_json.as_str()) {
                         last_emitted_audio_json = Some(audio_json.clone());
                         let _ = android_outbound_tx.send(audio_json);
                     }
                 }
             }
-            if let Ok(bri) = get_display_brightness() {
-                if bri.supported && last_brightness.as_ref() != Some(&bri) {
-                    last_brightness = Some(bri.clone());
-                    events.emit_json("brightness:updated", serde_json::json!(bri));
+            if let Ok((default_out, out_devices)) = list_audio_output_devices() {
+                let names: Vec<String> = out_devices.into_iter().map(|d| d.name).collect();
+                let outputs_changed =
+                    current_output_device != default_out || available_output_devices != names;
+                current_output_device = default_out;
+                available_output_devices = names;
+                if outputs_changed {
+                    next_smtc_poll = tick;
                 }
             }
-            next_audio_poll = tick + AUDIO_POLL_INTERVAL;
+            let (_, audio_interval) =
+                compute_poll_intervals(media_active, media_playing, has_active_audio_sessions);
+            next_audio_poll = tick + audio_interval;
+        }
+
+        // 1b) Slow off-worker display brightness refresh (>= 30 s) so DDC/CI I2C never stalls media commands
+        if tick >= next_brightness_poll {
+            next_brightness_poll = tick + BRIGHTNESS_POLL_INTERVAL;
+            if brightness_polling
+                .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+                .is_ok()
+            {
+                let flag = Arc::clone(&brightness_polling);
+                let last_bri_slot = Arc::clone(&last_brightness);
+                let events_bri = Arc::clone(&events);
+                let tx_bri = android_outbound_tx.clone();
+                let _ = std::thread::Builder::new()
+                    .name("luixiang-brightness-poll".to_string())
+                    .spawn(move || {
+                        let _guard = ActiveFlagGuard(flag);
+                        if let Ok(bri) = get_display_brightness() {
+                            if bri.supported {
+                                update_cached_brightness_percent(Some(bri.percent));
+                                let should_emit = last_bri_slot
+                                    .lock()
+                                    .ok()
+                                    .map(|mut slot| {
+                                        if slot.as_ref() != Some(&bri) {
+                                            *slot = Some(bri.clone());
+                                            true
+                                        } else {
+                                            false
+                                        }
+                                    })
+                                    .unwrap_or(false);
+                                if should_emit {
+                                    events_bri.emit_json("brightness:updated", serde_json::json!(bri));
+                                    if let Ok(ws_json) = serde_json::to_string(&serde_json::json!({
+                                        "type": "brightness",
+                                        "brightnessPercent": bri.percent.min(100),
+                                    })) {
+                                        let _ = tx_bri.send(ws_json);
+                                    }
+                                }
+                            }
+                        }
+                    });
+            }
         }
 
         // 2) Poll SMTC (non-blocking init) + drain decoded artwork + lookup/attach lyrics
@@ -957,11 +1257,13 @@ fn run_media_worker_loop(
                 let mut np = GsmtcNowPlayingDto {
                     volume: master_volume,
                     is_muted: master_muted,
+                    output_device: current_output_device.clone(),
+                    available_output_devices: available_output_devices.clone(),
                     ..Default::default()
                 };
 
                 if let Some(client) = smtc.as_ref() {
-                    if let Some(session) = client.best_session() {
+                    if let Some((session, props)) = client.best_session() {
                         use windows::Media::Control::GlobalSystemMediaTransportControlsSessionPlaybackStatus;
 
                         let playing = session
@@ -977,11 +1279,6 @@ fn run_media_worker_loop(
                             .ok()
                             .map(|h| normalize_source_app_label(&h.to_string_lossy()))
                             .unwrap_or_else(|| "Windows Media".to_string());
-
-                        let props = session
-                            .TryGetMediaPropertiesAsync()
-                            .ok()
-                            .and_then(|op| await_winrt_op(&op, Duration::from_millis(350)));
 
                         let title = props
                             .as_ref()
@@ -1212,6 +1509,8 @@ fn run_media_worker_loop(
                             lyrics,
                             lyrics_status,
                             active_lyric_index: active_idx,
+                            output_device: current_output_device.clone(),
+                            available_output_devices: available_output_devices.clone(),
                         };
                     } else {
                         cached_art_key = None;
@@ -1219,26 +1518,59 @@ fn run_media_worker_loop(
                     }
                 }
 
+                media_active = np.active;
+                media_playing = np.is_playing;
+
                 if let Ok(mut guard) = shared_snapshot.write() {
                     guard.now_playing = np.clone();
                 }
 
-                if last_emitted_np.as_ref() != Some(&np) {
-                    last_emitted_np = Some(np.clone());
-                    events.emit_json("media:updated", serde_json::json!(np));
-                    if let Some(ws_json) = build_media_ws_json(&np) {
-                        let _ = android_outbound_tx.send(ws_json);
+                let emission_kind = classify_media_change(last_emitted_np.as_ref(), &np);
+                match emission_kind {
+                    MediaEmissionKind::None => {}
+                    MediaEmissionKind::Full => {
+                        last_emitted_np = Some(np.clone());
+                        events.emit_json("media:updated", serde_json::json!(np));
+                        let receiver_count = android_outbound_tx.receiver_count();
+                        if let Some(ws_json) =
+                            maybe_build_media_ws_json(&np, emission_kind, receiver_count)
+                        {
+                            let _ = android_outbound_tx.send(ws_json);
+                        }
+                    }
+                    MediaEmissionKind::PositionTick => {
+                        last_emitted_np = Some(np.clone());
+                        let tick_dto = MediaPositionTickDto {
+                            position_sec: np.position_sec,
+                            duration_sec: np.duration_sec,
+                            active_lyric_index: np.active_lyric_index,
+                        };
+                        events.emit_json("media:position", serde_json::json!(tick_dto));
+                        let receiver_count = android_outbound_tx.receiver_count();
+                        if let Some(ws_json) =
+                            maybe_build_media_ws_json(&np, emission_kind, receiver_count)
+                        {
+                            let _ = android_outbound_tx.send(ws_json);
+                        }
                     }
                 }
             }
-            next_smtc_poll = tick + SMTC_POLL_INTERVAL;
+            let (smtc_interval, _) =
+                compute_poll_intervals(media_active, media_playing, has_active_audio_sessions);
+            next_smtc_poll = tick + smtc_interval;
         }
     }
 
+    // Release COM objects explicitly before CoUninitialize on the MTA worker thread.
+    drop(wasapi_poller);
     #[cfg(windows)]
-    if _com_init_ok {
-        unsafe {
-            windows::Win32::System::Com::CoUninitialize();
+    {
+        drop(pending_smtc_op);
+        drop(smtc);
+        if _com_init_ok {
+            unsafe {
+                windows::Win32::System::Com::CoUninitialize();
+            }
         }
     }
 }
@@ -1353,6 +1685,11 @@ mod tests {
             }],
             lyrics_status: "synced".to_string(),
             active_lyric_index: Some(0),
+            output_device: Some("Headphones (USB)".to_string()),
+            available_output_devices: vec![
+                "Headphones (USB)".to_string(),
+                "Speakers (Realtek)".to_string(),
+            ],
         };
         let media_json: serde_json::Value =
             serde_json::from_str(&build_media_ws_json(&np).unwrap()).unwrap();
@@ -1361,6 +1698,11 @@ mod tests {
         assert_eq!(media_json["volume"], 64);
         assert_eq!(media_json["lyrics"][0], "Hello world");
         assert_eq!(media_json["activeLyricIndex"], 0);
+        assert_eq!(media_json["outputDevice"], "Headphones (USB)");
+        assert_eq!(
+            media_json["availableOutputDevices"],
+            serde_json::json!(["Headphones (USB)", "Speakers (Realtek)"])
+        );
 
         let sessions = vec![
             WasapiSessionDto {
@@ -1401,5 +1743,164 @@ mod tests {
         let ch = audio_json["channels"].as_array().unwrap();
         assert_eq!(ch.len(), 1);
         assert_eq!(ch[0]["id"], "pid-1234");
+    }
+
+    #[test]
+    fn classifies_media_position_ticks_vs_full_metadata_updates() {
+        let base = GsmtcNowPlayingDto {
+            active: true,
+            title: "Paper Sky".to_string(),
+            artist: "Lumen Coast".to_string(),
+            album: "Summer".to_string(),
+            source_app: "Spotify".to_string(),
+            is_playing: true,
+            position_sec: 12,
+            duration_sec: 210,
+            artwork_data_url: Some("data:image/jpeg;base64,AAAA".to_string()),
+            artwork_hash: Some("deadbeef".to_string()),
+            dominant_color_hex: Some("#2670E8".to_string()),
+            volume: 64,
+            is_muted: false,
+            lyrics: vec![LyricLineDto {
+                timestamp_ms: 10_000,
+                text: "Hello world".to_string(),
+            }],
+            lyrics_status: "synced".to_string(),
+            active_lyric_index: Some(0),
+            output_device: None,
+            available_output_devices: Vec::new(),
+        };
+
+        // First emission is always Full
+        assert_eq!(classify_media_change(None, &base), MediaEmissionKind::Full);
+        // Identical snapshot emits None
+        assert_eq!(classify_media_change(Some(&base), &base), MediaEmissionKind::None);
+
+        // Position or active lyric index change only -> PositionTick
+        let mut tick_pos = base.clone();
+        tick_pos.position_sec = 13;
+        assert_eq!(
+            classify_media_change(Some(&base), &tick_pos),
+            MediaEmissionKind::PositionTick
+        );
+
+        let mut tick_lyric = base.clone();
+        tick_lyric.active_lyric_index = Some(1);
+        assert_eq!(
+            classify_media_change(Some(&base), &tick_lyric),
+            MediaEmissionKind::PositionTick
+        );
+
+        // Metadata, artwork, lyrics, playback state, or volume change -> Full
+        let mut paused = base.clone();
+        paused.is_playing = false;
+        assert_eq!(classify_media_change(Some(&base), &paused), MediaEmissionKind::Full);
+
+        let mut vol_changed = base.clone();
+        vol_changed.volume = 70;
+        assert_eq!(
+            classify_media_change(Some(&base), &vol_changed),
+            MediaEmissionKind::Full
+        );
+
+        let mut art_changed = base.clone();
+        art_changed.artwork_hash = Some("cafebabe".to_string());
+        assert_eq!(
+            classify_media_change(Some(&base), &art_changed),
+            MediaEmissionKind::Full
+        );
+
+        let mut title_changed = base.clone();
+        title_changed.title = "Night Drive".to_string();
+        assert_eq!(
+            classify_media_change(Some(&base), &title_changed),
+            MediaEmissionKind::Full
+        );
+    }
+
+    #[test]
+    fn tick_ws_json_omits_artwork_and_lyrics_and_skips_when_zero_receivers() {
+        let np = GsmtcNowPlayingDto {
+            active: true,
+            title: "Paper Sky".to_string(),
+            artist: "Lumen Coast".to_string(),
+            album: "Summer".to_string(),
+            source_app: "Spotify".to_string(),
+            is_playing: true,
+            position_sec: 42,
+            duration_sec: 210,
+            artwork_data_url: Some("data:image/jpeg;base64,HUGE_ARTWORK".to_string()),
+            artwork_hash: Some("deadbeef".to_string()),
+            dominant_color_hex: Some("#2670E8".to_string()),
+            volume: 64,
+            is_muted: false,
+            lyrics: vec![LyricLineDto {
+                timestamp_ms: 10_000,
+                text: "Hello world".to_string(),
+            }],
+            lyrics_status: "synced".to_string(),
+            active_lyric_index: Some(2),
+            output_device: None,
+            available_output_devices: Vec::new(),
+        };
+
+        // Zero Android receivers -> skip serialization completely
+        assert!(maybe_build_media_ws_json(&np, MediaEmissionKind::Full, 0).is_none());
+        assert!(maybe_build_media_ws_json(&np, MediaEmissionKind::PositionTick, 0).is_none());
+        assert!(maybe_build_media_ws_json(&np, MediaEmissionKind::None, 1).is_none());
+
+        let sessions = vec![WasapiSessionDto {
+            id: "pid-1".to_string(),
+            pid: 1,
+            name: "Spotify".to_string(),
+            channel: "output".to_string(),
+            volume: 80,
+            muted: false,
+            accent: "#1DB954".to_string(),
+            glyph: "music".to_string(),
+        }];
+        assert!(maybe_build_audio_mixer_ws_json(&sessions, 0).is_none());
+        assert!(maybe_build_audio_mixer_ws_json(&sessions, 1).is_some());
+
+        // With receiver connected, PositionTick omits albumArtUrl and lyrics
+        let tick_raw = maybe_build_media_ws_json(&np, MediaEmissionKind::PositionTick, 1)
+            .expect("position tick ws json");
+        let tick_json: serde_json::Value = serde_json::from_str(&tick_raw).unwrap();
+        assert_eq!(tick_json["type"], "media");
+        assert_eq!(tick_json["positionSec"], 42);
+        assert_eq!(tick_json["durationSec"], 210);
+        assert_eq!(tick_json["activeLyricIndex"], 2);
+        assert!(tick_json.get("albumArtUrl").is_none());
+        assert!(tick_json.get("lyrics").is_none());
+
+        // Full frame includes albumArtUrl and lyrics
+        let full_raw =
+            maybe_build_media_ws_json(&np, MediaEmissionKind::Full, 1).expect("full ws json");
+        let full_json: serde_json::Value = serde_json::from_str(&full_raw).unwrap();
+        assert_eq!(full_json["albumArtUrl"], "data:image/jpeg;base64,HUGE_ARTWORK");
+        assert_eq!(full_json["lyrics"][0], "Hello world");
+    }
+
+    #[test]
+    fn poll_intervals_apply_idle_backoff_when_inactive() {
+        assert_eq!(
+            compute_poll_intervals(true, true, true),
+            (SMTC_POLL_INTERVAL, AUDIO_POLL_INTERVAL)
+        );
+        assert_eq!(
+            compute_poll_intervals(true, false, false),
+            (SMTC_PAUSED_POLL_INTERVAL, AUDIO_POLL_INTERVAL)
+        );
+        assert_eq!(
+            compute_poll_intervals(false, false, true),
+            (SMTC_PAUSED_POLL_INTERVAL, AUDIO_POLL_INTERVAL)
+        );
+        assert_eq!(
+            compute_poll_intervals(false, false, false),
+            (SMTC_IDLE_POLL_INTERVAL, AUDIO_IDLE_POLL_INTERVAL)
+        );
+        assert!(SMTC_IDLE_POLL_INTERVAL > SMTC_POLL_INTERVAL);
+        assert!(AUDIO_IDLE_POLL_INTERVAL > AUDIO_POLL_INTERVAL);
+        assert!(BRIGHTNESS_POLL_INTERVAL >= Duration::from_secs(30));
     }
 }

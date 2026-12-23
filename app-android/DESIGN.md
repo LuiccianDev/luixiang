@@ -4,7 +4,7 @@
 >
 > **Portada:** [DeskDeck README](README.md) · **Protocolo:** [Contrato v1.2](docs/BRIDGE_PROTOCOL.md) · **Arquitectura:** [Arquitectura y Rendimiento](docs/ARCHITECTURE.md)
 
-Este documento define el lenguaje visual, la arquitectura cromática dual, la escala tipográfica, el ritmo espacial adaptable, la gramática de movimiento a 60 fps y los patrones de componentes de **DeskDeck (Android)**. Cada token aquí especificado corresponde directamente a `com.example.ui.theme` y `com.example.ui.components`.
+Este documento define el lenguaje visual, la arquitectura cromática dual, la escala tipográfica, el ritmo espacial adaptable, la gramática de movimiento a 60 fps y los patrones de componentes de **DeskDeck (Android)**. Cada token aquí especificado corresponde directamente a `com.luixiang.deskdeck.ui.theme` y `com.luixiang.deskdeck.ui.components`.
 
 ---
 

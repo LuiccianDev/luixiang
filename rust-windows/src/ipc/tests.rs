@@ -23,6 +23,28 @@
     }
 
     #[test]
+    fn firewall_command_preview_fallback_uses_luixiang_notch_and_canonical_rule_name() {
+        assert_eq!(
+            BRIDGE_FIREWALL_RULE_NAME,
+            "Luixiang Android Bridge (LAN Privada TLS)"
+        );
+        let fallback_cmd = format_bridge_firewall_command_preview_with_exe(8765, None);
+        assert!(fallback_cmd.contains(
+            "-DisplayName \"Luixiang Android Bridge (LAN Privada TLS)\""
+        ));
+        assert!(fallback_cmd.contains(
+            "-Program (Join-Path $env:LOCALAPPDATA 'Programs\\Luixiang Notch\\luixiang.exe')"
+        ));
+        let injected = format_bridge_firewall_command_preview_with_exe(
+            8765,
+            Some(r"C:\Temp\app$(Write-Host X)'s\luixiang.exe"),
+        );
+        assert!(injected.contains("-Program 'C:\\Temp\\app$(Write-Host X)''s\\luixiang.exe'"));
+        assert!(!fallback_cmd.contains("helpers\\"));
+        assert!(fallback_cmd.contains("-Protocol TCP -LocalPort 8765 -Profile Private -Action Allow"));
+    }
+
+    #[test]
     fn hit_regions_payload_deserializes_with_and_without_top_rects() {
         let legacy = serde_json::json!({
             "rects": [{ "x": 860.0, "y": 0.0, "width": 144.0, "height": 30.0 }],
@@ -105,6 +127,8 @@
         ));
         let paths = StoragePaths::in_directory(&dir);
         let settings = Mutex::new(AppPersistedSettings::default());
+        let policy_lock = Mutex::new(());
+        let lease = HelloUnlockLease::new();
         assert!(settings.lock().unwrap().vault_policy.require_windows_hello);
 
         let disable_patch = serde_json::json!({
@@ -114,6 +138,8 @@
         // 1. Cancelled / failed Windows Hello blocks downgrading require_windows_hello
         let rejected = apply_settings_patch_with_hello_gate(
             &settings,
+            &policy_lock,
+            &lease,
             &paths,
             disable_patch.clone(),
             |_| Err(VaultError::hello_cancelled("User cancelled Windows Hello")),
@@ -131,6 +157,8 @@
         // 2. Verified Windows Hello allows downgrading require_windows_hello
         let allowed = apply_settings_patch_with_hello_gate(
             &settings,
+            &policy_lock,
+            &lease,
             &paths,
             disable_patch,
             |_| {

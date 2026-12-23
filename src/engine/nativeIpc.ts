@@ -118,6 +118,14 @@ export interface NativeCursorPos {
   y: number;
 }
 
+export interface NativeActionRingConfig {
+  ringCount: number;
+  holdToRun: boolean;
+  openUnderPointer: boolean;
+  ring2Actions: string[];
+  ring3Actions: string[];
+}
+
 export interface NativePersistedSettings {
   schemaVersion: number;
   language?: 'en' | 'es' | null;
@@ -142,6 +150,7 @@ export interface NativePersistedSettings {
   };
   androidBridge: Partial<AndroidBridgeConfig>;
   mcpServer: Partial<McpServerConfig>;
+  ringConfig?: NativeActionRingConfig;
   audioInputDsp?: AudioInputDspConfig;
   faceIdHelloConfig?: FaceIdHelloConfig;
 }
@@ -360,6 +369,39 @@ export interface BridgePomodoroControlEvent {
   durationMinutes?: number | null;
 }
 
+export interface BridgeAudioOutputSelectedEvent {
+  outputDevice: string;
+}
+
+export interface BridgeMacroActionEvent {
+  id: string;
+  label: string;
+  actionType: string;
+  payload?: string;
+}
+
+export interface BridgeObsToggledEvent {
+  onAir: boolean;
+}
+
+export interface BridgeRuleToggledEvent {
+  ruleId: string;
+  active: boolean;
+}
+
+export interface BridgePowerProfileSetEvent {
+  profile: 'gaming' | 'silent' | 'performance' | string;
+}
+
+export interface McpRingPresetTriggeredEvent {
+  presetId: string;
+  label?: string | null;
+}
+
+export interface NotchSettingsWindowOpenedEvent {
+  initialTab?: string | null;
+}
+
 export interface AgentPromptResolvedEvent {
   requestId: string;
   resolution: string;
@@ -368,23 +410,23 @@ export interface AgentPromptResolvedEvent {
 }
 
 export interface NativePendingApproval {
-  request_id: string;
+  requestId: string;
   channel: 'mcp' | 'android' | 'local_notch' | string;
-  client_name: string;
-  signer_verified: boolean;
-  is_script_runner: boolean;
+  clientName: string;
+  signerVerified: boolean;
+  isScriptRunner: boolean;
   kind: AgentPromptKind | string;
   summary: string;
   choices: string[];
-  selected_choice?: string | null;
-  remaining_secs: number;
-  mirrored_to_android: boolean;
+  selectedChoice?: string | null;
+  remainingSecs: number;
+  mirroredToAndroid: boolean;
   state: AgentPromptResolution | string;
-  client_executable?: string;
-  signer_label?: string;
+  clientExecutable?: string;
+  signerLabel?: string;
   title?: string;
-  command_preview?: string | null;
-  timeout_secs?: number;
+  commandPreview?: string | null;
+  timeoutSecs?: number;
 }
 
 export interface NativeStoredAuditEntry {
@@ -534,30 +576,30 @@ export function mapNativePendingApproval(raw: NativePendingApproval): AgentPromp
     ? (raw.state as AgentPromptResolution)
     : 'pending';
   const timeoutSec =
-    typeof raw.timeout_secs === 'number' && Number.isFinite(raw.timeout_secs) && raw.timeout_secs > 0
-      ? raw.timeout_secs
+    typeof raw.timeoutSecs === 'number' && Number.isFinite(raw.timeoutSecs) && raw.timeoutSecs > 0
+      ? raw.timeoutSecs
       : MCP_APPROVAL_TIMEOUT_SEC;
   const remainingSec =
-    typeof raw.remaining_secs === 'number' && Number.isFinite(raw.remaining_secs)
-      ? Math.max(0, raw.remaining_secs)
+    typeof raw.remainingSecs === 'number' && Number.isFinite(raw.remainingSecs)
+      ? Math.max(0, raw.remainingSecs)
       : 0;
   const signerLabel =
-    raw.signer_label && raw.signer_label.trim().length > 0
-      ? raw.signer_label
-      : raw.is_script_runner
+    raw.signerLabel && raw.signerLabel.trim().length > 0
+      ? raw.signerLabel
+      : raw.isScriptRunner
         ? 'Script runner (concede acceso a cualquier script ejecutado)'
-        : raw.signer_verified
+        : raw.signerVerified
           ? 'Firma Authenticode verificada'
           : 'Cliente local sin firma Authenticode';
 
   const mapped: AgentPromptRequest = {
-    requestId: raw.request_id,
-    source: raw.request_id.startsWith('hook-') ? 'agent_hook' : 'mcp_tool',
+    requestId: raw.requestId,
+    source: raw.requestId.startsWith('hook-') ? 'agent_hook' : 'mcp_tool',
     kind,
-    clientName: raw.client_name,
-    clientExecutable: raw.client_executable ?? '',
+    clientName: raw.clientName,
+    clientExecutable: raw.clientExecutable ?? '',
     signerLabel,
-    isScriptRunner: Boolean(raw.is_script_runner),
+    isScriptRunner: Boolean(raw.isScriptRunner),
     title:
       raw.title && raw.title.trim().length > 0
         ? raw.title
@@ -567,18 +609,18 @@ export function mapNativePendingApproval(raw: NativePendingApproval): AgentPromp
     detail: raw.summary,
     timeoutSec,
     remainingSec,
-    mirroredToAndroid: Boolean(raw.mirrored_to_android),
+    mirroredToAndroid: Boolean(raw.mirroredToAndroid),
     resolution,
   };
 
-  if (raw.command_preview && raw.command_preview.length > 0) {
-    mapped.commandPreview = raw.command_preview;
+  if (raw.commandPreview && raw.commandPreview.length > 0) {
+    mapped.commandPreview = raw.commandPreview;
   }
   if (Array.isArray(raw.choices) && raw.choices.length > 0) {
     mapped.choices = raw.choices;
   }
-  if (raw.selected_choice && raw.selected_choice.length > 0) {
-    mapped.selectedChoice = raw.selected_choice;
+  if (raw.selectedChoice && raw.selectedChoice.length > 0) {
+    mapped.selectedChoice = raw.selectedChoice;
   }
 
   return mapped;
@@ -658,7 +700,7 @@ export function nativeBridgeToggleCapability(
 }
 
 export function nativeBridgeRevokeDevice(deviceId: string) {
-  return invokeNative<unknown>('bridge_revoke_device', { deviceId });
+  return invokeNative<AndroidBridgeConfig>('bridge_revoke_device', { deviceId });
 }
 
 export function nativeBridgeRotateQr() {
@@ -683,20 +725,19 @@ export function nativeMcpConnectClient(clientId: McpClientId, connect: boolean) 
   return invokeNative<McpConnectClientResponse>('mcp_connect_client', { clientId, connect });
 }
 
+export interface McpTogglePermissionResponse {
+  permissions: Record<McpPermissionId, boolean>;
+  visibleTools: string[];
+  blockedReason: string | null;
+  autoDisabled: McpPermissionId[];
+}
+
 export function nativeMcpTogglePermission(permissionId: McpPermissionId) {
-  return invokeNative<{
-    permissions: Record<McpPermissionId, boolean>;
-    visibleTools: string[];
-    blockedReason: string | null;
-    autoDisabled: McpPermissionId[];
-  }>('mcp_toggle_permission', { permissionId });
+  return invokeNative<McpTogglePermissionResponse>('mcp_toggle_permission', { permissionId });
 }
 
 export function nativeMcpApplyPreset(presetId: McpPermissionPresetId) {
-  return invokeNative<{
-    permissions: Record<McpPermissionId, boolean>;
-    visibleTools: string[];
-  }>('mcp_apply_preset', { presetId });
+  return invokeNative<McpTogglePermissionResponse>('mcp_apply_preset', { presetId });
 }
 
 export function nativeAgentGetPending() {
@@ -895,6 +936,12 @@ export interface GsmtcNowPlayingDto {
   isMuted?: boolean;
   lyrics?: LyricLineDto[];
   lyricsStatus?: 'idle' | 'loading' | 'synced' | 'plain' | 'unavailable';
+  activeLyricIndex?: number | null;
+}
+
+export interface MediaPositionTickDto {
+  positionSec: number;
+  durationSec: number;
   activeLyricIndex?: number | null;
 }
 
@@ -1226,6 +1273,32 @@ export function hasNowPlayingChanged(
     return false;
   }
   return prev.positionSec !== next.positionSec;
+}
+
+/**
+ * Merges a lightweight `media:position` tick into the last hydrated `GsmtcNowPlayingDto`
+ * snapshot without mutating artwork, lyrics, or metadata fields.
+ */
+export function applyMediaPositionTick(
+  prev: GsmtcNowPlayingDto | null,
+  tick: MediaPositionTickDto
+): GsmtcNowPlayingDto | null {
+  if (!prev || !prev.active) return prev;
+  const nextActiveLyricIndex =
+    tick.activeLyricIndex === undefined ? prev.activeLyricIndex : tick.activeLyricIndex;
+  if (
+    prev.positionSec === tick.positionSec &&
+    prev.durationSec === tick.durationSec &&
+    prev.activeLyricIndex === nextActiveLyricIndex
+  ) {
+    return prev;
+  }
+  return {
+    ...prev,
+    positionSec: tick.positionSec,
+    durationSec: tick.durationSec,
+    activeLyricIndex: nextActiveLyricIndex,
+  };
 }
 
 /**

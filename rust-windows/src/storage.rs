@@ -142,6 +142,21 @@ pub struct PairedAndroidDeviceRecord {
     pub protocol_version: String,
     pub last_seen_iso: String,
     pub fingerprint_prefix: Option<String>,
+    /// Keyed HMAC-SHA256 hex digest of the device's unique Bearer token.
+    /// Never stores a plaintext token and is stripped before crossing WebView IPC.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub token_hash: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub token_created_at_iso: Option<String>,
+}
+
+impl PairedAndroidDeviceRecord {
+    /// Returns a copy safe to expose to the WebView over IPC or Tauri events.
+    pub fn without_token_hash(&self) -> Self {
+        let mut copy = self.clone();
+        copy.token_hash = None;
+        copy
+    }
 }
 
 fn default_lan_host_hint() -> String {
@@ -160,6 +175,20 @@ pub struct PersistedAndroidBridgeConfig {
     pub require_notch_confirm_for_power_and_kill: bool,
     pub capabilities: BTreeMap<String, bool>,
     pub paired_devices: Vec<PairedAndroidDeviceRecord>,
+}
+
+impl PersistedAndroidBridgeConfig {
+    /// Returns a copy of the bridge configuration with per-device token hashes removed
+    /// so credential verifiers never cross into the WebView IPC layer.
+    pub fn sanitized_for_ipc(&self) -> Self {
+        let mut copy = self.clone();
+        copy.paired_devices = copy
+            .paired_devices
+            .iter()
+            .map(PairedAndroidDeviceRecord::without_token_hash)
+            .collect();
+        copy
+    }
 }
 
 impl Default for PersistedAndroidBridgeConfig {
@@ -336,7 +365,160 @@ impl Default for AppPersistedSettings {
     }
 }
 
+/// Rejects plaintext secrets inside `config.json` while allowing schema-owned
+/// non-secret HMAC-SHA256 device token verifier digests and timestamps.
+fn is_allowed_paired_device_verifier_key(path: &str, key: &str) -> bool {
+    if !matches!(key, "tokenHash" | "tokenCreatedAtIso") {
+        return false;
+    }
+    let Some(rest) = path.strip_prefix("androidBridge.pairedDevices[") else {
+        return false;
+    };
+    let Some((idx_str, suffix)) = rest.split_once("].") else {
+        return false;
+    };
+    !idx_str.is_empty() && idx_str.bytes().all(|b| b.is_ascii_digit()) && suffix == key
+}
+
+fn is_valid_token_hash_digest(value: &str) -> bool {
+    value.len() == 64
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_digit() || matches!(b, b'a'..=b'f'))
+}
+
+fn is_valid_token_timestamp(value: &str) -> bool {
+    let trimmed = value.trim();
+    if trimmed.is_empty() || trimmed.len() > 40 {
+        return false;
+    }
+    if trimmed.bytes().all(|b| b.is_ascii_digit()) {
+        return true;
+    }
+    trimmed
+        .bytes()
+        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b':' | b'.' | b'+'))
+        && trimmed.contains('-')
+}
+
+fn is_paired_device_name_path(path: &str) -> bool {
+    let Some(rest) = path.strip_prefix("androidBridge.pairedDevices[") else {
+        return false;
+    };
+    let Some((idx_str, suffix)) = rest.split_once("].") else {
+        return false;
+    };
+    !idx_str.is_empty() && idx_str.bytes().all(|b| b.is_ascii_digit()) && suffix == "name"
+}
+
+fn is_forbidden_secret_key(key: &str) -> bool {
+    if key.contains("AIza") {
+        return true;
+    }
+    let lower = key.to_ascii_lowercase();
+    lower.contains("apikey")
+        || lower.contains("api_key")
+        || lower.contains("api-key")
+        || lower.contains("token")
+        || lower.contains("secret")
+        || lower.contains("password")
+        || lower.contains("bearer")
+}
+
+fn is_forbidden_secret_value(value: &str) -> bool {
+    if value.contains("AIza") || value.contains("lxdev_") {
+        return true;
+    }
+    let lower = value.to_ascii_lowercase();
+    lower.contains("bearer ")
+        || lower.contains("?token=")
+        || lower.contains("api_key")
+        || lower.contains("apikey")
+        || lower.contains("api-key")
+        || lower.contains("secret")
+        || lower.contains("password")
+}
+
+fn is_forbidden_display_label_value(value: &str) -> bool {
+    if value.contains("AIza") || value.contains("lxdev_") {
+        return true;
+    }
+    let lower = value.to_ascii_lowercase();
+    lower.contains("bearer ") || lower.contains("?token=") || lower.contains("api_key=")
+}
+
+fn reject_secret_json_value(value: &serde_json::Value, path: &str) -> Result<(), String> {
+    match value {
+        serde_json::Value::Object(map) => {
+            for (key, child) in map {
+                let child_path = if path.is_empty() {
+                    key.clone()
+                } else {
+                    format!("{path}.{key}")
+                };
+                if is_allowed_paired_device_verifier_key(&child_path, key) {
+                    match (key.as_str(), child) {
+                        ("tokenHash", serde_json::Value::Null)
+                        | ("tokenCreatedAtIso", serde_json::Value::Null) => continue,
+                        ("tokenHash", serde_json::Value::String(s))
+                            if is_valid_token_hash_digest(s) =>
+                        {
+                            continue
+                        }
+                        ("tokenCreatedAtIso", serde_json::Value::String(s))
+                            if is_valid_token_timestamp(s) =>
+                        {
+                            continue
+                        }
+                        _ => {
+                            return Err(format!(
+                                "Refusing to load config.json: invalid verifier field format at '{child_path}'"
+                            ));
+                        }
+                    }
+                }
+                if is_forbidden_secret_key(key) {
+                    return Err(format!(
+                        "Refusing to load config.json: forbidden secret key detected at '{child_path}'"
+                    ));
+                }
+                reject_secret_json_value(child, &child_path)?;
+            }
+            Ok(())
+        }
+        serde_json::Value::Array(items) => {
+            for (idx, item) in items.iter().enumerate() {
+                let child_path = format!("{path}[{idx}]");
+                reject_secret_json_value(item, &child_path)?;
+            }
+            Ok(())
+        }
+        serde_json::Value::String(s) => {
+            let forbidden = if is_paired_device_name_path(path) {
+                is_forbidden_display_label_value(s)
+            } else {
+                is_forbidden_secret_value(s)
+            };
+            if forbidden {
+                let location = if path.is_empty() { "<root>" } else { path };
+                return Err(format!(
+                    "Refusing to load config.json: forbidden secret credential pattern detected at '{location}'"
+                ));
+            }
+            Ok(())
+        }
+        _ => Ok(()),
+    }
+}
+
 impl AppPersistedSettings {
+    /// Returns a copy safe to expose to the WebView over IPC (strips server-owned token hashes).
+    pub fn sanitized_for_ipc(&self) -> Self {
+        let mut copy = self.clone();
+        copy.android_bridge = self.android_bridge.sanitized_for_ipc();
+        copy
+    }
+
     pub fn enforce_invariants(&mut self) {
         self.schema_version = CONFIG_SCHEMA_VERSION;
         self.language = self
@@ -352,6 +534,15 @@ impl AppPersistedSettings {
                     None
                 }
             });
+        if !matches!(self.shell.style.as_str(), "notch" | "island") {
+            self.shell.style = "notch".to_string();
+        }
+        if !matches!(self.shell.theme.as_str(), "oled" | "liquid_glass") {
+            self.shell.theme = "oled".to_string();
+        }
+        if !matches!(self.shell.side_notch_edge.as_str(), "left" | "right") {
+            self.shell.side_notch_edge = "right".to_string();
+        }
         self.mcp_server.permissions.enforce_invariants();
         self.ring_config.ring_count = self.ring_config.ring_count.clamp(1, 3);
         if !matches!(self.face_id_hello_config.auto_lock_minutes, 0 | 2 | 5 | 15) {
@@ -372,7 +563,10 @@ impl AppPersistedSettings {
 
         let raw = fs::read_to_string(path)
             .map_err(|e| format!("Failed to read config.json: {e}"))?;
-        let mut parsed: Self = serde_json::from_str(&raw)
+        let raw_value: serde_json::Value = serde_json::from_str(&raw)
+            .map_err(|e| format!("Failed to parse config.json: {e}"))?;
+        reject_secret_json_value(&raw_value, "")?;
+        let mut parsed: Self = serde_json::from_value(raw_value)
             .map_err(|e| format!("Failed to parse config.json: {e}"))?;
         parsed.enforce_invariants();
         Ok(parsed)
@@ -1759,6 +1953,246 @@ mod tests {
         cfg_invalid.language = Some("fr-FR".to_string());
         cfg_invalid.enforce_invariants();
         assert_eq!(cfg_invalid.language, None);
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn config_json_save_atomic_serializes_zero_secrets() {
+        let dir = temp_test_dir("zero-secrets-save");
+        let paths = StoragePaths::in_directory(&dir);
+
+        let mut cfg = AppPersistedSettings::default();
+        cfg.language = Some("en".to_string());
+        cfg.shell.style = "island".to_string();
+        cfg.vault_policy.require_windows_hello = true;
+        cfg.vault_policy.ask_ai_profile = "balanced".to_string();
+        cfg.android_bridge.paired_devices.push(PairedAndroidDeviceRecord {
+            id: "dev-pixel-9".to_string(),
+            name: "Pixel 9".to_string(),
+            model: "Pixel 9 Pro".to_string(),
+            transport: AndroidTransportMode::WifiLanWss,
+            protocol_version: "1.2".to_string(),
+            last_seen_iso: "2026-12-21T18:00:00Z".to_string(),
+            fingerprint_prefix: Some("ab12cd34".to_string()),
+            token_hash: None,
+            token_created_at_iso: None,
+        });
+        cfg.save_atomic(&paths.config_file).expect("save_atomic");
+
+        let raw_bytes = fs::read(&paths.config_file).expect("read raw config.json bytes");
+        let raw_text = String::from_utf8(raw_bytes).expect("config.json must be valid UTF-8");
+        let raw_lower = raw_text.to_ascii_lowercase();
+
+        // Legitimate vault metadata is present and allowed
+        assert!(raw_text.contains("\"vaultPolicy\""));
+
+        // Zero secrets invariant: no API keys, Bearer tokens, or secret field names
+        assert!(!raw_text.contains("AIza"), "config.json must never contain AIza... API keys");
+        assert!(!raw_lower.contains("bearer "), "config.json must never contain Bearer tokens");
+        assert!(!raw_lower.contains("?token="), "config.json must never contain query tokens");
+        assert!(!raw_lower.contains("apikey"), "config.json must never contain apiKey fields");
+        assert!(!raw_lower.contains("api_key"), "config.json must never contain api_key fields");
+        assert!(!raw_lower.contains("secret"), "config.json must never contain secret fields");
+        assert!(!raw_lower.contains("password"), "config.json must never contain password fields");
+        assert!(!raw_lower.contains("\"token\""), "config.json must never contain token fields");
+
+        let parsed_val: serde_json::Value =
+            serde_json::from_str(&raw_text).expect("parse saved config.json");
+        reject_secret_json_value(&parsed_val, "").expect("saved config.json passes zero-secrets guard");
+
+        let reloaded = AppPersistedSettings::load_or_default(&paths.config_file)
+            .expect("reload clean config.json");
+        assert_eq!(reloaded.vault_policy.ask_ai_profile, "balanced");
+        assert_eq!(reloaded.android_bridge.paired_devices.len(), 1);
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn config_json_load_rejects_injected_secrets_but_ignores_benign_unknown_fields() {
+        let dir = temp_test_dir("zero-secrets-load");
+        let paths = StoragePaths::in_directory(&dir);
+
+        let forbidden_payloads = [
+            r#"{"schemaVersion":2,"apiKey":"AIzaSyDummyKey1234567890"}"#,
+            r#"{"schemaVersion":2,"api_key":"plain-key"}"#,
+            r#"{"schemaVersion":2,"token":"bridge-raw-token"}"#,
+            r#"{"schemaVersion":2,"secret":"shared-secret"}"#,
+            r#"{"schemaVersion":2,"password":"super-password"}"#,
+            r#"{"schemaVersion":2,"vaultPolicy":{"requireWindowsHello":true,"geminiApiKey":"abc"}}"#,
+            r#"{"schemaVersion":2,"shell":{"style":"notch","customHeader":"Bearer live-token-123"}}"#,
+            r#"{"schemaVersion":2,"androidBridge":{"lanHostHint":"AIzaSyLeakedInValue987654"}}"#,
+            r#"{"schemaVersion":2,"shell":{"theme":"oled","bridgeUrl":"wss://127.0.0.1:8765/ws?token=abc"}}"#,
+        ];
+
+        for (idx, payload) in forbidden_payloads.iter().enumerate() {
+            fs::write(&paths.config_file, payload).expect("write injected config");
+            let err = AppPersistedSettings::load_or_default(&paths.config_file)
+                .expect_err(&format!("payload #{idx} must be rejected"));
+            assert!(
+                err.contains("forbidden secret"),
+                "unexpected error for payload #{idx}: {err}"
+            );
+            assert!(
+                !err.contains("AIzaSy") && !err.contains("live-token-123"),
+                "error message must not echo raw secret values: {err}"
+            );
+        }
+
+        // Benign unknown future fields (and legitimate vaultPolicy) must remain accepted
+        let future_payload = r#"{
+            "schemaVersion": 3,
+            "futureUiFlag": true,
+            "vaultPolicy": { "requireWindowsHello": true, "askAiProfile": "balanced" },
+            "shell": { "style": "island", "futureExperimentalMode": "aurora-v2" }
+        }"#;
+        fs::write(&paths.config_file, future_payload).expect("write future config");
+        let loaded = AppPersistedSettings::load_or_default(&paths.config_file)
+            .expect("benign unknown fields must be ignored");
+        assert_eq!(loaded.shell.style, "island");
+        assert_eq!(loaded.vault_policy.ask_ai_profile, "balanced");
+        assert_eq!(loaded.schema_version, CONFIG_SCHEMA_VERSION);
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn persisted_settings_and_android_bridge_serialize_expected_camel_case_dto_shapes() {
+        let cfg = AppPersistedSettings::default();
+        let val = serde_json::to_value(&cfg).expect("serialize AppPersistedSettings");
+        let obj = val.as_object().expect("AppPersistedSettings JSON object");
+
+        for key in [
+            "schemaVersion",
+            "language",
+            "shell",
+            "shortcuts",
+            "vaultPolicy",
+            "androidBridge",
+            "mcpServer",
+            "ringConfig",
+            "audioInputDsp",
+            "faceIdHelloConfig",
+        ] {
+            assert!(
+                obj.contains_key(key),
+                "Missing expected key `{key}` in AppPersistedSettings"
+            );
+        }
+
+        let ring = obj["ringConfig"].as_object().expect("ringConfig object");
+        for key in [
+            "ringCount",
+            "holdToRun",
+            "openUnderPointer",
+            "ring2Actions",
+            "ring3Actions",
+        ] {
+            assert!(
+                ring.contains_key(key),
+                "Missing expected camelCase key `{key}` in ringConfig"
+            );
+        }
+
+        let shortcuts = obj["shortcuts"].as_object().expect("shortcuts object");
+        assert_eq!(shortcuts.len(), 6);
+        assert!(!shortcuts.contains_key("open_ring"));
+
+        // PersistedAndroidBridgeConfig JSON shape matches TypeScript AndroidBridgeConfig
+        let bridge_val = serde_json::to_value(&cfg.android_bridge)
+            .expect("serialize PersistedAndroidBridgeConfig");
+        let bridge = bridge_val
+            .as_object()
+            .expect("PersistedAndroidBridgeConfig JSON object");
+        for key in [
+            "enabled",
+            "autoStartWithNotch",
+            "transport",
+            "port",
+            "lanHostHint",
+            "requireNotchConfirmForPowerAndKill",
+            "capabilities",
+            "pairedDevices",
+        ] {
+            assert!(
+                bridge.contains_key(key),
+                "Missing expected camelCase key `{key}` in PersistedAndroidBridgeConfig"
+            );
+        }
+
+        // Legacy config.json with `open_ring` still deserializes cleanly
+        let legacy: AppPersistedSettings = serde_json::from_str(
+            r#"{
+                "schemaVersion": 2,
+                "shortcuts": { "camera_voice": "Ctrl+K", "open_ring": "Alt+R" },
+                "ringConfig": { "ringCount": 3, "holdToRun": false }
+            }"#,
+        )
+        .expect("deserialize legacy AppPersistedSettings with open_ring and ringConfig");
+        assert_eq!(legacy.shortcuts.camera_voice, "Ctrl+K");
+        assert_eq!(legacy.ring_config.ring_count, 3);
+        assert!(!legacy.ring_config.hold_to_run);
+    }
+
+    #[test]
+    fn paired_device_token_hash_roundtrips_and_sanitizes_for_ipc() {
+        let dir = std::env::temp_dir().join(format!(
+            "luixiang-storage-sec-m1-{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).expect("create temp dir");
+        let cfg_path = dir.join("config.json");
+
+        let mut cfg = AppPersistedSettings::default();
+        cfg.android_bridge
+            .paired_devices
+            .push(PairedAndroidDeviceRecord {
+                id: "dev-pixel".to_string(),
+                name: "Pixel Secret Label".to_string(),
+                model: "Android".to_string(),
+                transport: AndroidTransportMode::WifiLanWss,
+                protocol_version: "1.2".to_string(),
+                last_seen_iso: "1765000000000".to_string(),
+                fingerprint_prefix: Some("9E4A".to_string()),
+                token_hash: Some("a".repeat(64)),
+                token_created_at_iso: Some("2026-12-23T00:00:00Z".to_string()),
+            });
+        cfg.save_atomic(&cfg_path).expect("save config with tokenHash");
+
+        let reloaded = AppPersistedSettings::load_or_default(&cfg_path)
+            .expect("reload config with valid tokenHash");
+        assert_eq!(reloaded.android_bridge.paired_devices.len(), 1);
+        assert_eq!(
+            reloaded.android_bridge.paired_devices[0]
+                .token_hash
+                .as_deref(),
+            Some("a".repeat(64).as_str())
+        );
+
+        let sanitized = reloaded.sanitized_for_ipc();
+        assert!(sanitized.android_bridge.paired_devices[0]
+            .token_hash
+            .is_none());
+
+        // Raw lxdev_ token inside tokenHash must still fail closed.
+        let bad_json = serde_json::json!({
+            "schemaVersion": 2,
+            "androidBridge": {
+                "pairedDevices": [{
+                    "id": "dev-bad",
+                    "name": "Bad",
+                    "model": "Android",
+                    "transport": "wifi_wss",
+                    "protocolVersion": "1.2",
+                    "lastSeenIso": "1",
+                    "tokenHash": "lxdev_not_a_digest"
+                }]
+            }
+        });
+        fs::write(&cfg_path, bad_json.to_string()).expect("write bad config");
+        assert!(AppPersistedSettings::load_or_default(&cfg_path).is_err());
 
         let _ = fs::remove_dir_all(&dir);
     }

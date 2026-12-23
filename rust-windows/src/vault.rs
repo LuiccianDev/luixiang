@@ -5,13 +5,18 @@
 //! - Secrets are captured outside the WebView via `CredUIPromptForWindowsCredentialsW`.
 //! - Secrets read into Rust memory are wrapped in `Zeroizing<String>` and NEVER returned over IPC.
 
-use std::time::Instant;
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 use zeroize::Zeroizing;
 
 pub const VAULT_TARGET_GEMINI: &str = "luixiang/gemini_api";
 pub const VAULT_TARGET_DESKDECK: &str = "luixiang/deskdeck_bridge_token";
+/// Internal backend-only master HMAC key stored in Windows Credential Manager (DPAPI)
+/// to key per-device token digests so offline edits to `config.json` cannot forge tokens.
+/// Never exposed through `validate_vault_target` or WebView IPC.
+pub const VAULT_TARGET_DESKDECK_HMAC_KEY: &str = "luixiang/deskdeck_hmac_key";
 pub const VAULT_STORAGE_LABEL: &str = "windows_dpapi";
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -262,27 +267,157 @@ pub fn request_windows_hello_verification(_reason: &str) -> Result<HelloVerifyDa
     ))
 }
 
-/// Optional biometric verification via WinRT `UserConsentVerifier`.
-/// When the PC has no Windows Hello hardware or PIN configured (`DeviceNotPresent` /
-/// `NotConfiguredForUser`), degrades safely to Windows DPAPI + CredUI instead of
-/// deadlocking token setup.
+/// Bounded grace window used when `auto_lock_minutes == 0` ("always lock on close")
+/// so an immediately following clipboard IPC call after `vault_hello_verify` succeeds
+/// without creating an unbounded lease.
+pub const ZERO_AUTO_LOCK_GRACE_SECS: u64 = 30;
+/// Maximum allowed unlock lease duration in minutes (mirrors `AppPersistedSettings::enforce_invariants`).
+pub const MAX_UNLOCK_LEASE_MINUTES: u32 = 15;
+
+/// Monotonic backend unlock lease for Windows Hello protected clipboard operations.
+///
+/// Stored in `AppRuntimeState` as the single source of truth; granted by `vault_hello_verify`,
+/// enforced by clipboard IPC handlers, and revoked immediately on `WTS_SESSION_LOCK` or
+/// `protect_clipboard` policy toggles.
+#[derive(Debug, Default)]
+pub struct HelloUnlockLease {
+    deadline: Mutex<Option<Instant>>,
+}
+
+impl HelloUnlockLease {
+    pub fn new() -> Self {
+        Self {
+            deadline: Mutex::new(None),
+        }
+    }
+
+    /// Maps `face_id_hello_config.auto_lock_minutes` to a strictly bounded monotonic duration.
+    pub fn duration_for_auto_lock_minutes(auto_lock_minutes: u32) -> Duration {
+        match auto_lock_minutes {
+            0 => Duration::from_secs(ZERO_AUTO_LOCK_GRACE_SECS),
+            2 | 5 | 15 => Duration::from_secs(u64::from(auto_lock_minutes) * 60),
+            _ => Duration::from_secs(5 * 60),
+        }
+    }
+
+    pub fn grant_for_minutes(&self, auto_lock_minutes: u32) {
+        self.grant_for_minutes_at(Instant::now(), auto_lock_minutes);
+    }
+
+    pub fn grant_for_minutes_at(&self, now: Instant, auto_lock_minutes: u32) {
+        let duration = Self::duration_for_auto_lock_minutes(auto_lock_minutes);
+        self.grant_for_duration_at(now, duration);
+    }
+
+    pub fn grant_for_duration_at(&self, now: Instant, duration: Duration) {
+        let max_duration = Duration::from_secs(u64::from(MAX_UNLOCK_LEASE_MINUTES) * 60);
+        let bounded = duration.min(max_duration);
+        let mut guard = self
+            .deadline
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        *guard = now.checked_add(bounded);
+    }
+
+    pub fn is_unlocked(&self) -> bool {
+        self.is_unlocked_at(Instant::now())
+    }
+
+    /// Fail-closed check: returns `false` if absent, expired, or if the lock is poisoned.
+    pub fn is_unlocked_at(&self, now: Instant) -> bool {
+        let Ok(guard) = self.deadline.lock() else {
+            return false;
+        };
+        guard.map(|deadline| now < deadline).unwrap_or(false)
+    }
+
+    pub fn revoke(&self) {
+        let mut guard = self
+            .deadline
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        *guard = None;
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum HelloFallbackPolicy {
+    /// Strictly fail-closed: any unavailability (`device_not_present`, `not_configured`, etc.) returns `Err`.
+    FailClosed,
+    /// Interactive CredUI fallback: reserved exclusively for `vault_prompt_store` initial credential entry
+    /// when Windows Hello hardware is absent or not configured on the machine.
+    AllowCredUiFallbackWhenUnconfigured,
+}
+
+fn verify_windows_hello_if_required_with<FAvail, FVerify>(
+    require_windows_hello: bool,
+    reason: &str,
+    policy: HelloFallbackPolicy,
+    check_availability: FAvail,
+    request_verification: FVerify,
+) -> Result<(), VaultError>
+where
+    FAvail: FnOnce() -> HelloAvailabilityData,
+    FVerify: FnOnce(&str) -> Result<HelloVerifyData, VaultError>,
+{
+    if !require_windows_hello {
+        return Ok(());
+    }
+    let avail = check_availability();
+    if !avail.available {
+        if policy == HelloFallbackPolicy::AllowCredUiFallbackWhenUnconfigured
+            && matches!(avail.status.as_str(), "device_not_present" | "not_configured")
+        {
+            return Ok(());
+        }
+        let message = if avail.message.trim().is_empty() {
+            "Windows Hello no está disponible o configurado en este equipo. Configura un PIN/huella en Windows."
+                .to_string()
+        } else {
+            avail.message
+        };
+        return Err(VaultError::hello_cancelled(message));
+    }
+
+    let res = request_verification(reason)?;
+    if res.verified {
+        Ok(())
+    } else {
+        Err(VaultError::hello_cancelled(
+            "El usuario canceló o no completó la verificación de Windows Hello.",
+        ))
+    }
+}
+
+/// Strictly fail-closed Windows Hello check for headless vault operations
+/// (`vault_verify_gemini`, `vault_revoke`). Returns `Err` on `device_not_present`
+/// and `not_configured` rather than silently bypassing verification.
 fn verify_windows_hello_if_required(
     require_windows_hello: bool,
     reason: &str,
 ) -> Result<(), VaultError> {
-    if !require_windows_hello {
-        return Ok(());
-    }
-    #[cfg(windows)]
-    {
-        let avail = check_windows_hello_availability();
-        if !avail.available
-            && (avail.status == "device_not_present" || avail.status == "not_configured")
-        {
-            return Ok(());
-        }
-    }
-    request_windows_hello_verification(reason).map(|_| ())
+    verify_windows_hello_if_required_with(
+        require_windows_hello,
+        reason,
+        HelloFallbackPolicy::FailClosed,
+        check_windows_hello_availability,
+        request_windows_hello_verification,
+    )
+}
+
+/// Windows Hello check for interactive `vault_prompt_store`, preserving CredUI fallback
+/// solely when hardware is absent (`device_not_present`) or not configured (`not_configured`).
+fn verify_windows_hello_for_prompt_store(
+    require_windows_hello: bool,
+    reason: &str,
+) -> Result<(), VaultError> {
+    verify_windows_hello_if_required_with(
+        require_windows_hello,
+        reason,
+        HelloFallbackPolicy::AllowCredUiFallbackWhenUnconfigured,
+        check_windows_hello_availability,
+        request_windows_hello_verification,
+    )
 }
 
 /// Checks metadata status of a DPAPI slot without exposing the secret.
@@ -412,6 +547,71 @@ pub(crate) fn read_bridge_token_optional() -> Option<Zeroizing<String>> {
     }
 }
 
+/// Reads or lazily generates the internal 256-bit master HMAC key in Windows Credential Manager
+/// (DPAPI) used to compute keyed SHA-256 digests for per-device Android bridge tokens.
+pub(crate) fn read_or_create_bridge_hmac_key() -> Option<Zeroizing<Vec<u8>>> {
+    #[cfg(windows)]
+    {
+        use ring::rand::{SecureRandom, SystemRandom};
+        use windows::core::PCWSTR;
+        use windows::Win32::Security::Credentials::{
+            CredFree, CredReadW, CREDENTIALW, CRED_TYPE_GENERIC,
+        };
+
+        let wide_target = to_wide_null(VAULT_TARGET_DESKDECK_HMAC_KEY);
+        let mut cred_ptr: *mut CREDENTIALW = std::ptr::null_mut();
+
+        let existing = unsafe {
+            match CredReadW(
+                PCWSTR(wide_target.as_ptr()),
+                CRED_TYPE_GENERIC,
+                0,
+                &mut cred_ptr,
+            ) {
+                Ok(()) if !cred_ptr.is_null() => {
+                    let blob_len = (*cred_ptr).CredentialBlobSize as usize;
+                    let blob_ptr = (*cred_ptr).CredentialBlob;
+                    let raw = if blob_ptr.is_null() || blob_len == 0 {
+                        Zeroizing::new(Vec::new())
+                    } else {
+                        let slice = std::slice::from_raw_parts(blob_ptr, blob_len);
+                        Zeroizing::new(slice.to_vec())
+                    };
+                    CredFree(cred_ptr as *const std::ffi::c_void);
+                    if raw.is_empty() {
+                        None
+                    } else {
+                        Some(raw)
+                    }
+                }
+                _ => None,
+            }
+        };
+
+        if let Some(key) = existing {
+            return Some(key);
+        }
+
+        let mut random_key = Zeroizing::new(vec![0u8; 32]);
+        if SystemRandom::new().fill(&mut random_key).is_err() {
+            return None;
+        }
+        let mut hex = Zeroizing::new(String::with_capacity(64));
+        for b in random_key.iter() {
+            use std::fmt::Write as _;
+            let _ = write!(&mut *hex, "{b:02x}");
+        }
+        if write_secret_dpapi(VAULT_TARGET_DESKDECK_HMAC_KEY, &hex).is_err() {
+            return None;
+        }
+        Some(Zeroizing::new(hex.as_bytes().to_vec()))
+    }
+    #[cfg(not(windows))]
+    {
+        None
+    }
+}
+
 #[cfg(windows)]
 fn write_secret_dpapi(target: &str, secret: &Zeroizing<String>) -> Result<String, VaultError> {
     use windows::core::PWSTR;
@@ -448,7 +648,7 @@ pub fn vault_prompt_store(
     require_windows_hello: bool,
 ) -> Result<VaultPromptStoreData, VaultError> {
     let canonical = validate_vault_target(target)?;
-    verify_windows_hello_if_required(
+    verify_windows_hello_for_prompt_store(
         require_windows_hello,
         &format!("Confirmar acceso a la bóveda DPAPI ({canonical})"),
     )?;
@@ -787,5 +987,106 @@ mod tests {
                 "Expected invalid model id to be rejected: {bad}"
             );
         }
+    }
+
+    #[test]
+    fn headless_vault_operations_fail_closed_when_hello_hardware_missing_or_unconfigured() {
+        for status in ["device_not_present", "not_configured", "disabled_by_policy"] {
+            let mut prompt_invoked = false;
+            let res = verify_windows_hello_if_required_with(
+                true,
+                "Verificar conectividad Gemini API desde la bóveda DPAPI",
+                HelloFallbackPolicy::FailClosed,
+                || HelloAvailabilityData {
+                    available: false,
+                    status: status.to_string(),
+                    message: format!("Unavailable: {status}"),
+                },
+                |_| {
+                    prompt_invoked = true;
+                    Ok(HelloVerifyData {
+                        verified: true,
+                        message: "Verified".to_string(),
+                    })
+                },
+            );
+
+            let err = res.expect_err("FailClosed policy must reject unavailable Windows Hello");
+            assert_eq!(err.code, "VAULT_HELLO_CANCELLED");
+            assert!(
+                !prompt_invoked,
+                "Verification prompt should not run when availability already failed closed ({status})"
+            );
+        }
+    }
+
+    #[test]
+    fn prompt_store_allows_credui_fallback_only_for_device_not_present_or_not_configured() {
+        for status in ["device_not_present", "not_configured"] {
+            let res = verify_windows_hello_if_required_with(
+                true,
+                "Confirmar acceso a la bóveda DPAPI",
+                HelloFallbackPolicy::AllowCredUiFallbackWhenUnconfigured,
+                || HelloAvailabilityData {
+                    available: false,
+                    status: status.to_string(),
+                    message: format!("Unavailable: {status}"),
+                },
+                |_| panic!("should degrade to CredUI without calling UserConsentVerifier"),
+            );
+            assert!(
+                res.is_ok(),
+                "Expected CredUI fallback for {status} in vault_prompt_store"
+            );
+        }
+
+        for status in ["disabled_by_policy", "device_busy", "error"] {
+            let res = verify_windows_hello_if_required_with(
+                true,
+                "Confirmar acceso a la bóveda DPAPI",
+                HelloFallbackPolicy::AllowCredUiFallbackWhenUnconfigured,
+                || HelloAvailabilityData {
+                    available: false,
+                    status: status.to_string(),
+                    message: format!("Unavailable: {status}"),
+                },
+                |_| panic!("should fail closed before prompting"),
+            );
+            assert_eq!(
+                res.expect_err("non-unconfigured error must still fail closed")
+                    .code,
+                "VAULT_HELLO_CANCELLED"
+            );
+        }
+    }
+
+    #[test]
+    fn hello_unlock_lease_enforces_bounded_monotonic_expiry_and_revocation() {
+        let lease = HelloUnlockLease::new();
+        let t0 = Instant::now();
+        assert!(!lease.is_unlocked_at(t0));
+
+        // Out-of-range auto_lock_minutes is normalized to 5 minutes (never unbounded)
+        assert_eq!(
+            HelloUnlockLease::duration_for_auto_lock_minutes(u32::MAX),
+            Duration::from_secs(5 * 60)
+        );
+        assert_eq!(
+            HelloUnlockLease::duration_for_auto_lock_minutes(15),
+            Duration::from_secs(15 * 60)
+        );
+        assert_eq!(
+            HelloUnlockLease::duration_for_auto_lock_minutes(0),
+            Duration::from_secs(ZERO_AUTO_LOCK_GRACE_SECS)
+        );
+
+        lease.grant_for_minutes_at(t0, 2);
+        assert!(lease.is_unlocked_at(t0 + Duration::from_secs(119)));
+        assert!(!lease.is_unlocked_at(t0 + Duration::from_secs(120)));
+
+        lease.grant_for_minutes_at(t0, 5);
+        assert!(lease.is_unlocked_at(t0 + Duration::from_secs(60)));
+        lease.revoke();
+        assert!(!lease.is_unlocked_at(t0 + Duration::from_secs(60)));
     }
 }

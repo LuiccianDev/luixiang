@@ -1,15 +1,13 @@
-import com.google.gms.googleservices.GoogleServicesPlugin.MissingGoogleServicesStrategy
-
 plugins {
   alias(libs.plugins.android.application)
   alias(libs.plugins.kotlin.compose)
   alias(libs.plugins.google.devtools.ksp)
   alias(libs.plugins.secrets)
-  alias(libs.plugins.google.services)
+  alias(libs.plugins.kotlinx.kover)
 }
 
 android {
-  namespace = "com.example"
+  namespace = "com.luixiang.deskdeck"
   compileSdk { version = release(36) { minorApiLevel = 1 } }
 
   defaultConfig {
@@ -92,7 +90,26 @@ secrets {
   ignoreList.add("FIREBASE_APPCHECK_DEBUG_TOKEN")
 }
 
-googleServices { missingGoogleServicesStrategy = MissingGoogleServicesStrategy.WARN }
+kover {
+  reports {
+    filters {
+      excludes {
+        annotatedBy("androidx.compose.ui.tooling.preview.Preview")
+        classes(
+          "*.BuildConfig",
+          "*.BuildConfig$*",
+          "*.R",
+          "*.R$*",
+          "*JsonAdapter",
+          "*JsonAdapter$*",
+          "*ComposableSingletons*",
+          "*_Factory",
+          "*_MembersInjector"
+        )
+      }
+    }
+  }
+}
 
 // Some unused dependencies are commented out below instead of being removed.
 // This makes it easy to add them back in the future if needed.

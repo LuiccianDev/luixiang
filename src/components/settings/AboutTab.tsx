@@ -7,7 +7,7 @@ import type {
 import { formatNotchScalePercent } from '../../engine/scale';
 import { useI18n } from '../../i18n/I18nContext';
 import { PrismaticFoxLogo } from './BrandLogo';
-import { PRODUCT_INFO_ROWS, RELEASE_HIGHLIGHTS } from './types';
+import { APP_VERSION, PRODUCT_INFO_ROWS, RELEASE_HIGHLIGHTS } from './types';
 import { SectionGroup, SettingsCard } from './ui';
 
 interface AboutTabProps {
@@ -49,7 +49,7 @@ export function AboutTab({
                 data-testid="about-app-version"
                 className="font-mono-tech tabular-nums rounded-full border border-white/[0.12] bg-white/[0.05] px-2.5 py-0.5 text-[11px] font-medium text-zinc-200"
               >
-                v0.1.0
+                v{APP_VERSION}
               </span>
             </div>
             <p className="max-w-[540px] text-[12px] leading-relaxed text-zinc-400">

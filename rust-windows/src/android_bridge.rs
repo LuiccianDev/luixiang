@@ -11,13 +11,19 @@ use std::net::Ipv4Addr;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use base64::Engine as _;
+use ring::hmac;
 use ring::rand::{SecureRandom, SystemRandom};
 use serde::{Deserialize, Serialize};
+use zeroize::Zeroizing;
 
 use crate::command_bus::constant_time_eq;
+use crate::storage::PairedAndroidDeviceRecord;
 
 pub const DESKDECK_DEFAULT_PORT: u16 = 8765;
 pub const DESKDECK_VAULT_TARGET: &str = "luixiang/deskdeck_bridge_token";
+pub const DEVICE_TOKEN_PREFIX: &str = "lxdev_";
 pub const DESKDECK_PROTOCOL_V1_1: &str = "1.1";
 pub const DESKDECK_PROTOCOL_V1_2: &str = "1.2";
 pub const QR_PAIRING_TTL_SECS: u64 = 60;
@@ -141,6 +147,8 @@ pub enum BridgeInboundMessage {
         capabilities: Vec<String>,
         #[serde(rename = "pairingSessionId", default)]
         pairing_session_id: Option<String>,
+        #[serde(rename = "deviceId", default)]
+        device_id: Option<String>,
     },
     SubscribeMetrics {
         #[serde(rename = "intervalMs", default)]
@@ -247,6 +255,8 @@ pub enum BridgeInboundMessage {
     },
     /// v1.2 Notch Extension: Phone battery presence reported over WS.
     PhoneStatus {
+        #[serde(rename = "requestId", default)]
+        request_id: Option<String>,
         #[serde(rename = "deviceId", default)]
         device_id: Option<String>,
         #[serde(rename = "batteryPercent")]
@@ -310,6 +320,10 @@ pub struct BridgeHelloAck {
     pub bind_mode: String,
     pub notch_style: String,
     pub enabled_capabilities: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub device_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub device_token: Option<String>,
 }
 
 /// Negotiates protocol version (`1.2` with fallback to `1.1`) and enabled capabilities.
@@ -350,7 +364,92 @@ pub fn build_hello_ack(
         bind_mode: bind_mode.to_string(),
         notch_style: notch_style.to_string(),
         enabled_capabilities,
+        device_id: None,
+        device_token: None,
     }
+}
+
+/// Mints a fresh 256-bit cryptographically random per-device Bearer token (`lxdev_<base64url>`).
+pub fn mint_device_token() -> Result<Zeroizing<String>, String> {
+    let mut rnd = [0u8; 32];
+    SystemRandom::new()
+        .fill(&mut rnd)
+        .map_err(|_| "CSPRNG failure generating per-device Bearer token".to_string())?;
+    let encoded = URL_SAFE_NO_PAD.encode(rnd);
+    Ok(Zeroizing::new(format!("{DEVICE_TOKEN_PREFIX}{encoded}")))
+}
+
+/// Derives a domain-separated 32-byte HMAC key from the DPAPI bootstrap secret when a dedicated
+/// `luixiang/deskdeck_hmac_key` DPAPI slot is not available (e.g. non-Windows tests).
+pub fn derive_fallback_hmac_key(bootstrap_secret: &[u8]) -> Zeroizing<Vec<u8>> {
+    let key = hmac::Key::new(hmac::HMAC_SHA256, bootstrap_secret);
+    let tag = hmac::sign(&key, b"luixiang:deskdeck:device-token-hmac-v1");
+    Zeroizing::new(tag.as_ref().to_vec())
+}
+
+/// Computes a keyed HMAC-SHA256 hex digest binding `device_id` and `raw_token` to `hmac_key`.
+pub fn compute_device_token_hash(hmac_key: &[u8], device_id: &str, raw_token: &str) -> String {
+    let key = hmac::Key::new(hmac::HMAC_SHA256, hmac_key);
+    let mut ctx = hmac::Context::with_key(&key);
+    ctx.update(device_id.as_bytes());
+    ctx.update(&[0u8]);
+    ctx.update(raw_token.as_bytes());
+    let tag = ctx.sign();
+    let mut hex = String::with_capacity(tag.as_ref().len() * 2);
+    for b in tag.as_ref() {
+        use std::fmt::Write as _;
+        let _ = write!(&mut hex, "{b:02x}");
+    }
+    hex
+}
+
+/// Validates `provided_token` in constant time against all active `paired_devices` token hashes.
+/// Iterates every device entry without early return to avoid position-based timing side channels.
+pub fn verify_device_token(
+    hmac_key: &[u8],
+    paired_devices: &[PairedAndroidDeviceRecord],
+    provided_token: &str,
+) -> Option<String> {
+    let candidate = provided_token.trim();
+    if hmac_key.is_empty() || candidate.is_empty() {
+        return None;
+    }
+    let mut matched_id: Option<String> = None;
+    for dev in paired_devices {
+        let Some(stored_hash) = dev.token_hash.as_deref() else {
+            continue;
+        };
+        if stored_hash.is_empty() {
+            continue;
+        }
+        let computed = compute_device_token_hash(hmac_key, &dev.id, candidate);
+        if constant_time_eq(computed.as_bytes(), stored_hash.as_bytes()) {
+            matched_id = Some(dev.id.clone());
+        }
+    }
+    matched_id
+}
+
+/// Generates a unique device ID with a 32-bit CSPRNG suffix so multiple devices with the same
+/// display name never collide.
+pub fn generate_unique_device_id(client_name: &str) -> String {
+    let slug: String = client_name
+        .trim()
+        .to_ascii_lowercase()
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+        .collect::<String>()
+        .trim_matches('-')
+        .chars()
+        .take(24)
+        .collect();
+    let base = if slug.is_empty() { "android" } else { &slug };
+    let mut rnd = [0u8; 4];
+    let _ = SystemRandom::new().fill(&mut rnd);
+    format!(
+        "dev-{base}-{:02x}{:02x}{:02x}{:02x}",
+        rnd[0], rnd[1], rnd[2], rnd[3]
+    )
 }
 
 /// Ephemeral 60 s Wi-Fi LAN pairing QR payload (zero Bearer tokens).
@@ -532,16 +631,16 @@ fn is_valid_mdns_local_host(host: &str) -> bool {
         })
 }
 
-/// Enforces all transport & auth invariants before upgrading `/ws` or serving `/api/*`.
-pub fn validate_bridge_request(
+/// Enforces all transport guards (enabled, anti-CSWSH Origin, query-token, host allowlist,
+/// TLS 1.3 LAN) and extracts the trimmed `Authorization: Bearer <token>` value.
+pub fn validate_bridge_transport_and_extract_bearer<'a>(
     config: &AndroidBridgeConfig,
     host_header: &str,
     origin_header: Option<&str>,
     query_has_token: bool,
     is_tls: bool,
-    auth_header: Option<&str>,
-    expected_dpapi_token: &[u8],
-) -> Result<(), BridgeGuardError> {
+    auth_header: Option<&'a str>,
+) -> Result<&'a str, BridgeGuardError> {
     if !config.enabled {
         return Err(BridgeGuardError::BridgeDisabled);
     }
@@ -585,15 +684,38 @@ pub fn validate_bridge_request(
         }
     }
 
-    if expected_dpapi_token.is_empty() {
-        return Err(BridgeGuardError::Unauthorized);
-    }
-
     let provided = auth_header
         .and_then(|h| h.strip_prefix("Bearer "))
         .map(str::trim)
         .unwrap_or("");
-    if provided.is_empty() || !constant_time_eq(provided.as_bytes(), expected_dpapi_token) {
+    if provided.is_empty() {
+        return Err(BridgeGuardError::Unauthorized);
+    }
+
+    Ok(provided)
+}
+
+/// Enforces all transport & auth invariants before upgrading `/ws` or serving `/api/*`.
+pub fn validate_bridge_request(
+    config: &AndroidBridgeConfig,
+    host_header: &str,
+    origin_header: Option<&str>,
+    query_has_token: bool,
+    is_tls: bool,
+    auth_header: Option<&str>,
+    expected_dpapi_token: &[u8],
+) -> Result<(), BridgeGuardError> {
+    let provided = validate_bridge_transport_and_extract_bearer(
+        config,
+        host_header,
+        origin_header,
+        query_has_token,
+        is_tls,
+        auth_header,
+    )?;
+
+    if expected_dpapi_token.is_empty() || !constant_time_eq(provided.as_bytes(), expected_dpapi_token)
+    {
         return Err(BridgeGuardError::Unauthorized);
     }
 
