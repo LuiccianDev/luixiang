@@ -124,7 +124,7 @@ jobs:
           Write-Host "Verified binaries:"
           $requiredBins | ForEach-Object { Write-Host "  - $_" }
           Write-Host "Verified installers:"
-          ($msiEs + $msiEn + $nsis) | ForEach-Object { Write-Host "  - $($_.FullName)" }
+          (@($msiEs) + @($msiEn) + @($nsis)) | ForEach-Object { Write-Host "  - $($_.FullName)" }
 
       - name: Upload Windows installer artifacts
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
