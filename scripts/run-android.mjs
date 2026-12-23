@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { resolveExitCode } from './process-exit.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -32,11 +33,72 @@ function resolveAdbBinary(sdkDir) {
       return sdkAdb;
     }
   }
-  const probe = spawnSync(adbName, ['version'], { stdio: 'ignore' });
+  const probe = spawnSync(adbName, ['version'], { stdio: 'ignore', shell: false });
   if (!probe.error && probe.status === 0) {
     return adbName;
   }
   return null;
+}
+
+export function resolveJavaBinary({
+  platform = process.platform,
+  javaHome = process.env.JAVA_HOME,
+  existsFn = fs.existsSync,
+} = {}) {
+  const javaName = platform === 'win32' ? 'java.exe' : 'java';
+  if (javaHome) {
+    const cleanedHome = javaHome.replace(/"/g, '');
+    const candidate = path.join(cleanedHome, 'bin', javaName);
+    if (existsFn(candidate)) {
+      return candidate;
+    }
+  }
+  return javaName;
+}
+
+export function buildGradleInvocation(
+  args,
+  {
+    platform = process.platform,
+    androidDirPath = androidDir,
+    javaHome = process.env.JAVA_HOME,
+    existsFn = fs.existsSync,
+  } = {}
+) {
+  if (platform === 'win32') {
+    const wrapperJar = path.join(androidDirPath, 'gradle', 'wrapper', 'gradle-wrapper.jar');
+    const javaBin = resolveJavaBinary({ platform, javaHome, existsFn });
+    return {
+      command: javaBin,
+      args: [
+        '-Xmx64m',
+        '-Xms64m',
+        '-Dorg.gradle.appname=gradlew',
+        '-classpath',
+        wrapperJar,
+        'org.gradle.wrapper.GradleWrapperMain',
+        ...args,
+      ],
+      requiredPath: wrapperJar,
+      options: {
+        cwd: androidDirPath,
+        stdio: 'inherit',
+        shell: false,
+      },
+    };
+  }
+
+  const gradlew = path.join(androidDirPath, 'gradlew');
+  return {
+    command: gradlew,
+    args: [...args],
+    requiredPath: gradlew,
+    options: {
+      cwd: androidDirPath,
+      stdio: 'inherit',
+      shell: false,
+    },
+  };
 }
 
 function resolveApplicationId() {
@@ -82,12 +144,23 @@ function ensureDebugKeystore() {
       '-dname',
       'CN=Android Debug,O=Android,C=US',
     ],
-    { stdio: 'inherit' }
+    { stdio: 'inherit', shell: false }
   );
-  if (res.error || res.status !== 0) {
-    console.warn(
-      'Warning: Could not auto-generate app-android/debug.keystore with keytool. Ensure JDK is on PATH.'
+  if (res.error) {
+    console.error(
+      `Error: Could not auto-generate app-android/debug.keystore with ${keytoolName}: ${res.error.message}. Ensure JDK is on PATH.`
     );
+    process.exit(1);
+  }
+  const exitCode = resolveExitCode(res);
+  if (exitCode !== 0) {
+    const reason = res.signal
+      ? `signal ${res.signal} (exit code ${exitCode})`
+      : `exit code ${exitCode}`;
+    console.error(
+      `Error: Failed to auto-generate app-android/debug.keystore with ${keytoolName} (${reason}). Ensure JDK is on PATH.`
+    );
+    process.exit(exitCode);
   }
 }
 
@@ -100,11 +173,11 @@ function runAdb(adbArgs, { ignoreFailure = false } = {}) {
     );
     process.exit(1);
   }
-  const res = spawnSync(adb, adbArgs, { stdio: 'inherit' });
+  const res = spawnSync(adb, adbArgs, { stdio: 'inherit', shell: false });
   if (res.error) {
     throw res.error;
   }
-  const code = res.status ?? 0;
+  const code = resolveExitCode(res);
   if (!ignoreFailure && code !== 0) {
     process.exit(code);
   }
@@ -133,10 +206,9 @@ function execGradle(args) {
     );
   }
 
-  const isWin = process.platform === 'win32';
-  const gradlew = path.join(androidDir, isWin ? 'gradlew.bat' : 'gradlew');
-  if (!fs.existsSync(gradlew)) {
-    throw new Error(`Gradle wrapper not found at: ${gradlew}`);
+  const invocation = buildGradleInvocation(args);
+  if (!fs.existsSync(invocation.requiredPath)) {
+    throw new Error(`Gradle wrapper asset not found at: ${invocation.requiredPath}`);
   }
 
   const needsDebugSigning = args.some(
@@ -150,26 +222,18 @@ function execGradle(args) {
     ensureDebugKeystore();
   }
 
-  const result = isWin
-    ? spawnSync(process.env.ComSpec || 'cmd.exe', ['/d', '/s', '/c', gradlew, ...args], {
-        cwd: androidDir,
-        env,
-        stdio: 'inherit',
-      })
-    : spawnSync('sh', [gradlew, ...args], {
-        cwd: androidDir,
-        env,
-        stdio: 'inherit',
-      });
+  const result = spawnSync(invocation.command, invocation.args, {
+    ...invocation.options,
+    env,
+  });
 
   if (result.error) {
     throw result.error;
   }
-  return result.status ?? 0;
+  return resolveExitCode(result);
 }
 
-function main() {
-  const args = process.argv.slice(2);
+export function main(args = process.argv.slice(2)) {
   if (args.length === 0) {
     console.error(
       'Usage: node scripts/run-android.mjs <adb-reverse [port] | adb-uninstall | reinstall | gradle-task ...>'
@@ -201,4 +265,8 @@ function main() {
   process.exit(code);
 }
 
-main();
+const isEntrypoint =
+  process.argv[1] && path.resolve(process.argv[1]) === path.resolve(__filename);
+if (isEntrypoint) {
+  main();
+}

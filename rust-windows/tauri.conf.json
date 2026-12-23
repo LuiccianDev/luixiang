@@ -56,13 +56,16 @@
       },
       "wix": {
         "language": ["es-ES", "en-US"],
-        "upgradeCode": "7d3e94c2-8b6a-4f41-9d8c-2f5c1e8b4a10"
+        "upgradeCode": "7d3e94c2-8b6a-4f41-9d8c-2f5c1e8b4a10",
+        "fragmentPaths": ["wix/firewall.wxs"],
+        "componentGroupRefs": ["LuixiangFirewallGroup"]
       },
       "nsis": {
         "installMode": "currentUser",
         "languages": ["Spanish", "English"],
         "displayLanguageSelector": true,
-        "compression": "lzma"
+        "compression": "lzma",
+        "installerHooks": "nsis/hooks.nsh"
       }
     }
   }

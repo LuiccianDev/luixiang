@@ -24,15 +24,26 @@ pub struct BridgeFirewallStatusData {
 }
 
 pub const BRIDGE_FIREWALL_RULE_NAME: &str = "Luixiang Android Bridge (LAN Privada TLS)";
+pub const BRIDGE_FIREWALL_FALLBACK_EXE_PATH: &str =
+    "$env:LOCALAPPDATA\\Programs\\Luixiang Notch\\luixiang.exe";
+
+pub fn format_bridge_firewall_command_preview_with_exe(
+    port: u16,
+    exe_path: Option<&str>,
+) -> String {
+    let resolved_exe = exe_path
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or(BRIDGE_FIREWALL_FALLBACK_EXE_PATH);
+    format!(
+        "New-NetFirewallRule -DisplayName \"{BRIDGE_FIREWALL_RULE_NAME}\" -Direction Inbound -Program \"{resolved_exe}\" -Protocol TCP -LocalPort {port} -Profile Private -Action Allow"
+    )
+}
 
 pub fn format_bridge_firewall_command_preview(port: u16) -> String {
     let exe_path = std::env::current_exe()
         .ok()
-        .map(|p| p.display().to_string())
-        .unwrap_or_else(|| "$env:LOCALAPPDATA\\Programs\\Luixiang\\luixiang.exe".to_string());
-    format!(
-        "New-NetFirewallRule -DisplayName \"{BRIDGE_FIREWALL_RULE_NAME}\" -Direction Inbound -Program \"{exe_path}\" -Protocol TCP -LocalPort {port} -Profile Private -Action Allow"
-    )
+        .map(|p| p.display().to_string());
+    format_bridge_firewall_command_preview_with_exe(port, exe_path.as_deref())
 }
 
 pub fn parse_netsh_firewall_rule_output(stdout: &str, exit_ok: bool) -> (bool, bool) {
