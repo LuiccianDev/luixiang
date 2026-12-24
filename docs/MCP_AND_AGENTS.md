@@ -1,93 +1,93 @@
-# MCP_AND_AGENTS.md — Servidor MCP 100 % Local, 13 Permisos y Tarjetas de Agentes
+# MCP_AND_AGENTS.md — 100% Local MCP Server, 13 Permissions, and Agent Cards
 
-Especificación completa del servidor **Model Context Protocol (MCP)** local de **Luixiang Desktop Notch Studio**, su catálogo de permisos granulares, los 5 clientes soportados y el flujo interactivo de aprobación en el Notch y DeskDeck Android.
+Complete specification of the local **Model Context Protocol (MCP)** server in **Luixiang Desktop Notch Studio**, its granular permission catalog, the 5 supported clients, and the interactive approval flow across the Notch and DeskDeck Android.
 
 ---
 
-## 1. Arquitectura de Transporte Local (Cero Puertos de Red)
+## 1. Local Transport Architecture (Zero Network Ports)
 
 ```text
-Cliente IA (Claude Code / Codex / Cursor / Claude Desktop / Antigravity)
-   │  JSON-RPC 2.0 sobre stdio (stdin / stdout)
+AI Client (Claude Code / Codex / Cursor / Claude Desktop / Antigravity)
+   │  JSON-RPC 2.0 over stdio (stdin / stdout)
    ▼
-luixiang-mcp.exe  (helper ligero, timeouts recomendados: 30 s arranque / 180 s tool)
-   │  Windows Named Pipe privado con DACL por usuario:
+luixiang-mcp.exe  (lightweight helper, recommended timeouts: 30 s startup / 180 s tool)
+   │  Private Windows Named Pipe with per-user DACL:
    │  \\.\pipe\luixiang-mcp-<USER_SID>
    ▼
-luixiang.exe      (evalúa 13 permisos → puerta Notch 120 s → ejecuta → auditoría 0 B)
+luixiang.exe      (evaluates 13 permissions → Notch gate 120 s → executes → 0 B audit)
 ```
 
-- **Apagado por defecto (`enabled: false`):** no se crea el Named Pipe hasta que el usuario enciende **Activar servidor MCP local** en **Configuración › Conexiones › MCP y Agentes**.
-- **Concurrencia acotada y cancelación por sesión:** el servidor Named Pipe (`pipe_transport.rs`) limita conexiones concurrentes mediante `Semaphore(16)` y propaga cancelación inmediata por sesión (`disconnect_tx`/`disconnect_rx`).
-- **Descubrimiento dinámico (`tools/list`):** solo las herramientas cuyos interruptores están activos aparecen ante la IA. Cada cambio de interruptor emite `notifications/tools/list_changed` sin requerir reinicio del cliente. Al desactivar un permiso se limpia además la caché `AlwaysAllow` (`clear_always_allowed()`).
+- **Off by default (`enabled: false`):** the Named Pipe is not created until the user enables **Enable local MCP server** in **Settings › Connections › MCP & Agents**.
+- **Bounded concurrency and per-session cancellation:** the Named Pipe server (`pipe_transport.rs`) caps concurrent connections via `Semaphore(16)` and propagates immediate per-session cancellation (`disconnect_tx`/`disconnect_rx`).
+- **Dynamic discovery (`tools/list`):** only tools whose toggles are enabled are exposed to the AI client. Every toggle change emits `notifications/tools/list_changed` without requiring a client restart. Disabling a permission also clears the `AlwaysAllow` cache (`clear_always_allowed()`).
 
 ---
 
-## 2. Catálogo Completo: 13 Permisos Granulares (4 Categorías · 28 Herramientas)
+## 2. Full Catalog: 13 Granular Permissions (4 Categories · 28 Tools)
 
-Todos los interruptores comienzan desactivados (`OFF`) por mínimo privilegio.
+All toggles start disabled (`OFF`) under least privilege.
 
-### Categoría 1 — Lectura e Inspección (4 permisos)
-| ID del permiso | Título en UI | Herramientas MCP expuestas | Puerta Notch 120 s |
+### Category 1 — Reading & Inspection (4 permissions)
+| Permission ID | UI Title | Exposed MCP Tools | 120 s Notch Gate |
 | :--- | :--- | :--- | :--- |
-| `read_clipboard` | Leer historial del portapapeles | `clipboard_search`, `clipboard_recent` | No (excluye contraseñas; exige `HelloUnlockLease` y sesión desbloqueada) |
-| `read_files_shelf` | Leer archivos en Bandeja (Shelf) | `shelf_list`, `shelf_inspect` | **Sí** |
-| `read_calendar_todo_notes` | Leer agenda, tareas y notas | `agenda_list`, `todo_list`, `notes_read` | No |
-| `dev_ports_telemetry` | Consultar telemetría del sistema | `telemetry_snapshot`, `ai_quotas_read` | No |
+| `read_clipboard` | Read clipboard history | `clipboard_search`, `clipboard_recent` | No (excludes passwords; requires `HelloUnlockLease` and unlocked session) |
+| `read_files_shelf` | Read files in Shelf | `shelf_list`, `shelf_inspect` | **Yes** |
+| `read_calendar_todo_notes` | Read agenda, todos, and notes | `agenda_list`, `todo_list`, `notes_read` | No |
+| `dev_ports_telemetry` | Query system telemetry | `telemetry_snapshot`, `ai_quotas_read` | No |
 
-### Categoría 2 — Control del Entorno (4 permisos)
-| ID del permiso | Título en UI | Herramientas MCP expuestas | Puerta Notch 120 s |
+### Category 2 — Environment Control (4 permissions)
+| Permission ID | UI Title | Exposed MCP Tools | 120 s Notch Gate |
 | :--- | :--- | :--- | :--- |
-| `control_timers_awake` | Controlar Pomodoro, hidratación y Stay Awake | `pomodoro_control`, `stay_awake_set`, `water_log` | No |
-| `show_notch_alerts` | Mostrar alertas en el Notch | `notch_notify`, `notch_status_banner` | No |
-| `control_media_audio` | Controlar multimedia y mezclador WASAPI | `media_control`, `audio_mixer_set` | No |
-| `change_notch_settings` | Leer y ajustar preferencias del Notch | `settings_get`, `settings_patch` | No (sin acceso a bóveda) |
+| `control_timers_awake` | Control Pomodoro, hydration, and Stay Awake | `pomodoro_control`, `stay_awake_set`, `water_log` | No |
+| `show_notch_alerts` | Show alerts in the Notch | `notch_notify`, `notch_status_banner` | No |
+| `control_media_audio` | Control media and WASAPI mixer | `media_control`, `audio_mixer_set` | No |
+| `change_notch_settings` | Read and adjust Notch preferences | `settings_get`, `settings_patch` | No (no vault access) |
 
-### Categoría 3 — Automatización y Captura (3 permisos)
-| ID del permiso | Título en UI | Herramientas MCP expuestas | Puerta Notch 120 s |
+### Category 3 — Automation & Capture (3 permissions)
+| Permission ID | UI Title | Exposed MCP Tools | 120 s Notch Gate |
 | :--- | :--- | :--- | :--- |
-| `manage_plugins` | Explorar y gestionar complementos | `plugins_list`, `plugins_toggle` | **Sí** |
-| `capture_ocr` | Capturar pantalla y extraer texto (OCR) | `screen_capture_ocr` | **Sí** |
-| `run_quick_actions` | Ejecutar acciones rápidas del Notch | `quick_action_run`, `ring_preset_trigger` *(legado)* | **Sí** |
+| `manage_plugins` | Browse and manage plugins | `plugins_list`, `plugins_toggle` | **Yes** |
+| `capture_ocr` | Capture screen and extract text (OCR) | `screen_capture_ocr` | **Yes** |
+| `run_quick_actions` | Run Notch quick actions | `quick_action_run`, `ring_preset_trigger` *(legacy)* | **Yes** |
 
-### Categoría 4 — Escritura y Acciones Críticas (2 permisos)
-| ID del permiso | Título en UI | Herramientas MCP expuestas | Regla especial |
+### Category 4 — Writing & Critical Actions (2 permissions)
+| Permission ID | UI Title | Exposed MCP Tools | Special Rule |
 | :--- | :--- | :--- | :--- |
-| `create_items` | Crear notas, tareas y añadir a File Tray | `todo_create`, `notes_upsert`, `shelf_add` | No destructiva |
-| `delete_clear_items` | Borrar ítems o limpiar File Tray | `items_delete`, `shelf_clear` | **Sí (siempre)** + exige al menos 1 permiso de **Lectura** activo |
+| `create_items` | Create notes, todos, and add to File Tray | `todo_create`, `notes_upsert`, `shelf_add` | Non-destructive |
+| `delete_clear_items` | Delete items or clear File Tray | `items_delete`, `shelf_clear` | **Yes (always)** + requires at least 1 **Reading** permission enabled |
 
 ---
 
-## 3. Presets Rápidos Disponibles en UI
+## 3. Quick Presets Available in UI
 
-| Preset | Permisos activados | Uso recomendado |
+| Preset | Enabled Permissions | Recommended Use |
 | :--- | :--- | :--- |
-| **Solo lectura** (`read_only`) | Los 4 permisos de *Lectura e Inspección* (`read_clipboard`, `read_files_shelf`, `read_calendar_todo_notes`, `dev_ports_telemetry`) | Consultar contexto del escritorio sin permitir cambios. |
-| **Productividad** (`productivity`) | Los 4 de *Lectura* + `control_timers_awake`, `show_notch_alerts`, `control_media_audio` y `create_items` (8 permisos) | Flujo diario asistido con alertas, Pomodoro, notas y lectura segura. |
-| **Revocar todo** (`revoke_all`) | 0 permisos activos (`0` herramientas visibles) | Cierre inmediato de superficie MCP. |
+| **Read only** (`read_only`) | All 4 *Reading & Inspection* permissions (`read_clipboard`, `read_files_shelf`, `read_calendar_todo_notes`, `dev_ports_telemetry`) | Query desktop context without allowing changes. |
+| **Productivity** (`productivity`) | All 4 *Reading* permissions + `control_timers_awake`, `show_notch_alerts`, `control_media_audio`, and `create_items` (8 permissions) | Assisted daily workflow with alerts, Pomodoro, notes, and safe reads. |
+| **Revoke all** (`revoke_all`) | 0 active permissions (`0` visible tools) | Immediate closure of the MCP surface. |
 
 ---
 
-## 4. Clientes Compatibles y Conexión Rápida (`Connect`)
+## 4. Supported Clients and Quick Connect (`Connect`)
 
-La sección **Conexión rápida de clientes (Connect)** genera la configuración exacta con respaldo `.bak` automático y timeouts recomendados (`startup_timeout_sec = 30`, `tool_timeout_sec = 180`):
+The **Quick client connect (Connect)** section writes the exact configuration with an automatic `.bak` backup and recommended timeouts (`startup_timeout_sec = 30`, `tool_timeout_sec = 180`):
 
-| Cliente | Ruta / Comando de registro en Windows | Soporte Hooks |
+| Client | Windows Path / Registration Command | Hooks Support |
 | :--- | :--- | :--- |
 | **Claude Desktop** | `%APPDATA%\Claude\claude_desktop_config.json` | No |
-| **Claude Code** | `%USERPROFILE%\.claude.json` (CLI: `claude mcp add --scope user luixiang -- "<ruta>\luixiang-mcp.exe" --stdio`) | **Sí** |
-| **Cursor** | `%USERPROFILE%\.cursor\mcp.json` | **Sí** |
-| **Codex** | `%USERPROFILE%\.codex\config.toml` (`startup_timeout_sec = 30`, `tool_timeout_sec = 180`) | **Sí** |
-| **Antigravity** | `%USERPROFILE%\.gemini\antigravity\mcp_config.json` | **Sí** |
+| **Claude Code** | `%USERPROFILE%\.claude.json` (CLI: `claude mcp add --scope user luixiang -- "<path>\luixiang-mcp.exe" --stdio`) | **Yes** |
+| **Cursor** | `%USERPROFILE%\.cursor\mcp.json` | **Yes** |
+| **Codex** | `%USERPROFILE%\.codex\config.toml` (`startup_timeout_sec = 30`, `tool_timeout_sec = 180`) | **Yes** |
+| **Antigravity** | `%USERPROFILE%\.gemini\antigravity\mcp_config.json` | **Yes** |
 
 ---
 
-## 5. Tarjetas Interactivas del Notch y Espejo Android (`AgentApprovalCard.tsx`)
+## 5. Interactive Notch Cards and Android Mirror (`AgentApprovalCard.tsx`)
 
-Cuando un agente solicita una acción sensible o plantea una pregunta de opción múltiple:
+When an agent requests a sensitive action or asks a multiple-choice question:
 
-1. **Modo Permiso (`kind: "permission"`):** muestra cliente, estado de firma Authenticode (o aviso ámbar si el padre es un *script runner* — detecta intérpretes como `node`, `python3.*`, `java`, `sh`, `zsh`, `pwsh`, `powershell_ise`, `ruby`, `perl`, `php`, `uvx`, `npx`, `wt`, `conhost`, etc.), vista previa del comando, cuenta regresiva tabular de **120 s** y acciones **Deny** / **Allow** / **Always allow**. Tras completarse la espera de aprobación, el runtime re-verifica que el permiso siga activo antes de ejecutar la herramienta.
-2. **Modo Decisión Múltiple (`kind: "choice"`):** muestra botones de selección directa (estilo Codex) que devuelven `choiceLabel` al agente.
-3. **Espejo en DeskDeck Android:** si **Espejar aprobaciones en DeskDeck Android** y **Android Bridge** están activos, la tarjeta aparece en ambos dispositivos. Responder en cualquiera de los dos cierra automáticamente el otro mediante `agent_prompt_resolved`.
-4. **Bloqueo automático:** al detectar `WTS_SESSION_LOCK`, toda solicitud pendiente pasa a `locked_out` y se registra en la tabla **Actividad (Auditoría sin payloads)** filtrable por canal (`Todos`, `MCP`, `Android`) y por resultado (`Permitido`, `Denegado`, `Expirado`, `Bloqueado`).
-5. **Validaciones en herramientas de UI y ajustes:** `notch_notify` rechaza esquemas no permitidos distintos a rutas de unidad (`has_explicit_non_drive_scheme`), y `settings_patch` valida listas cerradas para `shell.style`, `theme` y `side_notch_edge`.
+1. **Permission Mode (`kind: "permission"`):** displays the client, Authenticode signature status (or an amber warning if the parent is a *script runner* — detects interpreters such as `node`, `python3.*`, `java`, `sh`, `zsh`, `pwsh`, `powershell_ise`, `ruby`, `perl`, `php`, `uvx`, `npx`, `wt`, `conhost`, etc.), command preview, tabular **120 s** countdown, and **Deny** / **Allow** / **Always allow** actions. After the approval wait completes, the runtime re-verifies that the permission is still active before executing the tool.
+2. **Multiple-Choice Mode (`kind: "choice"`):** renders direct selection buttons (Codex style) that return `choiceLabel` to the agent.
+3. **DeskDeck Android Mirror:** when both **Mirror approvals to DeskDeck Android** and **Android Bridge** are enabled, the card appears on both devices. Replying on either one automatically closes the other via `agent_prompt_resolved`.
+4. **Automatic lock-out:** on `WTS_SESSION_LOCK`, all pending requests transition to `locked_out` and are logged in the **Activity (Zero-payload audit)** table, filterable by channel (`All`, `MCP`, `Android`) and outcome (`Allowed`, `Denied`, `Expired`, `Blocked`).
+5. **UI and settings tool validations:** `notch_notify` rejects disallowed schemes other than drive paths (`has_explicit_non_drive_scheme`), and `settings_patch` validates closed allowlists for `shell.style`, `theme`, and `side_notch_edge`.

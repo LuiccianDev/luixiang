@@ -1,30 +1,30 @@
-# ARCHITECTURE.md — Arquitectura Técnica de Luixiang Desktop Notch Studio
+# ARCHITECTURE.md — Technical Architecture of Luixiang Desktop Notch Studio
 
-Visión arquitectónica de **Luixiang** (**v0.1.0**): cómo interactúan la capa web React/TypeScript (`src/` + Vite 8 en `vite.config.ts`), el host nativo Tauri v2 + Win32 en Rust ([`../rust-windows/`](../rust-windows/README.md)), el servidor MCP local (`luixiang-mcp.exe`) y el cliente Android integrado ([`../app-android/`](../app-android/README.md)).
+Architectural overview of **Luixiang** (**v0.1.0**): how the React/TypeScript web layer (`src/` + Vite 8 in `vite.config.ts`), the native Tauri v2 + Win32 Rust host ([`../rust-windows/`](../rust-windows/README.md)), the local MCP server (`luixiang-mcp.exe`), and the companion Android client ([`../app-android/`](../app-android/README.md)) interact.
 
 ---
 
-## 1. Diagrama General del Ecosistema
+## 1. High-Level Ecosystem Diagram
 
 ```text
 ┌────────────────────────────────────────────────────────────────────────────┐
 │                       LUIXIANG DESKTOP NOTCH STUDIO                        │
 │                                                                            │
 │  ┌────────────────────────────────────┐   ┌─────────────────────────────┐  │
-│  │ CAPA WEB / WEBVIEW (React 19 + TW4)│   │ DEV SERVER (vite.config.ts) │  │
-│  │  • src/config/  (tipos y catálogos)│◄─►│  • Vite 8 HMR puro          │  │
-│  │  • src/engine/  (motores + IPC)    │   │  • http://127.0.0.1:3000    │  │
+│  │ WEB / WEBVIEW LAYER (React 19+TW4) │   │ DEV SERVER (vite.config.ts) │  │
+│  │  • src/config/  (types & catalogs) │◄─►│  • Pure Vite 8 HMR          │  │
+│  │  • src/engine/  (engines + IPC)    │   │  • http://127.0.0.1:3000    │  │
 │  │  • src/components/ (UI + WebGL)    │   │  • beforeDevCommand Tauri   │  │
 │  └────────────────┬───────────────────┘   └─────────────────────────────┘  │
-│                   │ IPC Tauri v2 (nativeIpc.ts ↔ ipc.rs, cero secretos)    │
+│                   │ IPC Tauri v2 (nativeIpc.ts ↔ ipc.rs, zero secrets)     │
 │  ┌────────────────▼─────────────────────────────────────────────────────┐  │
-│  │ RUNTIME NATIVO WINDOWS (rust-windows · Tauri v2 + Win32 + DPAPI)     │
-│  │  • main.rs / desktop_window.rs (WS_EX_NOACTIVATE + click-through)    │
-│  │  • storage.rs (config.json atómico + SQLite WAL luixiang.db)         │
-│  │  • vault.rs (Windows Credential Manager + DPAPI + Windows Hello)     │
-│  │  • hardware_audio.rs / media_service.rs / lyrics_client.rs           │
-│  │  • ai_service.rs (Gemini Dictado SMART y Ask AI desde Rust)          │
-│  │  • command_bus.rs (Puerta Notch 120 s + WTS_SESSION_LOCK + Audit 0B) │  │
+│  │ NATIVE WINDOWS RUNTIME (rust-windows · Tauri v2 + Win32 + DPAPI)     │  │
+│  │  • main.rs / desktop_window.rs (WS_EX_NOACTIVATE + click-through)    │  │
+│  │  • storage.rs (atomic config.json + SQLite WAL luixiang.db)          │  │
+│  │  • vault.rs (Windows Credential Manager + DPAPI + Windows Hello)     │  │
+│  │  • hardware_audio.rs / media_service.rs / lyrics_client.rs           │  │
+│  │  • ai_service.rs (Gemini SMART Dictation and Ask AI from Rust)       │  │
+│  │  • command_bus.rs (Notch Gate 120 s + WTS_SESSION_LOCK + Audit 0B)   │  │
 │  └───────────────┬───────────────────────────────────┬──────────────────┘  │
 └──────────────────┼───────────────────────────────────┼─────────────────────┘
                    │                                   │
@@ -32,69 +32,69 @@ Visión arquitectónica de **Luixiang** (**v0.1.0**): cómo interactúan la capa
    Wi-Fi LAN TLS 1.3 | BT RFCOMM SPP      \\.\pipe\luixiang-mcp-<USER_SID>
                    │                                   │
 ┌──────────────────▼──────────────────┐ ┌──────────────▼─────────────────────┐
-│   DESKDECK ANDROID (app-android/)   │ │      CLIENTES MCP LOCALES          │
+│   DESKDECK ANDROID (app-android/)   │ │       LOCAL MCP CLIENTS            │
 │  Kotlin 2.4 + Compose + Ktor 3.1    │ │  Claude Desktop · Claude Code      │
-│  Protocolo v1.2 (9 páginas 1:1)     │ │  Cursor · Codex · Antigravity      │
+│  Protocol v1.2 (9 1:1 pages)        │ │  Cursor · Codex · Antigravity      │
 └─────────────────────────────────────┘ └────────────────────────────────────┘
 ```
 
 ---
 
-## 2. Separación en 3 Capas Web + Runtime Nativo
+## 2. Three Web Layers + Native Runtime Separation
 
-### Capa 1 — Contratos y Catálogos (`src/config/`)
-- **`types.ts`:** Tipos de dominio globales (carcasa, vistas del carrusel, tracks, notificaciones, plugins, configuración de dictado, audio, ojos y atajos).
-- **`data.ts`:** Datos iniciales, catálogos de módulos, presets de auroras y configuración por defecto segura (servicios opt-in apagados por defecto, ventana de Configuración cerrada al iniciar).
+### Layer 1 — Contracts and Catalogs (`src/config/`)
+- **`types.ts`:** Global domain types (shell, carousel views, tracks, notifications, plugins, dictation config, audio, eyes, and shortcuts).
+- **`data.ts`:** Initial data, module catalogs, aurora presets, and safe default settings (opt-in services disabled by default, Settings window closed on startup).
 
-### Capa 2 — Motores Puros, i18n, Adaptador IPC y Pruebas (`src/engine/`, `src/i18n/`, `src/app/`)
-Toda lógica matemática, de estado puro, localización, comunicación IPC o validación de seguridad reside fuera de React y se verifica con **Vitest + React Testing Library (`happy-dom`)** mediante `npm run test` y `npm run test:coverage`:
+### Layer 2 — Pure Engines, i18n, IPC Adapter, and Tests (`src/engine/`, `src/i18n/`, `src/app/`)
+All math, pure state logic, localization, IPC communication, and security validation live outside React and are verified with **Vitest + React Testing Library (`happy-dom`)** via `npm run test` and `npm run test:coverage`:
 
-| Dominio | Módulos en `src/engine/`, `src/i18n/` y `src/app/` | Responsabilidad principal |
+| Domain | Modules in `src/engine/`, `src/i18n/`, and `src/app/` | Primary Responsibility |
 | :--- | :--- | :--- |
-| **Internacionalización EN/ES** | `src/i18n/` (`en.ts`, `es.ts`, `index.ts`, `I18nContext.tsx`, `types.ts`) | Diccionarios tipados con paridad 1:1 de claves y placeholders `{var}`, autodetección de idioma en primer arranque, localización de errores IPC (`err.ipc.*`) y sincronización en vivo con `settingsBridge.ts`. |
-| **Adaptador IPC Nativo** | `nativeIpc.ts`, `settingsBridge.ts` | Puente tipado hacia `window.__TAURI__`, degradación limpia en navegador web, snapshot/acciones optimistas de Configuración (`language`, sliders) y cálculo diferencial de rectángulos interactivos para click-through. |
-| **Cámara WYSIWYG** | `cameraFrame.ts`, `devices.ts` | Recorte centrado exacto (`1:1`, `4:3`, `16:9`), detección de barras negras simétricas del driver (`detectSymmetricBlackBars`) y verificación fail-closed de Windows Hello. |
-| **Conexiones, Android Bridge, QR y MCP** | `connections.ts`, `qrCode.ts`, `connections.test.ts` | Contratos DeskDeck v1.1/v1.2, codificador QR ISO/IEC 18004 efímero de 60 s, validación anti-CSWSH/LAN-TLS, 13 permisos MCP en 4 categorías, presets, puerta de aprobación 120 s y filtros de auditoría sin payloads. |
-| **Dictado IA SMART y Acústica** | `dictation.ts`, `dictationClient.ts` | Push-to-Talk en modo SMART bilingüe ES/EN (ejecutado exclusivamente en Rust vía `ai_service.rs` + DPAPI), calibración ambiental explícita de 2 s sobre `Float32Array` 32-bit, clasificación de 4 entornos y deshacer atómico. |
-| **Motor Óptico 60 FPS** | `fluid.ts`, `glow.ts`, `rim.ts`, `rhythm.ts`, `telemetry.ts`, `ambient.ts`, `color.ts` | WebGL FBO a 1/4 de resolución (3 planos/px, sin `pow()`), sincronización BPM, brillo interior dinámico, hibernación diferida y certificación de 60 FPS sin asignaciones por frame. |
-| **Geometría, Física y Ojos** | `spring.ts`, `scale.ts`, `stage.ts`, `perimeter.ts`, `eyes.ts`, `wallpaper.ts` | Física spring amortiguada persistible, escalas globales (`100%`–`120%`), escala de dictado lateral (`80%`/`90%`/`100%`), orejas cóncavas SVG, 5 gestos expresivos y contraste adaptativo sobre fondo HD. |
-| **Hardware, Atajos y SFX** | `shortcuts.ts`, `sfx.ts`, `plugins.ts`, `engine.test.ts` | Grabador de 6 atajos globales sin colisiones (sin `open_ring`), síntesis Glass Marimba con mapeo por categoría y utilidades de formato. |
+| **EN/ES Internationalization** | `src/i18n/` (`en.ts`, `es.ts`, `index.ts`, `I18nContext.tsx`, `types.ts`) | Typed dictionaries with 1:1 key and `{var}` placeholder parity, first-launch locale autodetection, IPC error localization (`err.ipc.*`), and live sync via `settingsBridge.ts`. |
+| **Native IPC Adapter** | `nativeIpc.ts`, `settingsBridge.ts` | Typed bridge to `window.__TAURI__`, clean browser degradation, optimistic Settings snapshot/actions (`language`, sliders), and differential hit-rect calculation for click-through. |
+| **WYSIWYG Camera** | `cameraFrame.ts`, `devices.ts` | Exact centered cropping (`1:1`, `4:3`, `16:9`), symmetric driver black-bar detection (`detectSymmetricBlackBars`), and fail-closed Windows Hello verification. |
+| **Connections, Android Bridge, QR, and MCP** | `connections.ts`, `qrCode.ts`, `connections.test.ts` | DeskDeck v1.1/v1.2 contracts, ephemeral 60 s ISO/IEC 18004 QR encoder, anti-CSWSH/LAN-TLS validation, 13 MCP permissions in 4 categories, presets, 120 s approval gate, and zero-payload audit filters. |
+| **SMART AI Dictation and Acoustics** | `dictation.ts`, `dictationClient.ts` | Bilingual ES/EN Push-to-Talk SMART mode (executed exclusively in Rust via `ai_service.rs` + DPAPI), explicit 2 s ambient calibration on 32-bit `Float32Array`, 4-environment classification, and atomic undo. |
+| **60 FPS Optical Engine** | `fluid.ts`, `glow.ts`, `rim.ts`, `rhythm.ts`, `telemetry.ts`, `ambient.ts`, `color.ts` | Quarter-resolution WebGL FBO (3 planes/px, no `pow()`), BPM sync, dynamic inner glow, deferred hibernation, and allocation-free 60 FPS certification. |
+| **Geometry, Physics, and Eyes** | `spring.ts`, `scale.ts`, `stage.ts`, `perimeter.ts`, `eyes.ts`, `wallpaper.ts` | Persistent damped spring physics, global scale tiers (`100%`–`120%`), side dictation scale (`80%`/`90%`/`100%`), concave SVG ears, 5 expressive eye gestures, and adaptive contrast over HD wallpapers. |
+| **Hardware, Shortcuts, and SFX** | `shortcuts.ts`, `sfx.ts`, `plugins.ts`, `engine.test.ts` | Collision-free recorder for 6 global shortcuts (no `open_ring`), Glass Marimba synthesis mapped by category, and formatting utilities. |
 
-### Capa 3 — Interfaz Modular React (`src/components/` y `src/hooks/`)
-- **Escenario Principal (`src/App.tsx` + `src/hooks/`):** Orquesta el estado visual y compone 4 hooks de runtime (`useMediaRuntime`, `useDictationRuntime`, `useConnectionsRuntime`, `useWindowOverlay`) junto con `MiniNotch`, `CarouselChrome`, `GlowLayer`, `RimGlow`, `ConcurrentBubbles`, `Dock` (`Ask AI` monocromático en barra principal + popover `"Más" / "More"` de 7 módulos), `SideNotch` (`No molestar del Notch` + `Stay Awake`), `ClipboardStrip` (preservando capturas PNG de Cámara en sesión) y `AgentApprovalCard`. Inicia con el escritorio despejado (`settingsModalOpen = false`), monta `<input type="file" multiple>` persistente para `File Tray` y oculta `ControlStudioDeck` en escritorio nativo. `ActionRing` (`Ring.tsx`) fue retirado de la UI.
-- **Módulos del Notch (`src/components/modules/`):** `Home`, `Media` (`Music ↔ Lyrics ↔ Pill` automático por hover), `Audio`, `Camera` (selector `1:1 / 4:3 / 16:9` WYSIWYG + captura PNG real), `Tasks` (`Pomodoro`, `Water` SQLite `hydration_daily`, `File Tray`, `Todo/Notes`), `AskAi` (dictado inline), `Dev`.
-- **Configuración Modular Bajo Demanda (`src/SettingsWindowRoot.tsx` + `src/components/SettingsPanel.tsx` + `src/components/settings/`):** Primitivas compartidas en `ui.tsx` y **11 pestañas en 4 grupos** (**Sistema:** `GeneralTab`, `SecurityTab`; **Notch:** `TopTab`, `SideTab`, `AppearanceTab`, `EyesTab`; **Voz y Controles:** `AudioSfxTab`, `DictationTab`, `ShortcutsRingTab`; **Integraciones:** `ConnectionsTab`, `AboutTab`; `AudioDictationTab.tsx` eliminado). En Tauri, la ventana `settings` (`960×680`) se crea bajo demanda y se destruye al cerrarse.
-- **Conexiones de Producción (`src/components/settings/ConnectionsTab.tsx` + `connections/`):** 4 sub-pestañas de producción (**Bóveda IA**, **Puente Android**, **MCP y Agentes** y **Auditoría** vía `AuditSubTab.tsx`) con tabla de auditoría `table-fixed` compartida.
-- **Optimización de Carga, Renderizado y Ciclo de Vida:** Carga diferida (`React.lazy` + `Suspense` + `useEverOpened`) de `SettingsModal` y `ClipboardStrip`, hibernación diferida WebGL2 con snapshot 2D estático `204×34` en reposo silencioso, `manualChunks` en `vite.config.ts` (`vendor-react`, `vendor-motion`, `vendor-icons`), `React.memo` en capas calientes (sin acoplar `GlowLayer` a `useI18n()`), `ResizeObserver` y pausa bajo `document.hidden`.
+### Layer 3 — Modular React UI (`src/components/` and `src/hooks/`)
+- **Main Stage (`src/App.tsx` + `src/hooks/`):** Orchestrates visual state and composes 4 runtime hooks (`useMediaRuntime`, `useDictationRuntime`, `useConnectionsRuntime`, `useWindowOverlay`) along with `MiniNotch`, `CarouselChrome`, `GlowLayer`, `RimGlow`, `ConcurrentBubbles`, `Dock` (monochrome `Ask AI` in the main bar + `"More"` / `"Más"` popover of 7 modules), `SideNotch` (Notch Do Not Disturb + `Stay Awake`), `ClipboardStrip` (preserving Camera PNG captures in session), and `AgentApprovalCard`. Starts with an unobstructed desktop (`settingsModalOpen = false`), mounts a persistent `<input type="file" multiple>` for `File Tray`, and hides `ControlStudioDeck` on native desktop. `ActionRing` (`Ring.tsx`) was retired from the UI.
+- **Notch Modules (`src/components/modules/`):** `Home`, `Media` (automatic `Music ↔ Lyrics ↔ Pill` on hover), `Audio`, `Camera` (`1:1 / 4:3 / 16:9` WYSIWYG selector + real PNG capture), `Tasks` (`Pomodoro`, `Water` SQLite `hydration_daily`, `File Tray`, `Todo/Notes`), `AskAi` (inline dictation), `Dev`.
+- **On-Demand Modular Settings (`src/SettingsWindowRoot.tsx` + `src/components/SettingsPanel.tsx` + `src/components/settings/`):** Shared primitives in `ui.tsx` and **11 tabs in 4 groups** (**System:** `GeneralTab`, `SecurityTab`; **Notch:** `TopTab`, `SideTab`, `AppearanceTab`, `EyesTab`; **Voice & Controls:** `AudioSfxTab`, `DictationTab`, `ShortcutsRingTab`; **Integrations:** `ConnectionsTab`, `AboutTab`; `AudioDictationTab.tsx` removed). On Tauri, the `settings` window (`960×680`) is created on demand and destroyed on close.
+- **Production Connections (`src/components/settings/ConnectionsTab.tsx` + `connections/`):** 4 production sub-tabs (**AI Vault**, **Android Bridge**, **MCP & Agents**, and **Audit** via `AuditSubTab.tsx`) with a shared `table-fixed` audit table.
+- **Load, Rendering, and Lifecycle Optimization:** Lazy loading (`React.lazy` + `Suspense` + `useEverOpened`) for `SettingsModal` and `ClipboardStrip`, deferred WebGL2 hibernation with a static `204×34` 2D snapshot during silent idle, `manualChunks` in `vite.config.ts` (`vendor-react`, `vendor-motion`, `vendor-icons`), `React.memo` on hot layers (`GlowLayer` decoupled from `useI18n()`), `ResizeObserver`, and pause on `document.hidden`.
 
-### Servidor de Desarrollo (`vite.config.ts`)
-- Vite 8 puro en `http://127.0.0.1:3000` (`strictPort: true`, `import.meta.dirname`), lanzado automáticamente por `rust-windows/tauri.conf.json` (`beforeDevCommand: "npm run dev"`).
-- No existe proxy Node/Express: todo el dictado SMART (STT) y `Ask AI` se ejecutan en Rust (`ai_service.rs` + clave DPAPI).
+### Development Server (`vite.config.ts`)
+- Pure Vite 8 at `http://127.0.0.1:3000` (`strictPort: true`, `import.meta.dirname`), launched automatically by `rust-windows/tauri.conf.json` (`beforeDevCommand: "npm run dev"`).
+- No Node/Express proxy exists: all SMART dictation (STT) and `Ask AI` run in Rust (`ai_service.rs` + DPAPI key).
 
-### Runtime Nativo Windows (`/rust-windows`)
-- **`main.rs` y `desktop_window.rs`:** Host Tauri v2, icono de bandeja del sistema actualizado en vivo al idioma activo (`apply_tray_menu_language` / `GetUserDefaultUILanguage()`, sin opción de DevTools de depuración), permisos de media en WebView2 para orígenes locales confiables (`configure_webview2_media_permissions`), estilos Win32 `WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW`, `window_set_focusable` para `camera`/`ai`/`todo`/portapapeles, rastreador click-through a 60 Hz, listener de portapapeles y detección de `WTS_SESSION_LOCK`.
-- **`ipc/` (modularizado por dominio):** Comandos IPC tipados con envoltorio `IpcEnvelope<T>` (incluidos `water_get_today`, `water_add`, `water_reset`), validación de Windows Hello en `notch_patch_settings` al desactivar `vaultPolicy.requireWindowsHello` y ejecución no bloqueante (`run_blocking_ipc`).
-- **`storage.rs` y `vault.rs`:** Escritura atómica de `config.json` (`schemaVersion: 2`, retrocompatible con `ringConfig`/`open_ring` y con `language` sanitizado), base SQLite WAL (`luixiang.db`) con `hydration_daily` (poda > 90 días), `notifications`, IDs UUID canónicos, exclusión de portapapeles confidencial y bóveda DPAPI en Windows Credential Manager (`Zeroizing<String>`) + CredUI anclado + degradación segura sin Windows Hello.
-- **`android_bridge.rs`, `bridge_server/`, `bridge_tls.rs` y `bridge_mdns.rs`:** Transporte serializado como `usb_adb` / `wifi_wss` / `bluetooth_rfcomm` (con alias legados `usb_adb_loopback` / `wifi_lan_wss` / `bluetooth`), servidor HTTP/WebSocket Axum modular en `:8765`, transporte Bluetooth Classic RFCOMM SPP (`bt_rfcomm.rs` + SDP), validación anti-CSWSH, certificado TLS P-256 autofirmado con clave privada cifrada en DPAPI (`lan-bridge.key.dpapi`), TLS 1.3 (`tokio-rustls`) y anuncio mDNS (`_luixiang._tcp.local`).
-- **`mcp_server.rs`, `mcp_runtime/`, `mcp_client_config.rs` y `bin/luixiang_mcp.rs`:** Servidor Named Pipe modular protegido por DACL del SID de usuario, binario auxiliar `luixiang-mcp.exe` (`stdio` / `--hook-approve`), 13 permisos granulares (28 tools) e inyector atómico con respaldo `.bak` para 5 clientes.
-- **`hardware_audio/`, `media_service.rs` y `lyrics_client.rs`:** Mezclador WASAPI modular por aplicación, Stay Awake (`SetThreadExecutionState`), telemetría CPU/RAM, cliente persistente GSMTC Now Playing y letras sincronizadas vía HTTPS allowlist (`lrclib.net`).
-- **`ai_service.rs` y `hotkeys.rs`:** Cliente HTTPS nativo hacia Gemini (`Dictado SMART` y `Ask AI`) leyendo `luixiang/gemini_api` con `Zeroizing<String>` y header `x-goog-api-key`, redacción de claves `AIza...` (`redact_google_api_keys`) en errores HTTP, además de validación y registro `RegisterHotKey` sin colisiones.
-- **`tauri.conf.json` + `scripts/run-tauri.mjs`:** Configuración de empaquetado que genera instaladores **WiX MSI** (`es-ES` y `en-US`) y **NSIS** (`currentUser`, selector `Spanish` / `English`) incluyendo `luixiang.exe` y `luixiang-mcp.exe`.
+### Native Windows Runtime (`/rust-windows`)
+- **`main.rs` and `desktop_window.rs`:** Tauri v2 host, system tray icon updated live to the active language (`apply_tray_menu_language` / `GetUserDefaultUILanguage()`, no debug DevTools option), WebView2 media permissions restricted to trusted local origins (`configure_webview2_media_permissions`), Win32 `WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW` styles, `window_set_focusable` for `camera`/`ai`/`todo`/clipboard, 60 Hz click-through tracker, clipboard listener, and `WTS_SESSION_LOCK` detection.
+- **`ipc/` (modularized by domain):** Typed IPC commands with `IpcEnvelope<T>` (including `water_get_today`, `water_add`, `water_reset`), Windows Hello verification in `notch_patch_settings` when disabling `vaultPolicy.requireWindowsHello`, and non-blocking execution (`run_blocking_ipc`).
+- **`storage.rs` and `vault.rs`:** Atomic `config.json` writes (`schemaVersion: 2`, backward-compatible with `ringConfig`/`open_ring` and sanitized `language`), SQLite WAL database (`luixiang.db`) with `hydration_daily` (> 90-day pruning), `notifications`, canonical UUIDs, concealed clipboard exclusion, and DPAPI vault in Windows Credential Manager (`Zeroizing<String>`) + anchored CredUI + safe degradation without Windows Hello.
+- **`android_bridge.rs`, `bridge_server/`, `bridge_tls.rs`, and `bridge_mdns.rs`:** Transport serialized as `usb_adb` / `wifi_wss` / `bluetooth_rfcomm` (with legacy aliases `usb_adb_loopback` / `wifi_lan_wss` / `bluetooth`), modular Axum HTTP/WebSocket server on `:8765`, Bluetooth Classic RFCOMM SPP transport (`bt_rfcomm.rs` + SDP), anti-CSWSH validation, self-signed P-256 TLS certificate with DPAPI-encrypted private key (`lan-bridge.key.dpapi`), TLS 1.3 (`tokio-rustls`), and mDNS advertisement (`_luixiang._tcp.local`).
+- **`mcp_server.rs`, `mcp_runtime/`, `mcp_client_config.rs`, and `bin/luixiang_mcp.rs`:** Modular Named Pipe server protected by the user SID DACL, `luixiang-mcp.exe` helper binary (`stdio` / `--hook-approve`), 13 granular permissions (28 tools), and atomic config injector with `.bak` backup for 5 clients.
+- **`hardware_audio/`, `media_service.rs`, and `lyrics_client.rs`:** Modular per-app WASAPI mixer, Stay Awake (`SetThreadExecutionState`), CPU/RAM telemetry, persistent GSMTC Now Playing client, and synced lyrics via HTTPS allowlist (`lrclib.net`).
+- **`ai_service.rs` and `hotkeys.rs`:** Native HTTPS Gemini client (`SMART Dictation` and `Ask AI`) reading `luixiang/gemini_api` with `Zeroizing<String>` and `x-goog-api-key` header, `AIza...` key redaction (`redact_google_api_keys`) in HTTP errors, plus collision-free `RegisterHotKey` validation and registration.
+- **`tauri.conf.json` + `scripts/run-tauri.mjs`:** Packaging configuration producing **WiX MSI** (`es-ES` and `en-US`) and **NSIS** (`currentUser`, `Spanish` / `English` selector) installers bundling both `luixiang.exe` and `luixiang-mcp.exe`.
 
-Para el detalle interno de **DeskDeck Android** (`DeskViewModel`, aislamiento de recomposición Compose, Keystore y Canvas a 60 fps), consulta [`../app-android/docs/ARCHITECTURE.md`](../app-android/docs/ARCHITECTURE.md).
+For internal details of **DeskDeck Android** (`DeskViewModel`, Compose recomposition isolation, Keystore, and 60 fps Canvas), see [`../app-android/docs/ARCHITECTURE.md`](../app-android/docs/ARCHITECTURE.md).
 
 ---
 
-## 3. Flujo Unificado de Comandos y Aprobaciones
+## 3. Unified Command and Approval Flow
 
-Tanto una acción proveniente de **DeskDeck Android** como una invocación de un agente **MCP local** atraviesan la misma política en `command_bus.rs`:
+Actions originating from either **DeskDeck Android** or a **local MCP** agent pass through the same policy in `command_bus.rs`:
 
-1. **Validación de entrada y transporte:**
-   - Android: `validate_bridge_request` (host loopback/RFC-1918, sin `Origin`, sin token en query string, TLS 1.3 obligatorio en LAN y Bearer token comparado en tiempo constante).
-   - MCP: Named Pipe privado por `USER_SID`, inspección de cadena de procesos/firma (`is_script_runner_executable`) y verificación de que la herramienta esté activa en los 13 permisos.
-2. **Evaluación de sensibilidad:**
-   - Acciones críticas (`system_power`, `process_kill`, `delete_clear_items`, `capture_ocr`, `read_files_shelf`, `manage_plugins`, `run_quick_actions`) abren una tarjeta en el Notch con temporizador de **120 s**.
-   - Si el espejo Android está activo, se transmite simultáneamente `agent_prompt` a DeskDeck; el primer canal en responder gana la carrera de forma atómica y emite `agent_prompt_resolved` para cerrar el otro.
-   - Si Windows dispara `WTS_SESSION_LOCK`, toda aprobación pendiente se cancela al instante (`locked_out`).
-3. **Auditoría sin payloads:**
-   - Se registra en `connection_audit` únicamente `{ id, timestamp_utc_ms, channel, client_id, action_name, outcome }` con **0 bytes de argumentos o respuestas**.
+1. **Input and transport validation:**
+   - Android: `validate_bridge_request` (loopback/RFC-1918 host, no `Origin`, no query-string token, mandatory TLS 1.3 on LAN, and constant-time Bearer token comparison).
+   - MCP: per-`USER_SID` private Named Pipe, process-chain/signature inspection (`is_script_runner_executable`), and verification that the tool is enabled under the 13 permissions.
+2. **Sensitivity evaluation:**
+   - Critical actions (`system_power`, `process_kill`, `delete_clear_items`, `capture_ocr`, `read_files_shelf`, `manage_plugins`, `run_quick_actions`) open a card in the Notch with a **120 s** countdown.
+   - If Android mirroring is active, `agent_prompt` is broadcast simultaneously to DeskDeck; whichever channel replies first wins atomically and emits `agent_prompt_resolved` to close the other.
+   - When Windows raises `WTS_SESSION_LOCK`, every pending approval is cancelled immediately (`locked_out`).
+3. **Zero-payload auditing:**
+   - Only `{ id, timestamp_utc_ms, channel, client_id, action_name, outcome }` is recorded in `connection_audit` with **0 bytes of arguments or responses**.

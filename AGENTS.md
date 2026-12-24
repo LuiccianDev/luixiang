@@ -1,71 +1,71 @@
-# AGENTS.md — Guía de Ingeniería para Luixiang
+# AGENTS.md — Engineering Guide for Luixiang
 
-Contexto arquitectónico, decisiones clave e invariantes de **Luixiang** para razonar con precisión sobre cualquier cambio. Para reglas específicas del cliente Android, consulta [`app-android/AGENTS.md`](./app-android/AGENTS.md).
+Architectural context, key decisions, and invariants of **Luixiang** to reason accurately about any change. For Android-specific rules, see [`app-android/AGENTS.md`](./app-android/AGENTS.md).
 
 ---
 
-## 1. Modelo Mental del Sistema y Fronteras
+## 1. System Mental Model and Boundaries
 
-El repositorio une dos aplicaciones que comparten el contrato **DeskDeck Bridge v1.2**, manteniendo toolchains separados:
+The repository unifies two applications sharing the **DeskDeck Bridge v1.2** contract while maintaining separate toolchains:
 
 ```text
 src/ (React 19 + Vite 8)  ──IPC──▶  rust-windows/ (Tauri v2 + Win32)  ◀──Bridge v1.2──▶  app-android/ (Kotlin + Compose)
                                     luixiang.exe + luixiang-mcp.exe                      DeskDeckClient + HostMonitorService
 ```
 
-| Zona | Propósito | Frontera Clave |
+| Area | Purpose | Key Boundary |
 | :--- | :--- | :--- |
-| `src/config/` y `src/engine/` | Contratos, i18n (`src/i18n/`), motores puros y adaptador `nativeIpc.ts` | Lógica pura testeable en Vitest (`node` por defecto; `// @vitest-environment happy-dom` en módulos DOM) sin requerir `window.__TAURI__` real. |
-| `src/components/`, `src/hooks/` y `src/app/` | UI del Notch (7 vistas), Dock, 11 pestañas de Configuración (4 sub-pestañas en Conexiones), runtimes y persistencia | Consume motores e IPC; las pantallas pesadas (`SettingsModal`, `ClipboardStrip`) cargan con `React.lazy`. Tests automáticos `*.test.{ts,tsx}` en Vitest + `happy-dom` + React Testing Library (`src/test/setup.ts`). |
-| `vite.config.ts` | Servidor Vite 8 HMR (`127.0.0.1:3000`, `strictPort`) y build `dist/` | Alimenta `npm run dev:desktop` en Tauri v2 (`import.meta.dirname`, chunks `vendor-react`/`motion`/`icons`). |
-| `rust-windows/` | Host nativo Win32, persistencia, DPAPI, MCP y Bridge ([`rust-windows/README.md`](./rust-windows/README.md)) | Posee todo acceso a secretos, hardware (WASAPI/GSMTC/WMI), sockets y Named Pipes. |
-| `scripts/` | Runners multiplataforma `run-tauri.mjs` y `run-android.mjs` | Tauri CLI ejecuta `beforeDevCommand`/`beforeBuildCommand` desde la raíz; `run-android.mjs` autodetecta `%LOCALAPPDATA%\Android\Sdk` y `adb`. |
-| `docs/` | 7 guías transversales de arquitectura, seguridad, Firewall/conexión, IPC, BD, MCP y release | Fuente única por tema para evitar instrucciones duplicadas o contradictorias. |
+| `src/config/` and `src/engine/` | Contracts, i18n (`src/i18n/`), pure engines, and `nativeIpc.ts` adapter | Pure logic testable in Vitest (`node` by default; `// @vitest-environment happy-dom` for DOM modules) without requiring a real `window.__TAURI__`. |
+| `src/components/`, `src/hooks/`, and `src/app/` | Notch UI (7 views), Dock, 11 Settings tabs (4 sub-tabs in Connections), runtimes, and persistence | Consumes engines and IPC; heavy views (`SettingsModal`, `ClipboardStrip`) load via `React.lazy`. Automated `*.test.{ts,tsx}` tests in Vitest + `happy-dom` + React Testing Library (`src/test/setup.ts`). |
+| `vite.config.ts` | Vite 8 HMR server (`127.0.0.1:3000`, `strictPort`) and `dist/` build | Feeds `npm run dev:desktop` in Tauri v2 (`import.meta.dirname`, chunks `vendor-react`/`motion`/`icons`). |
+| `rust-windows/` | Native Win32 host, persistence, DPAPI, MCP, and Bridge ([`rust-windows/README.md`](./rust-windows/README.md)) | Owns all access to secrets, hardware (WASAPI/GSMTC/WMI), sockets, and Named Pipes. |
+| `scripts/` | Cross-platform runners `run-tauri.mjs` and `run-android.mjs` | Tauri CLI executes `beforeDevCommand`/`beforeBuildCommand` from the root; `run-android.mjs` auto-detects `%LOCALAPPDATA%\Android\Sdk` and `adb`. |
+| `docs/` | 7 cross-cutting guides covering architecture, security, Firewall/connection, IPC, DB, MCP, and release | Single source per topic to avoid duplicated or contradictory instructions. |
 
 ---
 
-## 2. Decisiones Arquitectónicas y Razonamiento
+## 2. Architectural Decisions and Rationale
 
-- **Por qué el overlay usa `WS_EX_NOACTIVATE` + hit-regions a 60 Hz (`desktop_window.rs`):** El Notch flota sobre juegos o editores; robar foco al pasar o pulsar controles multimedia rompería la escritura del usuario. Solo activa foco (`window_set_focusable`) en vistas con teclado explícito (`Ask AI`, `Todo`, `Face Camera` persistente, `Clipboard`) y coordina un puente de hover entre el Notch y el Dock flotante.
-- **Por qué no usar `window.alert`/`confirm`/`open` ni `<picture>`/`backdrop-blur` anidado:** Al operar como ventana transparente sin foco, los diálogos nativos del navegador bloquean la interactividad; en su lugar se usan paneles inline. Igualmente, apilar `backdrop-blur` dentro de `.notch-inner-clip` degrada composición DWM, y `shellStyle === 'notch'` omite bordes exteriores para fundirse con el bisel superior.
-- **Por qué la ventana `settings` (`960×680`) se crea bajo demanda y WebGL hiberna:** Mantener un segundo WebView2 vivo o un contexto WebGL2 activo en reposo silencioso consume RAM/GPU de forma constante. Por eso la ventana `settings` se destruye al cerrar (sincronizando vía `settingsBridge.ts`), `LivingGlowLayer` renderiza en FBO a 1/4 de resolución (3 planos/px sin `pow()`, sin suscribirse a `useI18n()`) e hiberna tras 10–15 s a un snapshot 2D (`204×34`).
-- **Por qué `luixiang-mcp` no va en `externalBin` (`rust-windows/tauri.conf.json`):** `Cargo.toml` ya declara ambos `[[bin]]` (`luixiang` y `luixiang-mcp`), por lo que Tauri v2 los empaqueta juntos automáticamente; añadirlo a `externalBin` provoca colisión `ICE30` en WiX (`light.exe`).
-- **Por qué `ConnectionsTab.tsx` expone exactamente 4 sub-pestañas y `Ring.tsx` está retirado:** La producción mantiene únicamente *Bóveda IA*, *Puente Android*, *MCP y Agentes* y *Auditoría* (sin simuladores `Sandbox`), mientras `storage.rs` conserva deserialización retrocompatible de campos legados (`ringConfig`, `open_ring`) para no invalidar `config.json` existentes.
-
----
-
-## 3. Invariantes de Seguridad (Zero-Secrets y Mínimo Privilegio)
-
-Toda modificación de seguridad debe alinearse con [`docs/SECURITY_AND_VAULT.md`](./docs/SECURITY_AND_VAULT.md):
-
-1. **Los secretos permanecen fuera del WebView y fuera del frontend:** Las claves API y tokens nunca se ingresan en React ni se persisten en `localStorage` o `config.json`. En escritorio nativo se capturan vía `CredUI` en DPAPI (`luixiang/gemini_api`, `luixiang/deskdeck_bridge_token`), se leen en Rust con `Zeroizing<String>` (enviando Gemini solo por header `x-goog-api-key` y redactando `AIza...` en errores) y se protegen con **Windows Hello fail-closed** (incluso al intentar desactivar `vaultPolicy.requireWindowsHello`).
-2. **El Puente Android y el Servidor MCP arrancan apagados (`enabled = false`):**
-   - **Puente (`rust-windows/src/bridge_server/`):** Solo acepta loopback en USB (`127.0.0.1:8765`), exige TLS 1.3 + pinning `SHA-256` en Wi-Fi LAN (regla de Firewall restringida al perfil `Private`), exige primer frame `auth` en Bluetooth RFCOMM (`bt_rfcomm.rs`) y rechaza todo header `Origin` (anti-CSWSH) o `?token=` en URL.
-   - **MCP (`mcp_runtime/`):** Opera exclusivamente sobre `stdio` (`luixiang-mcp.exe`) y Named Pipe privado con DACL del `USER_SID`, 13 permisos en `OFF` por defecto (`delete_clear_items` exige al menos 1 permiso de lectura), verificación Authenticode / advertencia de *script runners* y puerta de aprobación `120 s` cancelada por `WTS_SESSION_LOCK`.
-3. **Privacidad de datos:** Se excluyen del portapapeles los formatos de gestores de contraseñas (`CONCEALED_CLIPBOARD_FORMATS`), se validan rutas locales/URLs (`classify_and_validate_open_target`) y `connection_audit` registra **0 bytes** de payload.
+- **Why the overlay uses `WS_EX_NOACTIVATE` + 60 Hz hit-regions (`desktop_window.rs`):** The Notch floats above games and editors; stealing focus on hover or media control clicks would interrupt user typing. It only enables focus (`window_set_focusable`) in explicit keyboard views (`Ask AI`, `Todo`, persistent `Face Camera`, `Clipboard`) and coordinates a hover bridge between the Notch and the floating Dock.
+- **Why not use `window.alert`/`confirm`/`open` or nested `<picture>`/`backdrop-blur`:** Running as a transparent non-focusable window, native browser dialogs block interactivity; inline panels are used instead. Likewise, stacking `backdrop-blur` inside `.notch-inner-clip` degrades DWM composition, and `shellStyle === 'notch'` omits outer borders to merge seamlessly with the top bezel.
+- **Why the `settings` window (`960×680`) is created on demand and WebGL hibernates:** Keeping a second live WebView2 or an active WebGL2 context during silent idle consumes constant RAM/GPU. Therefore the `settings` window is destroyed on close (syncing via `settingsBridge.ts`), `LivingGlowLayer` renders in a 1/4-resolution FBO (3 planes/px without `pow()`, without subscribing to `useI18n()`), and hibernates after 10–15 s to a 2D snapshot (`204×34`).
+- **Why `luixiang-mcp` is not in `externalBin` (`rust-windows/tauri.conf.json`):** `Cargo.toml` already declares both `[[bin]]` targets (`luixiang` and `luixiang-mcp`), so Tauri v2 bundles them together automatically; adding it to `externalBin` causes a WiX `ICE30` collision (`light.exe`).
+- **Why `ConnectionsTab.tsx` exposes exactly 4 sub-tabs and `Ring.tsx` is retired:** Production maintains only *AI Vault*, *Android Bridge*, *MCP & Agents*, and *Activity/Audit* (no `Sandbox` simulators), while `storage.rs` retains backward-compatible deserialization of legacy fields (`ringConfig`, `open_ring`) to avoid invalidating existing `config.json` files.
 
 ---
 
-## 4. Verificación y Diseño
+## 3. Security Invariants (Zero-Secrets and Least Privilege)
 
-- **UI Web/Escritorio:** Seguir [`DESIGN.md`](./DESIGN.md), Tailwind CSS v4 (`src/index.css`), accesibilidad semántica (`focus-visible`, `aria-label`, `prefers-reduced-motion`) y cambios quirúrgicos sin refactorizar código no relacionado.
-- **Puerta de calidad antes de cerrar cambios:**
+All security modifications must align with [`docs/SECURITY_AND_VAULT.md`](./docs/SECURITY_AND_VAULT.md):
+
+1. **Secrets stay outside the WebView and outside the frontend:** API keys and tokens are never entered in React or persisted in `localStorage` or `config.json`. On native desktop they are captured via `CredUI` into DPAPI (`luixiang/gemini_api`, `luixiang/deskdeck_bridge_token`), read in Rust with `Zeroizing<String>` (sending Gemini only via the `x-goog-api-key` header and redacting `AIza...` in errors), and protected by **fail-closed Windows Hello** (even when attempting to disable `vaultPolicy.requireWindowsHello`).
+2. **Android Bridge and MCP Server start disabled (`enabled = false`):**
+   - **Bridge (`rust-windows/src/bridge_server/`):** Accepts only loopback over USB (`127.0.0.1:8765`), requires TLS 1.3 + `SHA-256` pinning over Wi-Fi LAN (Firewall rule restricted to the `Private` profile), requires a first-frame `auth` message over Bluetooth RFCOMM (`bt_rfcomm.rs`), and rejects every `Origin` header (anti-CSWSH) or `?token=` query parameter.
+   - **MCP (`mcp_runtime/`):** Operates exclusively over `stdio` (`luixiang-mcp.exe`) and a private Named Pipe with a `USER_SID` DACL, 13 permissions set to `OFF` by default (`delete_clear_items` requires at least 1 read permission), Authenticode verification / *script runner* warnings, and a `120 s` approval gate cancelled by `WTS_SESSION_LOCK`.
+3. **Data privacy:** Password manager clipboard formats are excluded (`CONCEALED_CLIPBOARD_FORMATS`), local paths/URLs are validated (`classify_and_validate_open_target`), and `connection_audit` records **0 bytes** of payload.
+
+---
+
+## 4. Verification and Design
+
+- **Web/Desktop UI:** Follow [`DESIGN.md`](./DESIGN.md), Tailwind CSS v4 (`src/index.css`), semantic accessibility (`focus-visible`, `aria-label`, `prefers-reduced-motion`), and surgical edits without refactoring unrelated code.
+- **Quality gate before closing changes:**
 
 ```powershell
-# Frontend TypeScript (Vitest: node + happy-dom, descubrimiento automático src/**/*.test.{ts,tsx})
+# Frontend TypeScript (Vitest: node + happy-dom, auto-discovery src/**/*.test.{ts,tsx})
 npm run lint
 npx tsc --noEmit --noUnusedLocals --noUnusedParameters
 npm run test
 npm run test:coverage
 npm run build
 
-# Host Nativo Rust (lib + luixiang_mcp)
+# Native Rust host (lib + luixiang_mcp)
 npm run rust:check
 npm run rust:test
 
-# Si se modifica app-android/ (tests JVM/Robolectric)
+# If app-android/ is modified (JVM/Robolectric tests)
 npm run android:test
 ```
 
-- **Firewall durante pruebas LAN (`npm run dev:desktop`):** Los binarios en `rust-windows\target\debug\` sin firmar pueden generar reglas `Action = Block` en Windows Defender Firewall si se cancela el aviso. Consulta [`docs/ANDROID_CONNECTION_GUIDE.md`](./docs/ANDROID_CONNECTION_GUIDE.md) para depurar reglas y limpiarlas al pasar a MSI/NSIS.
-- **Archify:** Uso estrictamente bajo demanda explícita del usuario; salida en `docs/archify/`.
+- **Firewall during LAN testing (`npm run dev:desktop`):** Unsigned binaries in `rust-windows\target\debug\` can generate `Action = Block` rules in Windows Defender Firewall if the prompt is dismissed. See [`docs/ANDROID_CONNECTION_GUIDE.md`](./docs/ANDROID_CONNECTION_GUIDE.md) to debug rules and clean them up when moving to MSI/NSIS.
+- **Archify:** Strictly on-demand upon explicit user request; output goes to `docs/archify/`.

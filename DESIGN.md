@@ -1,167 +1,167 @@
 # DESIGN.md — Luixiang Desktop Notch Studio
 
-Sistema de diseño oficial de **Luixiang Desktop Notch Studio** (**v0.1.0**). Define la constitución visual, identidad de marca, tokens de color, escala tipográfica, geometría concéntrica de carcasas, componentes de producción, física de movimiento y disciplina de interfaz tanto para el estudio web (React 19 + Tailwind v4 + WebGL) como para el runtime nativo de Windows (`/rust-windows` · DirectComposition + Direct2D + `wgpu`).
+Official design system for **Luixiang Desktop Notch Studio** (**v0.1.0**). Defines the visual constitution, brand identity, color tokens, typographic scale, concentric shell geometry, production components, motion physics, and interface discipline for both the web studio (React 19 + Tailwind v4 + WebGL) and the native Windows runtime (`/rust-windows` · DirectComposition + Direct2D + `wgpu`).
 
 ---
 
-## 1. Filosofía Estética y Orden de Prioridad
+## 1. Aesthetic Philosophy and Priority Order
 
-Cuando dos decisiones de interfaz compiten, se resuelven siempre en este orden estricto:
+When two interface decisions compete, they are always resolved in this strict order:
 
-1. **Función real:** Todo control visible ejecuta una acción o transición real; nunca botones decorativos, simuladores de pruebas expuestos en producción, contadores inventados ni cajas vacías.
-2. **Legibilidad y accesibilidad:** Contraste WCAG AA (`≥ 4.5:1` texto normal, `≥ 3:1` texto grande y elementos gráficos), foco visible (`focus-visible:outline-2 focus-visible:outline-white/60`) y respeto absoluto a `prefers-reduced-motion`.
-3. **Integridad geométrica:** Contención interior estricta dentro del notch (`overflow: clip`), cero sangrado WebGL fuera de esquinas y controles de una sola línea (`whitespace-nowrap shrink-0`).
-4. **Matemática espacial y concentricidad:** El padding exterior del contenedor es siempre mayor o igual que el espacio entre hijos, y todo radio interior obedece `r_inner = r_outer - inset`.
-5. **Restricción visual OLED:** Superficies sobrias, escritorio despejado al arrancar (`settingsModalOpen = false`), silencio visual en reposo y luz concentrada únicamente donde comunica actividad o estado.
+1. **Real function:** Every visible control executes a real action or transition; never decorative buttons, test simulators exposed in production, invented counters, or empty boxes.
+2. **Legibility and accessibility:** WCAG AA contrast (`≥ 4.5:1` normal text, `≥ 3:1` large text and graphical elements), visible focus (`focus-visible:outline-2 focus-visible:outline-white/60`), and strict adherence to `prefers-reduced-motion`.
+3. **Geometric integrity:** Strict inner containment within the notch (`overflow: clip`), zero WebGL bleed outside corners, and single-line controls (`whitespace-nowrap shrink-0`).
+4. **Spatial math and concentricity:** Outer container padding is always greater than or equal to the spacing between children, and every inner radius obeys `r_inner = r_outer - inset`.
+5. **OLED visual restraint:** Sober surfaces, uncluttered desktop on startup (`settingsModalOpen = false`), visual silence at rest, and light concentrated strictly where it communicates activity or state.
 
-### 1.1 Identidad de Marca (`Luixiang`)
+### 1.1 Brand Identity (`Luixiang`)
 
-- **Icono oficial:** Retrato editorial cuadrado redondeado (`public/assets/luixiang-icon.png` y `docs/assets/luixiang-logo-editorial.png`), empaquetado como icono de aplicación en Windows/Tauri (`rust-windows/icons/`) y Android (`app-android/app/src/main/res/mipmap-*/` y `drawable-nodpi/ic_launcher_luixiang_fg.png`, incluido el Splash Screen API 31+).
-- **Renderizado en UI (`src/components/settings/BrandLogo.tsx`):** `PrismaticFoxLogo` (nombre conservado por compatibilidad con `SettingsPanel.tsx` y `AboutTab.tsx`) renderiza `/assets/luixiang-icon.png` con `rounded-[22%] object-cover`.
+- **Official icon:** Rounded-square editorial portrait (`public/assets/luixiang-icon.png` and `docs/assets/luixiang-logo-editorial.png`), packaged as the application icon on Windows/Tauri (`rust-windows/icons/`) and Android (`app-android/app/src/main/res/mipmap-*/` and `drawable-nodpi/ic_launcher_luixiang_fg.png`, including Splash Screen API 31+).
+- **UI rendering (`src/components/settings/BrandLogo.tsx`):** `PrismaticFoxLogo` (name retained for compatibility with `SettingsPanel.tsx` and `AboutTab.tsx`) renders `/assets/luixiang-icon.png` with `rounded-[22%] object-cover`.
 
 ---
 
-## 2. Sistema de Temas y Tokens de Color (`src/index.css`)
+## 2. Theme System and Color Tokens (`src/index.css`)
 
-Distribución **60-30-10**:
-- **60% lienzo neutral profundo** (escritorio `#111319` o carcasa OLED `#000000`).
-- **30% superficies estructurales y texto secundario** (bordes hairline `6%–11%` blanco, texto `#9498A3`).
-- **10% acento funcional** (controles activos blanco puro `#FFFFFF` o estado semántico estrictamente acompañado de etiqueta de texto).
+**60-30-10** distribution:
+- **60% deep neutral canvas** (desktop `#111319` or OLED shell `#000000`).
+- **30% structural surfaces and secondary text** (hairline borders `6%–11%` white, text `#9498A3`).
+- **10% functional accent** (pure white `#FFFFFF` active controls or semantic status strictly paired with a text label).
 
-### 2.1 Tema `oled` (Negro Puro — Predeterminado)
+### 2.1 `oled` Theme (Pure Black — Default)
 
-| Token CSS | Valor | Uso |
+| CSS Token | Value | Usage |
 | :--- | :--- | :--- |
-| `--desktop-dark` | `#111319` | Lienzo de escritorio en escenario oscuro |
-| `--desktop-light` | `#E2E7F0` | Lienzo de escritorio en escenario claro |
-| `--notch-bg` | `#000000` | Superficie principal de la carcasa OLED |
-| `--notch-ear` | `#000000` | Orejas cóncavas superiores en modo Notch anclado |
-| `--notch-border` | `rgba(255, 255, 255, 0.11)` | Hairline perimetral (exclusivo de Isla Flotante) |
-| `--text-1` | `#FFFFFF` | Títulos, valores activos y controles primarios |
-| `--text-2` | `#9498A3` | Descripciones y etiquetas secundarias |
-| `--text-3` | `#646976` | Metadatos de baja jerarquía y separadores |
-| `--pill-bg` | `rgba(255, 255, 255, 0.085)` | Superficie de tarjetas internas y controles segmentados |
-| `--pill-hover` | `rgba(255, 255, 255, 0.16)` | Hover de controles interactivos dentro del notch |
-| `--row-hover` | `rgba(255, 255, 255, 0.055)` | Resaltado sutil de filas densas |
-| `--track-bg` | `rgba(255, 255, 255, 0.14)` | Carriles de barras de progreso y sliders |
-| `--accent-solid` | `#818CF8` | Acento técnico para cursor IA y alertas |
-| `--accent-pos` | `#34D399` | Estado nominal / conectado / completado |
-| `--accent-water` | `#38BDF8` | Hidratación / acento frío |
+| `--desktop-dark` | `#111319` | Desktop canvas in dark stage |
+| `--desktop-light` | `#E2E7F0` | Desktop canvas in light stage |
+| `--notch-bg` | `#000000` | Primary OLED shell surface |
+| `--notch-ear` | `#000000` | Top concave ears in docked Notch mode |
+| `--notch-border` | `rgba(255, 255, 255, 0.11)` | Perimeter hairline (Floating Island only) |
+| `--text-1` | `#FFFFFF` | Headings, active values, and primary controls |
+| `--text-2` | `#9498A3` | Descriptions and secondary labels |
+| `--text-3` | `#646976` | Low-hierarchy metadata and separators |
+| `--pill-bg` | `rgba(255, 255, 255, 0.085)` | Inner card surface and segmented controls |
+| `--pill-hover` | `rgba(255, 255, 255, 0.16)` | Hover state for interactive controls inside the notch |
+| `--row-hover` | `rgba(255, 255, 255, 0.055)` | Subtle highlight for dense rows |
+| `--track-bg` | `rgba(255, 255, 255, 0.14)` | Progress bar and slider tracks |
+| `--accent-solid` | `#818CF8` | Technical accent for AI cursor and alerts |
+| `--accent-pos` | `#34D399` | Nominal / connected / completed state |
+| `--accent-water` | `#38BDF8` | Hydration / cool accent |
 
-### 2.2 Tema `liquid_glass` (Una Sola Capa — Regla Anti-Apilamiento)
+### 2.2 `liquid_glass` Theme (Single Layer — Anti-Stacking Rule)
 
-| Token CSS | Valor base | Regla de implementación |
+| CSS Token | Base Value | Implementation Rule |
 | :--- | :--- | :--- |
-| `--notch-bg` | `rgba(14, 14, 18, 0.62)` | Ajustado dinámicamente por luminancia del fondo HD (`wallpaper.ts`) |
-| `--notch-blur` | `22px` | Aplicado **únicamente** en la carcasa exterior |
-| `--notch-sat` | `145%` | Saturación óptica del vidrio exterior |
-| `--pill-bg` | `rgba(24, 24, 30, 0.72)` | Superficie opaca/semiopaca interna **sin** `backdrop-filter` apilado |
+| `--notch-bg` | `rgba(14, 14, 18, 0.62)` | Dynamically adjusted by HD wallpaper luminance (`wallpaper.ts`) |
+| `--notch-blur` | `22px` | Applied **only** to the outer shell |
+| `--notch-sat` | `145%` | Optical saturation of the outer glass |
+| `--pill-bg` | `rgba(24, 24, 30, 0.72)` | Inner opaque/semi-opaque surface **without** stacked `backdrop-filter` |
 
-> **Regla obligatoria de vidrio monocapa:** Ninguna tarjeta interna dentro de `.notch-inner-clip` puede aplicar `backdrop-blur` adicional (`src/index.css` fuerza `backdrop-filter: none` en hijos internos). Esto evita pérdida de contraste y caídas de FPS en DirectComposition / WebGL.
+> **Mandatory single-layer glass rule:** No inner card inside `.notch-inner-clip` may apply an additional `backdrop-blur` (`src/index.css` enforces `backdrop-filter: none` on inner children). This prevents contrast loss and FPS drops in DirectComposition / WebGL.
 
-### 2.3 Colores Semánticos (Nunca Solo por Tono)
+### 2.3 Semantic Colors (Never by Hue Alone)
 
-Todo estado crítico combina icono o etiqueta textual explícita con uno de tres tonos semánticos:
-- **Nominal / Activo / Vinculado:** `#34D399` (`text-emerald-400`)
-- **Advertencia / Pendiente / Script Runner:** `#FBBF24` / `#D97706` (`text-amber-400`)
-- **Error / Revocado / Crítico:** `#F87171` / `#DC2626` (`text-red-400`)
+Every critical state pairs an explicit icon or text label with one of three semantic hues:
+- **Nominal / Active / Paired:** `#34D399` (`text-emerald-400`)
+- **Warning / Pending / Script Runner:** `#FBBF24` / `#D97706` (`text-amber-400`)
+- **Error / Revoked / Critical:** `#F87171` / `#DC2626` (`text-red-400`)
 
 ---
 
-## 3. Tipografía y Jerarquía
+## 3. Typography and Hierarchy
 
-Regla **2 + 1** (una familia UI geométrica y una monospace técnica):
+**2 + 1** rule (one geometric UI family and one technical monospace):
 
-| Rol | Familia (`src/index.css`) | Tamaños y pesos | Reglas |
+| Role | Family (`src/index.css`) | Sizes and Weights | Rules |
 | :--- | :--- | :--- | :--- |
-| **Interfaz y encabezados** | `Plus Jakarta Sans`, fallback nativo `Segoe UI Variable` | Títulos panel: `17px` SemiBold (`-0.015em`) · Secciones: `14.5px` SemiBold (`-0.012em`) · Filas: `13.5px` Medium · Cuerpo/ayuda: `12px` Regular (`leading-[1.6]`, `max-w-[58ch]–62ch`) | Sin abusar de mayúsculas; solo títulos de grupo en sidebar a `10px` (`tracking-[0.06em]`) |
-| **Datos, atajos, FPS, IPC** | `JetBrains Mono` (`.font-mono-tech`) | `10px`–`12.5px` Medium/SemiBold | Siempre con `font-variant-numeric: tabular-nums` para evitar saltos horizontales |
+| **UI and headings** | `Plus Jakarta Sans`, native fallback `Segoe UI Variable` | Panel titles: `17px` SemiBold (`-0.015em`) · Sections: `14.5px` SemiBold (`-0.012em`) · Rows: `13.5px` Medium · Body/help: `12px` Regular (`leading-[1.6]`, `max-w-[58ch]–62ch`) | Avoid overusing uppercase; only sidebar group titles at `10px` (`tracking-[0.06em]`) |
+| **Data, shortcuts, FPS, IPC** | `JetBrains Mono` (`.font-mono-tech`) | `10px`–`12.5px` Medium/SemiBold | Always use `font-variant-numeric: tabular-nums` to prevent horizontal jitter |
 
 ---
 
-## 4. Geometría de Carcasas, Concentricidad y Escala
+## 4. Shell Geometry, Concentricity, and Scale
 
-### 4.1 Modos de Carcasa Superior (`src/engine/scale.ts`, `rust-windows/src/shell_metrics.rs`)
+### 4.1 Top Shell Modes (`src/engine/scale.ts`, `rust-windows/src/shell_metrics.rs`)
 
-| Parámetro | Modo `Notch` (Anclado) | Modo `Floating Island` |
+| Parameter | `Notch` Mode (Docked) | `Floating Island` Mode |
 | :--- | :--- | :--- |
-| **Margen superior** | `0 DIP` pegado al borde superior del monitor | `10 DIP` despegado del borde superior |
-| **Borde perimetral exterior** | **Prohibido (`false`)** — nunca dibuja línea exterior, incluso sobre fondos claros | Hairline sutil (`rgba(255,255,255,0.11)`–`0.16`) |
-| **Tamaño compacto (reposo)** | `144×30 DIP` (ojos) / `200×36 DIP` (media) | `144×30 DIP` / `200×36 DIP` con `r = 18 DIP` |
-| **Radio exterior expandido** | `0` arriba (+ orejas cóncavas `20 DIP`) y `30–40 DIP` abajo | `30–34 DIP` continuo en las 4 esquinas |
-| **Radio interno de tarjetas** | `r_outer - inset` (`16–24 DIP`) | `r_outer - 14` (`16–20 DIP`) |
-| **Niveles de escala multimonitor** | 5 niveles: `100%`, `105%`, `110%`, `115%`, `120%` | 5 niveles: `100%`, `105%`, `110%`, `115%`, `120%` |
-| **Burbujas concurrentes** | `36×36 DIP` OLED a izquierda/derecha del notch | `36×36 DIP` OLED a izquierda/derecha |
+| **Top margin** | `0 DIP` flush with the top edge of the monitor | `10 DIP` detached from the top edge |
+| **Outer perimeter border** | **Forbidden (`false`)** — never draws an outer line, even on light backgrounds | Subtle hairline (`rgba(255,255,255,0.11)`–`0.16`) |
+| **Compact size (idle)** | `144×30 DIP` (eyes) / `200×36 DIP` (media) | `144×30 DIP` / `200×36 DIP` with `r = 18 DIP` |
+| **Expanded outer radius** | `0` top (+ `20 DIP` concave ears) and `30–40 DIP` bottom | Continuous `30–34 DIP` on all 4 corners |
+| **Inner card radius** | `r_outer - inset` (`16–24 DIP`) | `r_outer - 14` (`16–20 DIP`) |
+| **Multi-monitor scale levels** | 5 levels: `100%`, `105%`, `110%`, `115%`, `120%` | 5 levels: `100%`, `105%`, `110%`, `115%`, `120%` |
+| **Concurrent bubbles** | `36×36 DIP` OLED to the left/right of the notch | `36×36 DIP` OLED to the left/right of the notch |
 
-### 4.2 Dock Flotante Inferior y Puente de Hit-Testing (`src/components/Dock.tsx`)
+### 4.2 Bottom Floating Dock and Hit-Testing Bridge (`src/components/Dock.tsx`)
 
-- Separación visual debajo del notch expandido: `10 DIP` (`pt-2.5` cuando está en modo flotante).
-- Altura de cápsula del Dock: `40 DIP`, ancho compacto centrado.
-- **Barra principal y popover `"Más" / "More"`:** Incluye `Home`, `File Tray`, `Más` (`More`), `Ask AI` (monocromático sobrio con indicador propio) y `Portapapeles`. El popover secundario organiza 7 módulos en grilla simétrica de 2 columnas (`Face Camera`, `Música`, `Audio`, `Pomodoro`, `System Stats`, `Todo`, `Agua` en `col-span-2`) más el botón `Configuración`.
-- **Regla anti-colapso:** El hueco vertical de `10 DIP` entre el notch superior y el Dock Flotante incorpora un puente invisible interactivo (sin bloquear el resto del escritorio a los lados) y retardo de gracia al salir con el puntero, evitando que el notch se cierre al desplazar el cursor hacia los botones del Dock.
+- Visual gap below the expanded notch: `10 DIP` (`pt-2.5` when floating).
+- Dock capsule height: `40 DIP`, centered compact width.
+- **Primary bar and `"Más" / "More"` popover:** Includes `Home`, `File Tray`, `Más` (`More`), `Ask AI` (sober monochrome with its own indicator), and `Clipboard`. The secondary popover arranges 7 modules in a symmetric 2-column grid (`Face Camera`, `Music`, `Audio`, `Pomodoro`, `System Stats`, `Todo`, `Water` spanning `col-span-2`) plus the `Settings` button.
+- **Anti-collapse rule:** The `10 DIP` vertical gap between the top notch and the Floating Dock includes an invisible interactive bridge (without blocking the rest of the desktop to the sides) and a grace delay on pointer leave, preventing the notch from collapsing as the cursor moves to Dock buttons.
 
-### 4.3 Notch Lateral y Tarjeta de Aprobación de Agentes
+### 4.3 Side Notch and Agent Approval Card
 
-- **Notch Lateral (`SideNotch.tsx`):** Anclaje izquierdo o derecho para HUD vertical de volumen/brillo (16 segmentos), toggles reales en nativo de **No molestar del Notch** (`Bell` con tinte ámbar discreto) + **Stay Awake** (`Coffee`), y píldora de dictado escalable (`80%`, `90%`, `100%`) con captura aislada del Notch superior.
-- **Face Camera WYSIWYG (`Camera.tsx`, `src/engine/cameraFrame.ts`):** Selector limpio `1:1`, `4:3` y `16:9` con recorte centrado libre de barras negras simétricas del driver y captura real PNG al portapapeles (`ClipboardItem` `image/png` con descarga `.png` de respaldo).
-- **Tarjeta de Aprobación de Agentes (`AgentApprovalCard.tsx`):** Vista interactiva dentro del Notch superior para solicitudes de permisos MCP/hooks y decisiones multi-opción:
-  - **Cabecera:** Icono semántico (`ShieldCheck` esmeralda para binario firmado con Authenticode vs. `AlertTriangle` ámbar para *script runners* como `node.exe` / `python.exe`), nombre del cliente + título truncable, etiqueta de espejo **DeskDeck** cuando está activo, contador regresivo `tabular-nums` de `120 s` (cambia a ámbar con `≤ 30 s`) y controles compactos de bloqueo de sesión y rechazo.
-  - **Cuerpo:** Descripción en máximo 2 líneas (`line-clamp-2`) y bloque monospace hairline opcional para vista previa del comando.
-  - **Acciones:** En modo permiso: `Denegar` (tinte rojo sutil a la izquierda), `Permitir siempre` (hairline neutro) y `Permitir` (botón primario blanco puro `#FFFFFF` con texto negro). En modo selección (*choice*): grilla uniforme de 3 columnas con la primera opción destacada como acción primaria.
-
----
-
-## 5. Ventana de Configuración (`SettingsModal.tsx` y `src/components/settings/`)
-
-- **Inicio limpio:** `SettingsModal` arranca cerrado (`settingsModalOpen = false`) y se carga de forma diferida (`React.lazy` + `Suspense` con enganche de primera apertura para preservar su animación de salida en `AnimatePresence`).
-- **Dimensiones del contenedor:** En modal web `max-w-[940px]`, altura `min(680px, 90vh)`, `rounded-[22px]`; en escritorio nativo Tauri v2 ventana standalone `960×680`, fondo base `#06070A`, sombra única de elevación `0 32px 90px rgba(0,0,0,0.72)`.
-- **Sidebar izquierdo:** `238px` en escritorio (`sm:w-[238px]`), `#07080C/88`, `border-r border-white/[0.07]`, organizado en **4 grupos** y **11 pestañas** bilingües (`EN`/`ES`):
-  - **Sistema / System:** `General`, `Seguridad` (`Security`)
-  - **Notch:** `Notch Superior` (`Top Notch`), `Notch Lateral` (`Side Notch`), `Apariencia y Luz` (`Appearance & Glow`), `Ojos y Gestos` (`Eyes & Gestures`)
-  - **Voz y Controles / Voice & Controls:** `Audio y SFX` (`Audio & SFX`), `Dictado` (`Dictation`), `Atajos` (`Shortcuts`)
-  - **Integraciones / Integrations:** `Conexiones` (`Connections`), `Acerca de` (`About`)
-- **Primitivas obligatorias (`src/components/settings/ui.tsx`):**
-  - `SectionGroup`: Encabezado con borde inferior `border-white/[0.08]`, subtítulo limitado a `62ch`, acción opcional derecha y filas separadas con `divide-y divide-white/[0.06]`.
-  - `SettingRow`: Altura mínima `76px`, espaciado vertical `py-5`, título + descripción a la izquierda y control a la derecha.
-  - `ToggleSwitch`: `36×20px`, blanco puro activo con perilla negra, `role="switch"` y `aria-checked`.
-  - `SegmentedControl`: `30px` de alto, `rounded-[9px]`, fondo `white/[0.06]`, opción activa `bg-white text-black` siempre en una sola línea.
-  - `SliderRow`: Carril fino de `3px` (`.studio-range`) + lectura numérica tabular de ancho fijo (`w-12`).
-- **Conexiones minimalistas de producción (`ConnectionsTab.tsx` + `connections/`):**
-  - Exactamente **4 sub-pestañas** en control segmentado limpio: **Bóveda IA** (`AI Vault`), **Android Bridge**, **MCP y Agentes** (`MCP & Agents`) y **Actividad** (`Activity`, auditoría sin payloads `0 B`) — prohibido reintroducir pestañas *Sandbox* o simuladores en producción.
-  - **Tabla de auditoría sin payloads (`0 B`):** Usa `table-fixed` con anchos explícitos de columna (`Hora`, `Canal`, `Cliente`, `Acción`, `Resultado`) y truncado seguro (`truncate`) para evitar cualquier solapamiento de texto o desbordamiento horizontal.
-- **Vistas previas fieles al escritorio real:**
-  - **Ojos y Gestos (`EyesTab.tsx` + `EyesPreviewWebGLAura.tsx`):** Renderiza el fondo de escritorio activo real (`top center / cover`), scrim oscuro inferior (`from-black/90 via-black/58 to-transparent`), silueta OLED de Notch (con orejas cóncavas) o Isla Flotante y el aura fluida WebGL reactiva en vivo detrás de `<ExpressiveNotchEyes />`.
-  - **Audio y SFX (`AudioSfxTab.tsx`) y Dictado (`DictationTab.tsx`):** Separan limpiamente el selector de micrófono, los filtros DSP (`AGC`/`NS`/`AEC`), la calibración ambiental de 2 s y los SFX Glass Marimba en `AudioSfxTab.tsx`, dejando en `DictationTab.tsx` el modo Gemini SMART, estilo visual (`Dictation Pill`, `Dictation Card`, `Notch Lateral`), escala lateral y scratchpad.
+- **Side Notch (`SideNotch.tsx`):** Left or right docking for a vertical volume/brightness HUD (16 segments), real native toggles for **Notch Do Not Disturb** (`Bell` with subtle amber tint) + **Stay Awake** (`Coffee`), and a scalable dictation pill (`80%`, `90%`, `100%`) with capture isolated from the top Notch.
+- **Face Camera WYSIWYG (`Camera.tsx`, `src/engine/cameraFrame.ts`):** Clean `1:1`, `4:3`, and `16:9` selector with centered cropping free of symmetrical driver black bars and real PNG capture to the clipboard (`ClipboardItem` `image/png` with `.png` download fallback).
+- **Agent Approval Card (`AgentApprovalCard.tsx`):** Interactive view inside the top Notch for MCP/hook permission requests and multi-choice decisions:
+  - **Header:** Semantic icon (emerald `ShieldCheck` for an Authenticode-signed binary vs. amber `AlertTriangle` for *script runners* such as `node.exe` / `python.exe`), client name + truncatable title, **DeskDeck** mirror label when active, `tabular-nums` `120 s` countdown (turns amber at `≤ 30 s`), and compact session-lock and dismiss controls.
+  - **Body:** Description capped at 2 lines (`line-clamp-2`) and optional hairline monospace block for command preview.
+  - **Actions:** In permission mode: `Denegar` / `Deny` (subtle red tint on the left), `Permitir siempre` / `Always Allow` (neutral hairline), and `Permitir` / `Allow` (pure white `#FFFFFF` primary button with black text). In choice mode: uniform 3-column grid with the first option highlighted as the primary action.
 
 ---
 
-## 6. Motor Óptico, Ojos del Notch y Movimiento
+## 5. Settings Window (`SettingsModal.tsx` and `src/components/settings/`)
 
-### 6.1 Living Glow WebGL y WGSL 60 FPS (`src/engine/fluid.ts`, `src/engine/glow.ts`, `rust-windows/src/living_glow.wgsl`)
-- Renderizado WebGL en dos pasadas sobre FBO a **1/4 de resolución** (`resolveFixedQuarterFboSize`) con dispersión cromática RGB en **un solo paso** (**3 planos de profundidad por píxel** frente a los 7 previos, sin `pow()`, usando `exp2()` compatible con GLSL ES 1.0) y medidor de FPS en tiempo real (`src/engine/telemetry.ts`) para certificar **60 FPS estables** durante la expansión del notch.
-- Shader nativo `living_glow.wgsl` optimizado con elevación de trigonometría a `vs_main` (`@interpolate(flat)`), evaluación SIMD `vec4` + `exp2()` y alpha perceptual sin `sqrt()` (**~58% menos ALU/px** manteniendo intacto el buffer `WgpuPackedGlowUniforms` de 160 B).
-- **Contención total:** Ningún halo o brillo del Living Glow puede sobresalir de los límites de `.notch-shell`.
-- **Modo Alta Frecuencia y BPM Sync:** Realce sutil interior en bordes (`src/engine/rim.ts`) sincronizado al BPM de la pista activa (`src/engine/rhythm.ts`).
-- **Disciplina GPU y cero reflows por frame:** Todo canvas WebGL/2D (incluido `SettingsAmbientCanvas`) obtiene sus dimensiones mediante `ResizeObserver` en lugar de consultar `getBoundingClientRect()` dentro de `requestAnimationFrame`, y pausa su renderizado cuando la pestaña/ventana entra en estado oculto (`document.hidden`).
-
-### 6.2 Ojos Expresivos del Notch en Reposo (`src/engine/eyes.ts`, `src/components/MiniNotch.tsx`, `src/components/ExpressiveEyes.tsx`)
-- 5 gestos configurables individualmente: **Guiño y parpadeo doble** (`wink`), **Felices arqueados `^ ^`** (`happy`), **Mirada curiosa con inclinación** (`curious`), **Somnolientos tras inactividad** (`sleepy`) y **Brillo estelar** (`starry`).
-- 3 perfiles de personalidad (`calm`, `balanced`, `playful`) + seguimiento sutil al puntero + modo silencioso automático cuando el Notch Lateral está en enfoque `silent` o `sleep`.
-
-### 6.3 Ciclo de Vida de Animaciones (`LiveActivityPresentationPhase`)
-1. **`Entering` (~180 ms):** Interpolación spring (`--spring: cubic-bezier(0.22, 1, 0.36, 1)`) solo sobre geometría/transform.
-2. **`Steady`:** Fase estable donde corren shaders WebGL, pulso BPM y lecturas periódicas (en capas memoizadas con `React.memo`).
-3. **`Leaving` (~100 ms):** Atenuación rápida de opacidad antes de colapsar, conservada también en los overlays cargados con `React.lazy`.
-4. **Presupuesto de feedback:** Toda micro-interacción (hover, toggle, botones, copiado) responde en `≤ 200 ms` animando únicamente `transform` y `opacity`.
+- **Clean start:** `SettingsModal` starts closed (`settingsModalOpen = false`) and is lazy-loaded (`React.lazy` + `Suspense` with a first-open latch to preserve its exit animation in `AnimatePresence`).
+- **Container dimensions:** Web modal `max-w-[940px]`, height `min(680px, 90vh)`, `rounded-[22px]`; native Tauri v2 desktop standalone window `960×680`, base background `#06070A`, single elevation shadow `0 32px 90px rgba(0,0,0,0.72)`.
+- **Left sidebar:** `238px` on desktop (`sm:w-[238px]`), `#07080C/88`, `border-r border-white/[0.07]`, organized into **4 groups** and **11 bilingual tabs** (`EN`/`ES`):
+  - **System:** `General`, `Security`
+  - **Notch:** `Top Notch`, `Side Notch`, `Appearance & Glow`, `Eyes & Gestures`
+  - **Voice & Controls:** `Audio & SFX`, `Dictation`, `Shortcuts`
+  - **Integrations:** `Connections`, `About`
+- **Mandatory primitives (`src/components/settings/ui.tsx`):**
+  - `SectionGroup`: Heading with bottom border `border-white/[0.08]`, subtitle capped at `62ch`, optional right-side action, and rows separated by `divide-y divide-white/[0.06]`.
+  - `SettingRow`: Minimum height `76px`, vertical padding `py-5`, title + description on the left and control on the right.
+  - `ToggleSwitch`: `36×20px`, pure white when active with black knob, `role="switch"` and `aria-checked`.
+  - `SegmentedControl`: `30px` height, `rounded-[9px]`, `white/[0.06]` track, active option `bg-white text-black` always on a single line.
+  - `SliderRow`: Thin `3px` track (`.studio-range`) + fixed-width tabular numeric readout (`w-12`).
+- **Minimalist production Connections (`ConnectionsTab.tsx` + `connections/`):**
+  - Exactly **4 sub-tabs** in a clean segmented control: **AI Vault**, **Android Bridge**, **MCP & Agents**, and **Activity** (zero-payload `0 B` audit) — reintroducing *Sandbox* tabs or simulators in production is forbidden.
+  - **Zero-payload audit table (`0 B`):** Uses `table-fixed` with explicit column widths (`Time`, `Channel`, `Client`, `Action`, `Result`) and safe truncation (`truncate`) to prevent any text overlap or horizontal overflow.
+- **Desktop-accurate previews:**
+  - **Eyes & Gestures (`EyesTab.tsx` + `EyesPreviewWebGLAura.tsx`):** Renders the real active desktop wallpaper (`top center / cover`), bottom dark scrim (`from-black/90 via-black/58 to-transparent`), OLED Notch silhouette (with concave ears) or Floating Island, and the live reactive WebGL fluid aura behind `<ExpressiveNotchEyes />`.
+  - **Audio & SFX (`AudioSfxTab.tsx`) and Dictation (`DictationTab.tsx`):** Cleanly separate microphone selection, DSP filters (`AGC`/`NS`/`AEC`), 2 s ambient calibration, and Glass Marimba SFX in `AudioSfxTab.tsx`, keeping Gemini SMART mode, visual style (`Dictation Pill`, `Dictation Card`, `Side Notch`), side scale, and scratchpad in `DictationTab.tsx`.
 
 ---
 
-## 7. Prohibiciones Anti-Slop (Checklist Visual)
+## 6. Optical Engine, Notch Eyes, and Motion
 
-- **Cero píldoras estáticas** para metadatos, estados o etiquetas informativas; usar texto limpio separado por `·`.
-- **Cero puntos pulsantes decorativos** (`animate-pulse`) junto a encabezados o títulos.
-- **Cero tarjetas dentro de tarjetas** con múltiples bordes anidados.
-- **Cero bordes izquierdos gruesos** (`border-l-4`, `border-l-2` de color).
-- **Cero paneles de prueba o sandbox en producción** dentro de la ventana de Configuración.
-- **Cero campos de texto para API keys crudas** en la interfaz del navegador; las credenciales se representan mediante slots de bóveda (`luixiang/gemini_api`) y acciones IPC hacia Windows DPAPI o secretos de servidor.
-- **Cero barras de telemetría ornamental** o puntajes ficticios fuera de herramientas explícitas solicitadas por el usuario (como el medidor real de FPS WebGL en Studio).
+### 6.1 Living Glow WebGL and WGSL 60 FPS (`src/engine/fluid.ts`, `src/engine/glow.ts`, `rust-windows/src/living_glow.wgsl`)
+- Two-pass WebGL rendering onto a **1/4-resolution** FBO (`resolveFixedQuarterFboSize`) with **single-pass** RGB chromatic dispersion (**3 depth planes per pixel** vs. 7 previously, without `pow()`, using GLSL ES 1.0-compatible `exp2()`) and a real-time FPS meter (`src/engine/telemetry.ts`) to certify **stable 60 FPS** during notch expansion.
+- Native `living_glow.wgsl` shader optimized with trigonometry hoisted to `vs_main` (`@interpolate(flat)`), SIMD `vec4` + `exp2()` evaluation, and `sqrt()`-free perceptual alpha (**~58% fewer ALU/px** while preserving the 160 B `WgpuPackedGlowUniforms` buffer intact).
+- **Total containment:** No halo or glow from Living Glow may bleed outside `.notch-shell` bounds.
+- **High-Frequency Mode and BPM Sync:** Subtle inner edge enhancement (`src/engine/rim.ts`) synced to the active track's BPM (`src/engine/rhythm.ts`).
+- **GPU discipline and zero per-frame reflows:** Every WebGL/2D canvas (including `SettingsAmbientCanvas`) obtains its dimensions via `ResizeObserver` instead of calling `getBoundingClientRect()` inside `requestAnimationFrame`, and pauses rendering when the tab/window is hidden (`document.hidden`).
+
+### 6.2 Expressive Idle Notch Eyes (`src/engine/eyes.ts`, `src/components/MiniNotch.tsx`, `src/components/ExpressiveEyes.tsx`)
+- 5 individually configurable gestures: **Wink & double blink** (`wink`), **Arched happy `^ ^`** (`happy`), **Curious tilt** (`curious`), **Sleepy after inactivity** (`sleepy`), and **Starry sparkle** (`starry`).
+- 3 personality profiles (`calm`, `balanced`, `playful`) + subtle pointer tracking + automatic quiet mode when the Side Notch is in `silent` or `sleep` focus.
+
+### 6.3 Animation Lifecycle (`LiveActivityPresentationPhase`)
+1. **`Entering` (~180 ms):** Spring interpolation (`--spring: cubic-bezier(0.22, 1, 0.36, 1)`) on geometry/transform only.
+2. **`Steady`:** Stable phase where WebGL shaders, BPM pulse, and periodic readouts run (in `React.memo`-ized layers).
+3. **`Leaving` (~100 ms):** Fast opacity fade before collapsing, also preserved in `React.lazy`-loaded overlays.
+4. **Feedback budget:** Every micro-interaction (hover, toggle, button, copy) responds in `≤ 200 ms`, animating only `transform` and `opacity`.
+
+---
+
+## 7. Anti-Slop Prohibitions (Visual Checklist)
+
+- **Zero static pills** for metadata, states, or informational labels; use clean text separated by `·`.
+- **Zero decorative pulsing dots** (`animate-pulse`) next to headings or titles.
+- **Zero cards inside cards** with multiple nested borders.
+- **Zero thick left borders** (colored `border-l-4`, `border-l-2`).
+- **Zero test or sandbox panels in production** inside the Settings window.
+- **Zero raw API key text fields** in the browser UI; credentials are represented by vault slots (`luixiang/gemini_api`) and IPC actions into Windows DPAPI or server secrets.
+- **Zero ornamental telemetry bars** or fake scores outside explicit user-requested tools (such as the real WebGL FPS meter in Studio).

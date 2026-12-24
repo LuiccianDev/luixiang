@@ -1,13 +1,13 @@
-# AGENTS.md — Guía de Ingeniería para DeskDeck (`app-android/`)
+# AGENTS.md — Engineering Guide for DeskDeck (`app-android/`)
 
-Contexto arquitectónico, decisiones clave e invariantes de **Luixiang Android** (DeskDeck) dentro de [Luixiang](../README.md) para razonar con precisión sobre cualquier cambio en Kotlin, Compose y Ktor.
+Architectural context, key decisions, and invariants for **Luixiang Android** (DeskDeck) within [Luixiang](../README.md) to reason accurately about any change in Kotlin, Compose, and Ktor.
 
 ---
 
-## 1. Stack y Modelo del Sistema
+## 1. Stack and System Model
 
-- **Stack (`gradle/libs.versions.toml`):** Kotlin `2.4.21` (sin fuentes Java ni layouts XML), AGP `9.1.1`, Android SDK `24–36` (`compileSdk 36.1`), Jetpack Compose BOM `2024.09.00` + Material 3, Ktor `3.1.2` (OkHttp `4.10.0`), Moshi `1.15.2` + KSP `2.3.14`, DataStore `1.1.7`, CameraX `1.5.0` + ML Kit Barcode `17.3.0`, Coil `2.7.0`, Robolectric `4.16.1`.
-- **Flujo unidireccional (`app/src/main/java/com/luixiang/deskdeck/`):**
+- **Stack (`gradle/libs.versions.toml`):** Kotlin `2.4.21` (no Java sources or XML layouts), AGP `9.1.1`, Android SDK `24–36` (`compileSdk 36.1`), Jetpack Compose BOM `2024.09.00` + Material 3, Ktor `3.1.2` (OkHttp `4.10.0`), Moshi `1.15.2` + KSP `2.3.14`, DataStore `1.1.7`, CameraX `1.5.0` + ML Kit Barcode `17.3.0`, Coil `2.7.0`, Robolectric `4.16.1`.
+- **Unidirectional flow (`app/src/main/java/com/luixiang/deskdeck/`):**
 
 ```text
 MainActivity (appearanceState, LocaleContextHelper, ACTION_SEND)
@@ -20,28 +20,28 @@ MainActivity (appearanceState, LocaleContextHelper, ACTION_SEND)
 
 ---
 
-## 2. Decisiones Arquitectónicas y Razonamiento
+## 2. Architectural Decisions and Rationale
 
-- **Por qué los ticks de 1 s no deben llegar a la raíz (`MainActivity` y `DeskDeckApp`):** El reloj, la telemetría y el progreso de letras se actualizan cada segundo. Si `MainActivity` o `DeskDeckApp` observaran `uiState` completo, cada pulso recompondría toda la jerarquía y provocaría jank. Por eso `MainActivity` solo observa `appearanceState` (envolviendo idioma vía `LocaleContextHelper` sin recrear la `Activity`), `DeskDeckApp` solo observa ajustes lentos (`HostTelemetryViewModel.settingsState` elimina `latencyMs` y `lastUpdatedMs` antes de `distinctUntilChanged`), el desenfoque modal se aplica en fase de dibujo (`graphicsLayer { ... }`), y el `HorizontalPager` mantiene `beyondViewportPageCount = 0`.
-- **Por qué `HostTelemetryRepository` es fuente única y no hay bucles offline:** Unificar `parseMetricsObject(JSONObject)` entre `DeskDeckClient` (WebSocket/RFCOMM) y `HostMonitorService` (respaldo HTTP `GET /api/metrics` cuando pasan > `3.5 s` sin frames) evita estados divergentes y tormentas de actualizaciones. Sin conexión, la app queda en espera local sin generar telemetría sintética.
-- **Por qué DataStore, Moshi y Keystore tienen restricciones estrictas de hilo e instancia:** Dos instancias de DataStore sobre el mismo archivo provocan excepción en runtime, la reflexión de Moshi (`KotlinJsonAdapterFactory`) penaliza arranque/frames y los IPC de Android Keystore bloquean el hilo principal (ANR). Por ello `DeskPreferencesRepository` es singleton, Moshi usa únicamente codegen KSP (`@JsonClass(generateAdapter = true)`), toda lectura/escritura corre en `Dispatchers.IO`, `SecureTokenVault` cachea en memoria y `BridgeOkHttpFactory` reutiliza un `sharedBaseClient`.
-- **Por qué la batería y los relojes se suspenden por evento/ciclo de vida:** El `BroadcastReceiver` de `ACTION_BATTERY_CHANGED`, `collectLatest` en el cronómetro (`0` despertares en pausa) y `setAppForeground(isForeground)` en `DeskClockAndTimersCoordinator` evitan despertar la CPU en segundo plano cuando no hay conexión ni temporizadores activos.
-- **Por qué `Canvas` memoriza trazos y `LiveLyricsPanel` evita `LazyColumn` anidado:** En `UtilizationArcGauge`, `CircularRingGauge`, `SparklineAreaChart` y `RealtimeTelemetryLineChartCard`, memorizar `Path`/`Stroke`/`PathEffect` y leer valores animados dentro de `DrawScope` elimina asignaciones por fotograma y mantiene 60 fps. En retrato, `LiveLyricsPanel` usa un `Column` ligero dentro de `verticalScroll` para no violar las restricciones de scroll anidado de Compose.
-- **Por qué `DeskPageId` tiene 10 entradas pero el pager muestra 9:** `DeskPageId` conserva `PRODUCTIVITY` por compatibilidad de preferencias guardadas, mientras `computeActivePages` en `DeskPageStateDiff.kt` lo filtra y habilita las **9 páginas sincronizadas 1:1** (`AGENTS_NOTCH` para Agentes y `NOTCH_CONTROLS` para Notch y Shelf) con `enabledCapabilities` negociadas en `hello_ack`.
+- **Why 1 s ticks must not reach the root (`MainActivity` and `DeskDeckApp`):** The clock, telemetry, and lyric progress update every second. If `MainActivity` or `DeskDeckApp` observed the full `uiState`, every tick would recompose the entire hierarchy and cause jank. Therefore `MainActivity` only observes `appearanceState` (wrapping locale via `LocaleContextHelper` without recreating the `Activity`), `DeskDeckApp` only observes slow settings (`HostTelemetryViewModel.settingsState` strips `latencyMs` and `lastUpdatedMs` before `distinctUntilChanged`), modal blur runs in the draw phase (`graphicsLayer { ... }`), and `HorizontalPager` keeps `beyondViewportPageCount = 0`.
+- **Why `HostTelemetryRepository` is the single source of truth with no offline loops:** Unifying `parseMetricsObject(JSONObject)` across `DeskDeckClient` (WebSocket/RFCOMM) and `HostMonitorService` (HTTP fallback `GET /api/metrics` after > `3.5 s` without frames) prevents divergent state and update storms. While disconnected, the app stays in local standby without generating synthetic telemetry.
+- **Why DataStore, Moshi, and Keystore have strict threading and instance constraints:** Two DataStore instances targeting the same file throw at runtime, Moshi reflection (`KotlinJsonAdapterFactory`) penalizes startup/frame time, and Android Keystore IPC calls block the main thread (ANR). Therefore `DeskPreferencesRepository` is a singleton, Moshi uses KSP codegen only (`@JsonClass(generateAdapter = true)`), all reads/writes run on `Dispatchers.IO`, `SecureTokenVault` caches in memory, and `BridgeOkHttpFactory` reuses a `sharedBaseClient`.
+- **Why battery and clocks suspend on events/lifecycle:** The `ACTION_BATTERY_CHANGED` `BroadcastReceiver`, `collectLatest` on the stopwatch (`0` wakeups when paused), and `setAppForeground(isForeground)` in `DeskClockAndTimersCoordinator` avoid waking the CPU in the background when there is no active connection or running timer.
+- **Why `Canvas` memoizes strokes and `LiveLyricsPanel` avoids nested `LazyColumn`:** In `UtilizationArcGauge`, `CircularRingGauge`, `SparklineAreaChart`, and `RealtimeTelemetryLineChartCard`, memoizing `Path`/`Stroke`/`PathEffect` and reading animated values inside `DrawScope` eliminates per-frame allocations and sustains 60 fps. In portrait mode, `LiveLyricsPanel` uses a lightweight `Column` inside `verticalScroll` to respect Compose nested-scroll constraints.
+- **Why `DeskPageId` has 10 entries while the pager renders 9:** `DeskPageId` retains `PRODUCTIVITY` for compatibility with saved preferences, while `computeActivePages` in `DeskPageStateDiff.kt` filters it out and enables the **9 1:1 synchronized pages** (`AGENTS_NOTCH` for Agents and `NOTCH_CONTROLS` for Notch and Shelf) based on `enabledCapabilities` negotiated in `hello_ack`.
 
 ---
 
-## 3. Invariantes de Seguridad, UI y Compilación
+## 3. Security, UI, and Build Invariants
 
-- **Seguridad de transporte y credenciales (`data/bridge/`, `data/preferences/`):**
-  - El host en `../rust-windows` rechaza peticiones HTTP/WS con header `Origin` (`BrowserOriginBlocked`) o `?token=` en URL (`QueryTokenForbidden`), y exige TLS 1.3 + pinning `SHA-256` en Wi-Fi LAN (`BridgeEndpointValidator`). Toda conexión debe pasar validación previa (incluyendo formato MAC `AA:BB:CC:DD:EE:FF` en Bluetooth RFCOMM) y autenticar por `Authorization: Bearer <token>` o primer frame `auth` en RFCOMM.
-  - Los tokens viven cifrados en `SecureTokenVault` (`AES/GCM/NoPadding`), nunca en texto plano, DataStore, logs ni en el QR de 60 s. Los iconos locales usan **Android Photo Picker** (`PickVisualMedia`) sin permisos amplios de almacenamiento.
-- **UI, tokens e internacionalización (`EN` / `ES`):**
-  - Usar siempre `LocalDeskColors` y `MaterialTheme.colorScheme` (descritos en [`DESIGN.md`](./DESIGN.md)) para mantener la calibración **Claro Ivory / Oscuro OLED**, sin hexadecimales hardcodeados ni brillo neón.
-  - Todo texto visible reside en `values/strings.xml` y `values-es/strings.xml` (paridad validada por `StringResourcesParityTest`), manteniendo validadores puros sin `Context` (mapeando `errorCode` en `DeskUiStrings.kt`), `contentDescription` significativos, objetivos táctiles `≥ 48.dp` y `testTag` en `snake_case`.
-- **Protección de firma y verificación sin emulador:**
-  - Mantener intactos `signingConfigs` / `signingConfig` en `app/build.gradle.kts` y no generar `local.properties` ni tocar keystores.
-  - Toda prueba automatizada corre en JVM local (`app/src/test/java/com/luixiang/deskdeck/`) usando `@Config(sdk = [36])` en clases Robolectric:
+- **Transport and credential security (`data/bridge/`, `data/preferences/`):**
+  - The host in `../rust-windows` rejects HTTP/WS requests carrying an `Origin` header (`BrowserOriginBlocked`) or `?token=` in the URL (`QueryTokenForbidden`), and enforces TLS 1.3 + `SHA-256` pinning on Wi-Fi LAN (`BridgeEndpointValidator`). Every connection must pass pre-validation (including MAC format `AA:BB:CC:DD:EE:FF` on Bluetooth RFCOMM) and authenticate via `Authorization: Bearer <token>` or the initial `auth` frame on RFCOMM.
+  - Tokens live encrypted in `SecureTokenVault` (`AES/GCM/NoPadding`)—never in plaintext, DataStore, logs, or the 60 s QR code. Local icons use **Android Photo Picker** (`PickVisualMedia`) without broad storage permissions.
+- **UI, tokens, and internationalization (`EN` / `ES`):**
+  - Always use `LocalDeskColors` and `MaterialTheme.colorScheme` (documented in [`DESIGN.md`](./DESIGN.md)) to preserve **Ivory Light / OLED Obsidian** calibration, with no hardcoded hex values or neon glow.
+  - All user-visible strings live in `values/strings.xml` and `values-es/strings.xml` (parity verified by `StringResourcesParityTest`), keeping validators pure without `Context` (mapping `errorCode` in `DeskUiStrings.kt`), meaningful `contentDescription` values, `≥ 48.dp` touch targets, and `snake_case` `testTag` identifiers.
+- **Signing protection and emulator-free verification:**
+  - Leave `signingConfigs` / `signingConfig` in `app/build.gradle.kts` intact, and do not generate `local.properties` or modify keystores.
+  - All automated tests run on the local JVM (`app/src/test/java/com/luixiang/deskdeck/`) using `@Config(sdk = [36])` on Robolectric classes:
 
 ```powershell
 # Desde la raíz del proyecto (o .\gradlew.bat dentro de app-android/)
