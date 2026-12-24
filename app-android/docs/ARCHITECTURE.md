@@ -1,12 +1,12 @@
-# Arquitectura y Rendimiento de DeskDeck
+# DeskDeck Architecture and Performance
 
-> **Portada:** [DeskDeck README](../README.md) · **Protocolo:** [Contrato v1.2](BRIDGE_PROTOCOL.md) · **Diseño:** [`DESIGN.md`](../DESIGN.md) · **Estándares:** [`AGENTS.md`](../AGENTS.md)
+> **Home:** [DeskDeck README](../README.md) · **Protocol:** [v1.2 Contract](BRIDGE_PROTOCOL.md) · **Design:** [`DESIGN.md`](../DESIGN.md) · **Standards:** [`AGENTS.md`](../AGENTS.md)
 
-Este documento describe la arquitectura en capas de **DeskDeck (Android)**, sus fronteras de aislamiento de estado, las garantías contra bloqueos en el hilo principal (ANR), la canalización de dibujo a 60 fps y la pirámide de verificación automatizada.
+This document describes the layered architecture of **DeskDeck (Android)**, its state-isolation boundaries, main-thread ANR prevention guarantees, 60 fps rendering pipeline, and automated verification pyramid.
 
 ---
 
-## 1. Topología por Capas
+## 1. Layered Topology
 
 ```text
 ┌───────────────────────────────────────────────────────────────────────────┐
@@ -59,57 +59,57 @@ Este documento describe la arquitectura en capas de **DeskDeck (Android)**, sus 
 
 ---
 
-## 2. Aislamiento de Estado y Estrategia de Recomposición
+## 2. State Isolation and Recomposition Strategy
 
-DeskDeck maneja actualizaciones en vivo cada segundo (reloj, progreso multimedia, letras sincronizadas, medidores de 240° y gráficas) sin desencadenar tormentas de recomposición en la raíz:
+DeskDeck processes live updates every second (clock, media progress, synced lyrics, 240° gauges, and charts) without triggering root recomposition storms:
 
-| Ámbito | Flujo Observado | Frecuencia | Aislado De |
+| Scope | Observed Flow | Frequency | Isolated From |
 | :--- | :--- | :--- | :--- |
-| `MainActivity` y `DeskDeckTheme` | `DeskViewModel.appearanceState` | Solo cambio de tema, idioma o display | Ticks de 1 s, telemetría, medios y cronómetro (`LocaleContextHelper` envuelve vía `ContextWrapper` sin recrear la `Activity`) |
-| Contenedor `DeskDeckApp` y píldora del carrusel | `DeskViewModel.bridgeSettingsState` + `HostTelemetryViewModel.settingsState` | Cambios de config o estado de red | Ticks de 1 s (latencia y timestamps volátiles eliminados antes de `distinctUntilChanged`), banners y animación de desenfoque modal |
-| `BridgeSettingsDialog` | `BridgeSettingsUiState` + `HostMonitorSettingsState` | Edición del usuario / ping | Ticks de 1 s; campos locales sin clave sobre `config` preservan cambios sin guardar al alternar tema Claro/Oscuro |
-| `FeedbackBannerOverlay` | `DeskViewModel.feedbackBannerState` | Avisos transitorios (`ack`) | Ticks de 1 s y gestos del carrusel |
-| Página activa (`DeskPageSlot`) | `DeskViewModel.uiState` / `HostTelemetryViewModel.uiState` | Vivo 1 s (filtrado por página) | Páginas fuera de pantalla (`beyondViewportPageCount = 0`) |
+| `MainActivity` and `DeskDeckTheme` | `DeskViewModel.appearanceState` | Theme, language, or display change only | 1 s ticks, telemetry, media, and stopwatch (`LocaleContextHelper` wraps via `ContextWrapper` without recreating the `Activity`) |
+| `DeskDeckApp` shell and pager dock pill | `DeskViewModel.bridgeSettingsState` + `HostTelemetryViewModel.settingsState` | Config or network state changes | 1 s ticks (volatile latency and timestamps stripped before `distinctUntilChanged`), banners, and modal blur animation |
+| `BridgeSettingsDialog` | `BridgeSettingsUiState` + `HostMonitorSettingsState` | User edit / ping | 1 s ticks; unkeyed local fields over `config` preserve unsaved edits when toggling Light/Dark theme |
+| `FeedbackBannerOverlay` | `DeskViewModel.feedbackBannerState` | Transient notices (`ack`) | 1 s ticks and pager gestures |
+| Active page (`DeskPageSlot`) | `DeskViewModel.uiState` / `HostTelemetryViewModel.uiState` | Live 1 s (filtered per page) | Off-screen pages (`beyondViewportPageCount = 0`) |
 
 ---
 
-## 3. Garantías contra Bloqueos (ANR) y Consumo en Segundo Plano
+## 3. ANR Prevention and Background Efficiency
 
-1. **Preferencias Singleton, Moshi sin Reflexión y Criptografía fuera del Hilo Principal:**
-   - `DeskPreferencesRepository.getInstance(context)` comparte una única instancia de DataStore y un `Moshi` perezoso basado exclusivamente en generación de código **KSP** (sin `KotlinJsonAdapterFactory` reflexivo) entre `DeskViewModel`, `HostTelemetryViewModel` y `HostMonitorService`.
-   - Cada `Flow` aplica `.distinctUntilChanged().flowOn(Dispatchers.IO)` y cada escritura corre en `withContext(Dispatchers.IO)`.
-   - `SecureTokenVault` ejecuta Android Keystore (`AES/GCM/NoPadding`) en `Dispatchers.IO` y almacena en memoria `(cachedCiphertext -> cachedPlaintext)` y `SecretKey`, evitando llamadas IPC redundantes al Keystore.
-2. **Red con Pool Compartido y Cierre Asíncrono:**
-   - `BridgeOkHttpFactory` mantiene un `sharedBaseClient` perezoso y deriva clientes por conexión con `sharedBaseClient.newBuilder()`.
-   - El cierre de motores Ktor WebSocket y HTTP se despacha de forma asíncrona en `Dispatchers.IO` tanto en `DeskDeckClient.close()` como en `HostMonitorService.onDestroy()`.
-   - El parseo JSON de telemetría se unifica en `HostTelemetryRepository.parseMetricsObject(JSONObject)` evitando lógica duplicada entre `DeskDeckClient` y `HostMonitorService`.
-3. **Cero Despertares Inactivos y Servicio Optimizado:**
-   - La batería usa un `BroadcastReceiver` registrado en `Intent.ACTION_BATTERY_CHANGED` (sin sondeo cada segundo por Binder).
-   - El cronómetro de 100 ms escucha `stopwatchRunningFlow.collectLatest` en `Dispatchers.Default`, registrando **0 despertares** cuando está pausado.
-   - El bucle de reloj en `DeskViewModel` observa el ciclo de vida (`setAppForeground`) y suspende sus ticks en segundo plano cuando no hay conexión activa ni temporizadores en marcha (*Focus*, *Quick Timer* o *Stay Awake*), eliminando también bucles sintéticos de telemetría offline.
-   - `HostMonitorService` memoriza sus `PendingIntent` de forma perezosa, elimina el encabezado `Origin` en WebSocket y deduplica actualizaciones idénticas de la notificación persistente mediante `formatOngoingNotificationSummary` + firma previa.
-
----
-
-## 4. Canalización de Dibujo en Compose y Canvas (60 fps)
-
-- **Transición de Tema Bajo Demanda:** `DeskDeckTheme` utiliza un único `Animatable(1f)` que ejecuta una interpolación de `240 ms` únicamente cuando cambia el tema efectivo Claro/Oscuro (manteniendo `activeScheme` en el fotograma previo para evitar parpadeos de 1 frame).
-- **Desenfoque y Escala Modal en Fase de Dibujo:** El fondo atenuado y `BlurEffect` (API 31+) al abrir diálogos en `DeskDeckApp` se leen exclusivamente dentro de `graphicsLayer { ... }`, logrando **0 recomposiciones** del contenedor raíz durante la animación.
-- **Gráficas y Medidores sin Asignaciones por Fotograma:**
-  - `UtilizationArcGauge` dibuja arcos abiertos de 240° con resortes de amortiguación crítica (`DampingRatioNoBouncy`), marca de pico >85 % y lectura en fase de dibujo desde `DrawScope.size`.
-  - `CircularRingGauge` difiere la lectura de progreso animado estrictamente al bloque `Canvas`, evitando recomponer su contenido central.
-  - `SparklineAreaChart` y `RealtimeTelemetryLineChartCard` memorizan `Path`, `PathEffect`, `Stroke` (vía `LocalDensity.current`) y listas de gradiente para evitar pausas de GC en actualizaciones de 1 s.
-- **Jerarquías de Desplazamiento Seguras:** En retrato, `HomeOverviewPage` renderiza `LiveLyricsPanel` como un `Column` ligero de 3 líneas (evitando `LazyColumn` anidados en `verticalScroll`), mientras que el modo horizontal de dos paneles despliega la lista completa desplazable.
+1. **Singleton Preferences, Reflection-Free Moshi, and Off-Main Cryptography:**
+   - `DeskPreferencesRepository.getInstance(context)` shares a single DataStore instance and a lazy `Moshi` backed exclusively by **KSP** codegen (no reflective `KotlinJsonAdapterFactory`) across `DeskViewModel`, `HostTelemetryViewModel`, and `HostMonitorService`.
+   - Every `Flow` applies `.distinctUntilChanged().flowOn(Dispatchers.IO)` and every write runs inside `withContext(Dispatchers.IO)`.
+   - `SecureTokenVault` executes Android Keystore (`AES/GCM/NoPadding`) on `Dispatchers.IO` and caches `(cachedCiphertext -> cachedPlaintext)` and `SecretKey` in memory, avoiding redundant Keystore IPC calls.
+2. **Pooled Networking and Asynchronous Teardown:**
+   - `BridgeOkHttpFactory` keeps a lazy `sharedBaseClient` and derives per-connection clients via `sharedBaseClient.newBuilder()`.
+   - Closing Ktor WebSocket and HTTP engines is dispatched asynchronously on `Dispatchers.IO` in both `DeskDeckClient.close()` and `HostMonitorService.onDestroy()`.
+   - Telemetry JSON parsing is unified in `HostTelemetryRepository.parseMetricsObject(JSONObject)` to eliminate duplicate logic between `DeskDeckClient` and `HostMonitorService`.
+3. **Zero Idle Wakeups and Optimized Foreground Service:**
+   - Battery reporting uses a `BroadcastReceiver` registered for `Intent.ACTION_BATTERY_CHANGED` (no per-second Binder polling).
+   - The 100 ms stopwatch collects `stopwatchRunningFlow.collectLatest` on `Dispatchers.Default`, producing **0 wakeups** while paused.
+   - The clock loop in `DeskViewModel` observes the lifecycle (`setAppForeground`) and suspends ticks in the background whenever there is no active connection or running timer (*Focus*, *Quick Timer*, or *Stay Awake*), and there are no synthetic offline telemetry loops.
+   - `HostMonitorService` lazily memoizes its `PendingIntent` instances, strips the `Origin` header on WebSocket requests, and deduplicates identical persistent notification updates via `formatOngoingNotificationSummary` + previous signature.
 
 ---
 
-## 5. Pirámide de Verificación Automatizada
+## 4. Compose and Canvas Rendering Pipeline (60 fps)
 
-Todas las pruebas se ejecutan localmente en la JVM mediante `./gradlew :app:testDebugUnitTest` (o `npm run android:test` desde la raíz) usando JUnit 4, Robolectric (`@Config(sdk = [36])`) y Kover:
+- **On-Demand Theme Transition:** `DeskDeckTheme` uses a single `Animatable(1f)` that runs a `240 ms` interpolation only when the effective Light/Dark theme changes (retaining `activeScheme` on the previous frame to prevent 1-frame flicker).
+- **Draw-Phase Modal Blur and Scale:** Backdrop dimming and `BlurEffect` (API 31+) when opening dialogs in `DeskDeckApp` are read strictly inside `graphicsLayer { ... }`, achieving **0 recompositions** of the root container during the animation.
+- **Allocation-Free Charts and Gauges:**
+  - `UtilizationArcGauge` renders open 240° arcs with critically damped springs (`DampingRatioNoBouncy`), a >85 % peak tick, and draw-phase reads sized from `DrawScope.size`.
+  - `CircularRingGauge` defers animated progress reads strictly to the `Canvas` block, avoiding recomposition of its centered content.
+  - `SparklineAreaChart` and `RealtimeTelemetryLineChartCard` memoize `Path`, `PathEffect`, `Stroke` (via `LocalDensity.current`), and gradient stop lists to avoid GC pauses on 1 s updates.
+- **Safe Scroll Hierarchies:** In portrait mode, `HomeOverviewPage` renders `LiveLyricsPanel` as a lightweight 3-line `Column` (avoiding nested `LazyColumn` inside `verticalScroll`), while the two-pane landscape layout displays the full scrollable list.
 
-| Conjunto | Cobertura |
+---
+
+## 5. Automated Verification Pyramid
+
+All tests run locally on the JVM via `./gradlew :app:testDebugUnitTest` (or `npm run android:test` from the repository root) using JUnit 4, Robolectric (`@Config(sdk = [36])`), and Kover:
+
+| Suite | Coverage |
 | :--- | :--- |
-| **Pruebas Unitarias de Protocolo y Seguridad** | `BridgeProtocolUnitTest`, `LuixiangV12ProtocolTest`, `BluetoothRfcommConnectorTest`, `DeskDeckClientReconnectTest`, `HostTelemetryRepositoryTest` — validación de endpoints locales y MAC, handshake RFCOMM NDJSON, parseo de QR de 60 s, pinning TLS, backoff exponencial y contratos JSON v1.2 |
-| **Pruebas de UI y Layout (Robolectric)** | `ControlDeckGridRobolectricTest`, `ControlDeckGaugeWidgetsTest`, `NetworkTelemetryGraphWidgetTest`, `LuixiangV12UiRobolectricTest`, `PagesLayoutRobolectricTest`, `DynamicControlCardIconTest` — diseño adaptable móvil/tablet, arcos 240° a 60 fps y alertas, filtrado por capacidades v1.2, flujo QR y selector de iconos |
-| **Pruebas de Paridad i18n (`EN` / `ES`)** | `StringResourcesParityTest` — paridad 1:1 de las `561` claves entre `values/strings.xml` y `values-es/strings.xml`, especificadores de formato y retrocompatibilidad Moshi de `BridgeConfig` |
-| **Pruebas de Regresión de Rendimiento y ANR** | `PerformanceAndAnrOptimizationTest` — repositorio singleton, caché en Keystore, cronómetro con 0 despertares en pausa, suspensión del reloj en segundo plano, cambio de idioma en vivo vía `LocaleContextHelper`, caché diario de fecha por `Locale`, deduplicación de notificaciones y preservación de edición en diálogos |
+| **Protocol & Security Unit Tests** | `BridgeProtocolUnitTest`, `LuixiangV12ProtocolTest`, `BluetoothRfcommConnectorTest`, `DeskDeckClientReconnectTest`, `HostTelemetryRepositoryTest` — local endpoint and MAC validation, RFCOMM NDJSON handshake, 60 s QR parsing, TLS pinning, exponential backoff, and v1.2 JSON contracts |
+| **UI & Layout Tests (Robolectric)** | `ControlDeckGridRobolectricTest`, `ControlDeckGaugeWidgetsTest`, `NetworkTelemetryGraphWidgetTest`, `LuixiangV12UiRobolectricTest`, `PagesLayoutRobolectricTest`, `DynamicControlCardIconTest` — adaptive phone/tablet layout, 60 fps 240° arcs and alerts, v1.2 capability filtering, QR flow, and icon picker |
+| **i18n Parity Tests (`EN` / `ES`)** | `StringResourcesParityTest` — 1:1 parity of the `561` keys between `values/strings.xml` and `values-es/strings.xml`, format specifiers, and Moshi backwards compatibility for `BridgeConfig` |
+| **Performance & ANR Regression Tests** | `PerformanceAndAnrOptimizationTest` — singleton repository, Keystore cache, zero-wakeup paused stopwatch, background clock suspension, live locale switching via `LocaleContextHelper`, per-`Locale` daily date cache, notification deduplication, and dialog draft preservation |

@@ -16,43 +16,43 @@
 ![Android](https://img.shields.io/badge/android-Kotlin%202.4%20%C2%B7%20Compose-10B981?style=flat-square)
 [![License](https://img.shields.io/badge/license-MIT-8B5CF6?style=flat-square)](./LICENSE)
 
-**Luixiang** integra un overlay Notch/Isla flotante nativo para Windows (audio WASAPI, dictado IA, b&oacute;veda DPAPI y servidor MCP local) con la consola t&aacute;ctil **DeskDeck** para Android (telemetr&iacute;a en vivo, control multimedia y aprobaci&oacute;n remota de agentes).
+**Luixiang** integrates a native floating Notch/Island overlay for Windows (WASAPI audio, AI dictation, DPAPI vault, and local MCP server) with the **DeskDeck** touch console for Android (live telemetry, media control, and remote agent approval).
 
-[Arquitectura](#arquitectura) &nbsp;&middot;&nbsp;
-[Inicio R&aacute;pido](#inicio-r%C3%A1pido) &nbsp;&middot;&nbsp;
-[Comandos](#comandos) &nbsp;&middot;&nbsp;
-[Seguridad](#seguridad) &nbsp;&middot;&nbsp;
-[Documentaci&oacute;n](#documentaci%C3%B3n) &nbsp;&middot;&nbsp;
-[Contribuciones](#contribuciones) &nbsp;&middot;&nbsp;
+[Architecture](#architecture) &nbsp;&middot;&nbsp;
+[Quick Start](#quick-start) &nbsp;&middot;&nbsp;
+[Commands](#commands) &nbsp;&middot;&nbsp;
+[Security](#security) &nbsp;&middot;&nbsp;
+[Documentation](#documentation) &nbsp;&middot;&nbsp;
+[Contributing](#contributing) &nbsp;&middot;&nbsp;
 [Changelog](#changelog)
 
 </div>
 
 ---
 
-## Arquitectura
+## Architecture
 
-Los componentes de escritorio y Android mantienen toolchains independientes (`npm`/`Cargo` y `Gradle`), comunicándose en tiempo real mediante **IPC Tauri v2** en Windows y el protocolo **DeskDeck v1.2** entre ambos dispositivos:
+The desktop and Android components maintain independent toolchains (`npm`/`Cargo` and `Gradle`), communicating in real time over **Tauri v2 IPC** on Windows and the **DeskDeck v1.2** protocol between both devices:
 
 ```mermaid
 flowchart LR
   subgraph WIN["Windows 10/11: Luixiang Notch (src/ + rust-windows/)"]
-    UI["Interfaz Web / WebView2\nReact 19 · Vite 8 · Tailwind v4 · WebGL"]
-    RUST["Host Nativo Tauri v2 + Rust\nWASAPI · GSMTC · DPAPI · SQLite WAL"]
-    MCP["Servidor MCP Local\nluixiang-mcp.exe · Named Pipe DACL · 28 tools"]
+    UI["Web UI / WebView2\nReact 19 · Vite 8 · Tailwind v4 · WebGL"]
+    RUST["Native Host Tauri v2 + Rust\nWASAPI · GSMTC · DPAPI · SQLite WAL"]
+    MCP["Local MCP Server\nluixiang-mcp.exe · Named Pipe DACL · 28 tools"]
     UI <-->|"IPC nativeIpc.ts"| RUST
     RUST <--> MCP
   end
 
-  subgraph BRIDGE["Puente DeskDeck v1.2 (Opt-in · 7 capacidades)"]
+  subgraph BRIDGE["DeskDeck Bridge v1.2 (Opt-in · 7 capabilities)"]
     USB["USB adb reverse\n127.0.0.1:8765"]
     WIFI["Wi-Fi LAN\nTLS 1.3 wss:// + QR 60 s"]
-    BT["Bluetooth Classic RFCOMM\nSPP NDJSON + Auth 1er frame"]
+    BT["Bluetooth Classic RFCOMM\nSPP NDJSON + 1st-frame Auth"]
   end
 
   subgraph AND["Android: DeskDeck (app-android/)"]
     CLIENT["DeskDeckClient + HostMonitorService\nKtor 3.1.2 · Keystore AES-256-GCM"]
-    COMPOSE["Jetpack Compose Material 3\n9 paginas 1:1 · Arcos 240° 60 fps"]
+    COMPOSE["Jetpack Compose Material 3\n9 pages 1:1 · 240° Arcs 60 fps"]
     CLIENT <--> COMPOSE
   end
 
@@ -63,80 +63,80 @@ flowchart LR
 
 ---
 
-## Inicio Rápido
+## Quick Start
 
-Requiere **Node.js 20+**, **Rust** con **MSVC Build Tools** (Windows) y **Android SDK** (solo para compilar `app-android/`).
+Requires **Node.js 20+**, **Rust** with **MSVC Build Tools** (Windows), and **Android SDK** (only to build `app-android/`).
 
 ```powershell
-# 1. Instalar dependencias Web / Tauri
+# 1. Install Web / Tauri dependencies
 npm install
 
-# 2. Escritorio Nativo Windows (Tauri v2 + Vite 8 HMR en http://127.0.0.1:3000)
+# 2. Windows Native Desktop (Tauri v2 + Vite 8 HMR at http://127.0.0.1:3000)
 npm run dev:desktop
 
-# 3. Verificación por plataforma desde la raíz
+# 3. Per-platform verification from the repo root
 npm run lint && npm run test && npm run build   # Frontend TS
-npm run rust:check && npm run rust:test          # Host Rust Windows (requiere MSVC link.exe)
-npm run android:test                             # DeskDeck Android (tests JVM/Robolectric)
-npm run android:adb-reverse                      # Túnel USB adb reverse tcp:8765 tcp:8765
+npm run rust:check && npm run rust:test          # Windows Rust host (requires MSVC link.exe)
+npm run android:test                             # DeskDeck Android (JVM/Robolectric tests)
+npm run android:adb-reverse                      # USB tunnel adb reverse tcp:8765 tcp:8765
 ```
 
 ---
 
-## Comandos
+## Commands
 
-| Comando | Ámbito | Qué hace |
+| Command | Scope | Description |
 | :--- | :--- | :--- |
-| `npm run dev` | Vite | Servidor Vite 8 HMR en `127.0.0.1:3000` (usado automáticamente por `dev:desktop`). |
-| `npm run dev:desktop` | Windows | Compila `luixiang-mcp` en debug y lanza Tauri v2 dev desde `rust-windows/`. |
-| `npm run lint` / `test` / `build` | Frontend TS | Typecheck (`tsc --noEmit`), tests unitarios (`engine` + `connections`) y build en `dist/`. |
-| `npm run rust:check` / `rust:test` | Rust Windows | Comprobación y pruebas de `rust-windows/Cargo.toml`. |
-| `npm run build:msi` / `nsis` / `installer` | Release Win | Genera instaladores WiX MSI (`es-ES`/`en-US`) y NSIS (`currentUser`) con `luixiang.exe` + `luixiang-mcp.exe`. |
-| `npm run android:test` / `android:build` | Android | Ejecuta `:app:testDebugUnitTest` o `:app:assembleDebug` vía `scripts/run-android.mjs` (auto-detecta SDK y `debug.keystore`). |
-| `npm run android:install` / `android:reinstall` | Android USB | Instala `:app:installDebug` en el teléfono conectado (`reinstall` desinstala antes si cambió la firma o el `applicationId`). |
-| `npm run android:adb-reverse` / `android:stop` | Puente USB | Abre `adb reverse tcp:8765 tcp:8765` autodetectando `adb`, o detiene el daemon de Gradle (`--stop`) para liberar RAM. |
+| `npm run dev` | Vite | Vite 8 HMR server at `127.0.0.1:3000` (started automatically by `dev:desktop`). |
+| `npm run dev:desktop` | Windows | Builds `luixiang-mcp` in debug mode and launches Tauri v2 dev from `rust-windows/`. |
+| `npm run lint` / `test` / `build` | Frontend TS | Typecheck (`tsc --noEmit`), unit tests (`engine` + `connections`), and build into `dist/`. |
+| `npm run rust:check` / `rust:test` | Rust Windows | Checks and tests `rust-windows/Cargo.toml`. |
+| `npm run build:msi` / `nsis` / `installer` | Win Release | Generates WiX MSI (`es-ES`/`en-US`) and NSIS (`currentUser`) installers with `luixiang.exe` + `luixiang-mcp.exe`. |
+| `npm run android:test` / `android:build` | Android | Runs `:app:testDebugUnitTest` or `:app:assembleDebug` via `scripts/run-android.mjs` (auto-detects SDK and `debug.keystore`). |
+| `npm run android:install` / `android:reinstall` | Android USB | Installs `:app:installDebug` on the connected phone (`reinstall` uninstalls first if the signature or `applicationId` changed). |
+| `npm run android:adb-reverse` / `android:stop` | USB Bridge | Opens `adb reverse tcp:8765 tcp:8765` by auto-detecting `adb`, or stops the Gradle daemon (`--stop`) to free RAM. |
 
 ---
 
-## Seguridad
+## Security
 
-- **Zero-Secrets en Frontend:** Sin inputs de API keys ni credenciales en `localStorage` o `config.json`. En Windows nativo, los secretos (`luixiang/gemini_api` y `luixiang/deskdeck_bridge_token`) viven cifrados en **DPAPI** con puerta **Windows Hello** fail-closed; el dictado SMART (STT) y `Ask AI` corren exclusivamente en Rust (`ai_service.rs`).
-- **Puente Android Opt-In (3 transportes):** Apagado por defecto (`0` sockets). Soporta **USB (`adb reverse`)**, **Wi-Fi LAN (`wss://` TLS 1.3 + pinning `SHA-256` + QR 60 s)** —requiere perfil de red **Privado** y regla TCP `8765` en Firewall Windows (ver [`docs/ANDROID_CONNECTION_GUIDE.md`](./docs/ANDROID_CONNECTION_GUIDE.md))— y **Bluetooth Classic RFCOMM** con handshake NDJSON en primer frame. En Android, los tokens se cifran en **Android Keystore (`AES-256-GCM`)**.
-- **Servidor MCP 100 % Local:** Cero puertos TCP; opera por `stdio` (`luixiang-mcp.exe`) ↔ Named Pipe privado con DACL por `USER_SID`, 13 permisos apagados por defecto, puerta de aprobación en el Notch (`120 s` + `WTS_SESSION_LOCK`) y auditoría de **0 bytes** de payload.
+- **Zero-Secrets in Frontend:** No API key inputs or credentials in `localStorage` or `config.json`. On native Windows, secrets (`luixiang/gemini_api` and `luixiang/deskdeck_bridge_token`) live encrypted in **DPAPI** behind a fail-closed **Windows Hello** gate; SMART dictation (STT) and `Ask AI` run exclusively in Rust (`ai_service.rs`).
+- **Opt-In Android Bridge (3 Transports):** Disabled by default (`0` sockets). Supports **USB (`adb reverse`)**, **Wi-Fi LAN (`wss://` TLS 1.3 + `SHA-256` pinning + 60 s QR)** —requires a **Private** network profile and a TCP `8765` rule in Windows Firewall (see [`docs/ANDROID_CONNECTION_GUIDE.md`](./docs/ANDROID_CONNECTION_GUIDE.md))— and **Bluetooth Classic RFCOMM** with an NDJSON handshake in the first frame. On Android, tokens are encrypted in **Android Keystore (`AES-256-GCM`)**.
+- **100% Local MCP Server:** Zero TCP ports; operates over `stdio` (`luixiang-mcp.exe`) ↔ private Named Pipe with a `USER_SID` DACL, 13 permissions off by default, an approval gate in the Notch (`120 s` + `WTS_SESSION_LOCK`), and **0-byte** payload auditing.
 
-Para el protocolo de reporte privado de vulnerabilidades y el alcance completo, consulta [`SECURITY.md`](./SECURITY.md) y [`docs/SECURITY_AND_VAULT.md`](./docs/SECURITY_AND_VAULT.md).
+For the private vulnerability reporting protocol and full scope, see [`SECURITY.md`](./SECURITY.md) and [`docs/SECURITY_AND_VAULT.md`](./docs/SECURITY_AND_VAULT.md).
 
 ---
 
-## Documentación
+## Documentation
 
-| Documento | Contenido |
+| Document | Contents |
 | :--- | :--- |
-| [`docs/ARCHITECTURE.md`](./docs/ARCHITECTURE.md) | Arquitectura 3 capas web, host Tauri v2, `command_bus.rs` y relación con Android. |
-| [`docs/SECURITY_AND_VAULT.md`](./docs/SECURITY_AND_VAULT.md) | Política Zero-Secrets, bóveda DPAPI, seguridad del Puente v1.2, MCP local y controles de verificación. |
-| [`docs/ANDROID_CONNECTION_GUIDE.md`](./docs/ANDROID_CONNECTION_GUIDE.md) | **Fuente única de conexión y Firewall Windows** (perfil `Private` TCP `8765`, USB, Wi-Fi QR y Bluetooth RFCOMM). |
-| [`docs/IPC_CONTRACTS.md`](./docs/IPC_CONTRACTS.md) | Comandos `invoke` y eventos `emit` entre `src/engine/nativeIpc.ts` y `rust-windows/src/ipc/`. |
-| [`docs/PERSISTENCE_AND_STORAGE.md`](./docs/PERSISTENCE_AND_STORAGE.md) | Esquemas de `config.json`, SQLite WAL (`luixiang.db`), copias `.bak` y exclusiones. |
-| [`docs/MCP_AND_AGENTS.md`](./docs/MCP_AND_AGENTS.md) | Los 13 permisos granulares, 28 herramientas, 5 clientes compatibles y tarjetas `120 s`. |
-| [`docs/PACKAGING_AND_RELEASE.md`](./docs/PACKAGING_AND_RELEASE.md) | Empaquetado MSI/NSIS, firma Authenticode y checklist de release en Windows. |
-| [`app-android/docs/BRIDGE_PROTOCOL.md`](./app-android/docs/BRIDGE_PROTOCOL.md) | **Contrato único del Puente v1.2** (REST, WebSocket `/ws`, eventos, comandos y Bluetooth RFCOMM). |
-| [`app-android/docs/ARCHITECTURE.md`](./app-android/docs/ARCHITECTURE.md) | Topología MVVM Android, aislamiento de recomposiciones y prevención de ANR. |
-| [`DESIGN.md`](./DESIGN.md) / [`AGENTS.md`](./AGENTS.md) | Constitución visual OLED/Liquid Glass y guía de ingeniería para escritorio (`app-android/DESIGN.md` y `app-android/AGENTS.md` para Android). |
+| [`docs/ARCHITECTURE.md`](./docs/ARCHITECTURE.md) | 3-layer web architecture, Tauri v2 host, `command_bus.rs`, and relationship with Android. |
+| [`docs/SECURITY_AND_VAULT.md`](./docs/SECURITY_AND_VAULT.md) | Zero-Secrets policy, DPAPI vault, Bridge v1.2 security, local MCP, and verification controls. |
+| [`docs/ANDROID_CONNECTION_GUIDE.md`](./docs/ANDROID_CONNECTION_GUIDE.md) | **Single source for connection and Windows Firewall** (`Private` profile TCP `8765`, USB, Wi-Fi QR, and Bluetooth RFCOMM). |
+| [`docs/IPC_CONTRACTS.md`](./docs/IPC_CONTRACTS.md) | `invoke` commands and `emit` events between `src/engine/nativeIpc.ts` and `rust-windows/src/ipc/`. |
+| [`docs/PERSISTENCE_AND_STORAGE.md`](./docs/PERSISTENCE_AND_STORAGE.md) | `config.json` schemas, SQLite WAL (`luixiang.db`), `.bak` backups, and exclusions. |
+| [`docs/MCP_AND_AGENTS.md`](./docs/MCP_AND_AGENTS.md) | The 13 granular permissions, 28 tools, 5 compatible clients, and `120 s` approval cards. |
+| [`docs/PACKAGING_AND_RELEASE.md`](./docs/PACKAGING_AND_RELEASE.md) | MSI/NSIS packaging, Authenticode signing, and Windows release checklist. |
+| [`app-android/docs/BRIDGE_PROTOCOL.md`](./app-android/docs/BRIDGE_PROTOCOL.md) | **Single Bridge v1.2 contract** (REST, WebSocket `/ws`, events, commands, and Bluetooth RFCOMM). |
+| [`app-android/docs/ARCHITECTURE.md`](./app-android/docs/ARCHITECTURE.md) | Android MVVM topology, recomposition isolation, and ANR prevention. |
+| [`DESIGN.md`](./DESIGN.md) / [`AGENTS.md`](./AGENTS.md) | OLED/Liquid Glass visual constitution and engineering guide for desktop (`app-android/DESIGN.md` and `app-android/AGENTS.md` for Android). |
 
 ---
 
-## Contribuciones
+## Contributing
 
-Revisa [`CONTRIBUTING.md`](./CONTRIBUTING.md) para requisitos locales, flujo en `master` y comandos de verificación antes de enviar cambios.
+See [`CONTRIBUTING.md`](./CONTRIBUTING.md) for local requirements, workflow on `master`, and verification commands before submitting changes.
 
 ---
 
 ## Changelog
 
-Versión actual **`v0.1.0`**. El historial de cambios está en [`CHANGELOG.md`](./CHANGELOG.md).
+Current version **`v0.1.0`**. Change history is maintained in [`CHANGELOG.md`](./CHANGELOG.md).
 
 ---
 
-## Licencia
+## License
 
-Distribuido bajo la **Licencia MIT**. Consulta [`LICENSE`](./LICENSE) para más información.
+Distributed under the **MIT License**. See [`LICENSE`](./LICENSE) for details.

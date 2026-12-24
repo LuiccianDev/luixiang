@@ -2,86 +2,86 @@
 
 # Luixiang Android
 
-**Cliente compañero de escritorio para Android, telemetría en vivo y puente v1.2 con Luixiang Notch**
+**Desktop companion client for Android, live telemetry, and v1.2 bridge with Luixiang Notch**
 
 [![Kotlin](https://img.shields.io/badge/Kotlin-2.4.21-7F52FF?style=flat-square&logo=kotlin&logoColor=white)](https://kotlinlang.org)
 [![Jetpack Compose](https://img.shields.io/badge/Jetpack%20Compose-Material%203-6D4CD4?style=flat-square&logo=jetpackcompose&logoColor=white)](https://developer.android.com/compose)
 [![Android SDK](https://img.shields.io/badge/Android-SDK%2024%E2%80%9336-1F7A68?style=flat-square&logo=android&logoColor=white)](https://developer.android.com)
-[![Protocolo](https://img.shields.io/badge/Puente-Protocolo%20v1.2-6D4CD4?style=flat-square)](docs/BRIDGE_PROTOCOL.md)
+[![Protocol](https://img.shields.io/badge/Puente-Protocolo%20v1.2-6D4CD4?style=flat-square)](docs/BRIDGE_PROTOCOL.md)
 
-[Inicio](../README.md) &middot; [Páginas](#páginas-sincronizadas) &middot; [Arquitectura](#arquitectura) &middot; [Transportes](#transportes-y-enlace-con-windows) &middot; [Seguridad](#seguridad-en-android) &middot; [Compilación](#compilación-y-pruebas) &middot; [Documentación](#documentación)
+[Home](../README.md) &middot; [Pages](#synchronized-pages) &middot; [Architecture](#architecture) &middot; [Transports](#transports-and-windows-pairing) &middot; [Security](#android-security) &middot; [Build](#build-and-tests) &middot; [Documentation](#documentation)
 
 </div>
 
 ---
 
-**Luixiang Android** (DeskDeck) es la aplicación compañera Android del proyecto [**Luixiang**](../README.md), desarrollada en **Kotlin `2.4.21`**, **AGP `9.1.1`**, **Jetpack Compose (Material 3)** y **Ktor `3.1.2`**, con identificador de paquete `com.luixiang.deskdeck`.
+**Luixiang Android** (DeskDeck) is the Android companion app for the [**Luixiang**](../README.md) project, built with **Kotlin `2.4.21`**, **AGP `9.1.1`**, **Jetpack Compose (Material 3)**, and **Ktor `3.1.2`**, under package ID `com.luixiang.deskdeck`.
 
-Cuando no hay PC conectado, opera en modo local en espera (reloj, notas locales, temporizadores y cronómetro con cero despertares en reposo); al enlazarse con Windows (`../rust-windows/`), sincroniza telemetría en vivo cada 1 s, audio WASAPI, letras, controles del Notch y aprobaciones de agentes IA mediante el protocolo **v1.2**.
+When no PC is connected, it runs in local standby mode (clock, local notes, timers, and stopwatch with zero idle wakeups); once paired with Windows (`../rust-windows/`), it synchronizes live 1 s telemetry, WASAPI audio, lyrics, Notch controls, and AI agent approvals over the **v1.2** protocol.
 
 ---
 
-## Páginas Sincronizadas
+## Synchronized Pages
 
-`DeskPageStateDiff.kt` publica **9 páginas activas sincronizadas** en el `HorizontalPager` (el enum `DeskPageId` conserva `PRODUCTIVITY` como 10º valor filtrado del pager):
+`DeskPageStateDiff.kt` exposes **9 active synchronized pages** in the `HorizontalPager` (the `DeskPageId` enum retains `PRODUCTIVITY` as a 10th value filtered out of the pager):
 
-| # | `DeskPageId` | Página | Función principal |
+| # | `DeskPageId` | Page | Primary Role |
 | :-: | :--- | :--- | :--- |
-| 1 | `HOME` | **Desk Overview** | Reloj digital, reproductor multimedia compacto y salud rápida del hardware. |
-| 2 | `MUSIC` | **Now Playing** | Carátula, controles de reproducción, selector de salida y letras sincronizadas en vivo (`media_lyrics`). |
-| 3 | `TELEMETRY_DASHBOARD` | **Live Charts** | Medidores de arco **240°** a 60 fps (CPU, RAM, GPU) con marca >85 %, gráficas históricas y umbrales (`system_stats`). |
-| 4 | `DECK_GAUGES` | **Control Deck** | Perfiles de macros (*Work*, *Gaming*, *Streaming*) y acuses `ack` correlacionados (`action`). |
-| 5 | `PC_CONTROLS` | **PC Controls & Audio** | Mezclador WASAPI por aplicación, nivel/silencio de micrófono (`audio_mixer`), brillo y acciones de energía. |
-| 6 | `AGENTS_NOTCH` | **Agents** | Tarjetas en vivo para aprobar/rechazar herramientas MCP y lista de sesiones activas (`agents_mirror`). |
-| 7 | `NOTCH_CONTROLS` | **Notch & Shelf** | Acciones rápidas del Notch (`notch_controls`) y envío directo / **Compartir (`ACTION_SEND`)** → Estante. |
-| 8 | `STAY_AWAKE` | **Stay Awake** | Dial Keep-Awake y temporizador Pomodoro sincronizados (`stay_awake_pomodoro`). |
-| 9 | `NOTES` | **Notes** | Notas rápidas fijadas y sincronizadas bidireccionalmente con SQLite en Windows (`notes_sync`). |
+| 1 | `HOME` | **Desk Overview** | Digital clock, compact media player, and quick hardware health summary. |
+| 2 | `MUSIC` | **Now Playing** | Album art, playback controls, output device picker, and live synced lyrics (`media_lyrics`). |
+| 3 | `TELEMETRY_DASHBOARD` | **Live Charts** | 60 fps **240°** arc gauges (CPU, RAM, GPU) with >85 % threshold ticks, history charts, and alerts (`system_stats`). |
+| 4 | `DECK_GAUGES` | **Control Deck** | Macro profiles (*Work*, *Gaming*, *Streaming*) and correlated `ack` receipts (`action`). |
+| 5 | `PC_CONTROLS` | **PC Controls & Audio** | Per-app WASAPI mixer, mic level/mute (`audio_mixer`), brightness, and power actions. |
+| 6 | `AGENTS_NOTCH` | **Agents** | Live cards to approve/deny MCP tools and the active sessions list (`agents_mirror`). |
+| 7 | `NOTCH_CONTROLS` | **Notch & Shelf** | Quick Notch actions (`notch_controls`) and direct send / **Share (`ACTION_SEND`)** → Shelf. |
+| 8 | `STAY_AWAKE` | **Stay Awake** | Synchronized Keep-Awake dial and Pomodoro timer (`stay_awake_pomodoro`). |
+| 9 | `NOTES` | **Notes** | Pinned quick notes synchronized bidirectionally with SQLite on Windows (`notes_sync`). |
 
-Integra tema dual (**Claro Ivory** y **Oscuro OLED**) con fondo ambiental AGSL y cambio de idioma en vivo (**Sistema / English / Español**) sin recrear `MainActivity`.
-
----
-
-## Arquitectura
-
-La app sigue una arquitectura **MVVM en capas** diseñada para aislar recomposiciones en Compose y mantener 60 fps constantes. Para el diagrama completo y detalles de rendimiento, consulta [`docs/ARCHITECTURE.md`](./docs/ARCHITECTURE.md).
-
-| Capa | Ubicación | Responsabilidad |
-| :--- | :--- | :--- |
-| **UI** | `ui/` | Pantallas, componentes visuales, tema `DeskDeckTheme` y `HorizontalPager`. |
-| **Estado** | `viewmodel/` | `DeskViewModel`, coordinadores y `HostTelemetryViewModel`. |
-| **Servicio** | `service/` | `HostMonitorService` (monitor en primer plano vía WebSocket + respaldo HTTP). |
-| **Datos y Puente** | `data/` | Cliente DeskDeck v1.2 (WS/REST/RFCOMM), preferencias DataStore, bóveda Keystore y telemetría. |
+It includes a dual theme (**Ivory Light** and **OLED Obsidian**) with an AGSL ambient backdrop and live language switching (**System / English / Spanish**) without recreating `MainActivity`.
 
 ---
 
-## Transportes y Enlace con Windows
+## Architecture
 
-Negocia automáticamente **7 capacidades v1.2** en `hello` / `hello_ack` sobre 3 transportes:
+The app follows a **layered MVVM** architecture designed to isolate Compose recompositions and maintain a steady 60 fps. For the full diagram and performance details, see [`docs/ARCHITECTURE.md`](./docs/ARCHITECTURE.md).
 
-| Transporte | Modo en Android | Enlace y uso |
+| Layer | Location | Responsibility |
 | :--- | :--- | :--- |
-| **USB (`adb reverse`)** | `USB_ADB` | `127.0.0.1:8765` (`ws://` + `http://`) por túnel USB. Recomendado; no requiere reglas de Firewall. |
-| **Wi-Fi LAN (Opt-in)** | `WIFI_LAN` | `wss://<IP-LAN>:8765/ws` + `https://.../api/*` con pinning `SHA-256` vía QR efímero de 60 s. |
-| **Bluetooth RFCOMM** | `BLUETOOTH_RFCOMM` | `BluetoothSocket` SPP (`94f39d29-7d6d-437d-973b-fba39e49d4ee`), NDJSON y auth en primer frame. |
+| **UI** | `ui/` | Screens, visual components, `DeskDeckTheme`, and `HorizontalPager`. |
+| **State** | `viewmodel/` | `DeskViewModel`, coordinators, and `HostTelemetryViewModel`. |
+| **Service** | `service/` | `HostMonitorService` (foreground monitor over WebSocket + HTTP fallback). |
+| **Data & Bridge** | `data/` | DeskDeck v1.2 client (WS/REST/RFCOMM), DataStore preferences, Keystore vault, and telemetry. |
+
+---
+
+## Transports and Windows Pairing
+
+Automatically negotiates **7 v1.2 capabilities** during `hello` / `hello_ack` across 3 transports:
+
+| Transport | Android Mode | Link & Usage |
+| :--- | :--- | :--- |
+| **USB (`adb reverse`)** | `USB_ADB` | `127.0.0.1:8765` (`ws://` + `http://`) over USB tunnel. Recommended; no Firewall rules required. |
+| **Wi-Fi LAN (Opt-in)** | `WIFI_LAN` | `wss://<IP-LAN>:8765/ws` + `https://.../api/*` with `SHA-256` pinning via ephemeral 60 s QR code. |
+| **Bluetooth RFCOMM** | `BLUETOOTH_RFCOMM` | `BluetoothSocket` SPP (`94f39d29-7d6d-437d-973b-fba39e49d4ee`), NDJSON, and first-frame auth. |
 
 > [!NOTE]
-> Para configurar el **Firewall de Windows en perfil Privado (TCP 8765)** en modo Wi-Fi LAN o diagnosticar red, consulta [`../docs/ANDROID_CONNECTION_GUIDE.md`](../docs/ANDROID_CONNECTION_GUIDE.md).
+> To configure the **Windows Firewall on the Private profile (TCP 8765)** for Wi-Fi LAN mode or troubleshoot networking, see [`../docs/ANDROID_CONNECTION_GUIDE.md`](../docs/ANDROID_CONNECTION_GUIDE.md).
 
 ---
 
-## Seguridad en Android
+## Android Security
 
-- **Solo red local (`BridgeEndpointValidator`):** bloquea IPs públicas y dominios externos antes de abrir sockets; en `USB_ADB` solo loopback, en `WIFI_LAN` solo redes locales y en `BLUETOOTH_RFCOMM` valida formato MAC.
-- **Anti-CSWSH y sin secretos en URL:** nunca envía header `Origin` ni tokens en query strings (`?token=...`). Autentica con `Authorization: Bearer <token>` (o frame inicial `{"type":"auth","token":"..."}` en Bluetooth).
-- **TLS 1.3 + Pinning `SHA-256` obligatorio en Wi-Fi:** rechaza conexiones LAN sin cifrar o con huella distinta a la del QR de 60 s (el QR nunca contiene el token).
-- **Custodia por hardware (`SecureTokenVault`):** el token se cifra con **Android Keystore (`AES/GCM/NoPadding`)** sin escribir secretos en claro en DataStore ni logs.
-- **Privacidad de archivos:** la selección de iconos personalizados usa el **Android Photo Picker** nativo sin pedir permisos amplios de almacenamiento.
+- **Local network only (`BridgeEndpointValidator`):** blocks public IPs and external domains before opening sockets; `USB_ADB` allows loopback only, `WIFI_LAN` allows local networks only, and `BLUETOOTH_RFCOMM` validates MAC format.
+- **Anti-CSWSH and zero secrets in URLs:** never sends an `Origin` header or tokens in query strings (`?token=...`). Authenticates via `Authorization: Bearer <token>` (or initial `{"type":"auth","token":"..."}` frame on Bluetooth).
+- **TLS 1.3 + mandatory `SHA-256` Pinning on Wi-Fi:** rejects unencrypted LAN connections or fingerprints that do not match the 60 s QR code (the QR never contains the token).
+- **Hardware-backed custody (`SecureTokenVault`):** encrypts the token with **Android Keystore (`AES/GCM/NoPadding`)** without writing plaintext secrets to DataStore or logs.
+- **File privacy:** custom icon selection uses the native **Android Photo Picker** without requesting broad storage permissions.
 
 ---
 
-## Compilación y Pruebas
+## Build and Tests
 
-**Requisitos:** JDK 11+ (probado con JDK 21), Android SDK 36 (`minSdk 24`, `targetSdk 36`, `compileSdk 36.1`) y Gradle Wrapper `9.3.1`.
+**Requirements:** JDK 11+ (tested with JDK 21), Android SDK 36 (`minSdk 24`, `targetSdk 36`, `compileSdk 36.1`), and Gradle Wrapper `9.3.1`.
 
 ```powershell
 # Desde la raíz del proyecto (auto-detecta ANDROID_HOME y adb)
@@ -97,13 +97,13 @@ npm run android:adb-reverse   # Crea túnel USB adb reverse tcp:8765 tcp:8765
 
 ---
 
-## Documentación
+## Documentation
 
-| Documento | Contenido |
+| Document | Contents |
 | :--- | :--- |
-| [`docs/ARCHITECTURE.md`](./docs/ARCHITECTURE.md) | Topología MVVM, aislamiento de recomposición, prevención de ANR y Canvas a 60 fps. |
-| [`docs/BRIDGE_PROTOCOL.md`](./docs/BRIDGE_PROTOCOL.md) | Contrato técnico v1.2: REST, WebSocket `/ws`, Bluetooth RFCOMM NDJSON, esquema QR, comandos y eventos. |
-| [`DESIGN.md`](./DESIGN.md) | Sistema visual **Claro Ivory / Oscuro OLED**, tipografía y física de movimiento. |
-| [`AGENTS.md`](./AGENTS.md) | Invariantes de rendimiento/seguridad y estándares de prueba en Compose/Ktor. |
-| [`../docs/ANDROID_CONNECTION_GUIDE.md`](../docs/ANDROID_CONNECTION_GUIDE.md) | Configuración de Firewall Privado en Windows y pasos de conexión PC ↔ Android. |
-| [`../README.md`](../README.md) | Portada general de **Luixiang**. |
+| [`docs/ARCHITECTURE.md`](./docs/ARCHITECTURE.md) | MVVM topology, recomposition isolation, ANR prevention, and 60 fps Canvas rendering. |
+| [`docs/BRIDGE_PROTOCOL.md`](./docs/BRIDGE_PROTOCOL.md) | v1.2 technical contract: REST, WebSocket `/ws`, Bluetooth RFCOMM NDJSON, QR schema, commands, and events. |
+| [`DESIGN.md`](./DESIGN.md) | **Ivory Light / OLED Obsidian** visual system, typography, and motion physics. |
+| [`AGENTS.md`](./AGENTS.md) | Performance/security invariants and Compose/Ktor testing standards. |
+| [`../docs/ANDROID_CONNECTION_GUIDE.md`](../docs/ANDROID_CONNECTION_GUIDE.md) | Windows Private Firewall setup and PC ↔ Android pairing steps. |
+| [`../README.md`](../README.md) | General **Luixiang** overview. |

@@ -1,24 +1,24 @@
-# PERSISTENCE_AND_STORAGE.md — Esquemas de Persistencia Local, SQLite y Exclusiones
+# PERSISTENCE_AND_STORAGE.md — Local Persistence Schemas, SQLite, and Exclusions
 
-Especificación exacta de dónde vive cada dato en **Windows 10/11**, cómo se serializa de forma segura, qué reglas de respaldo `.bak` aplican al editar archivos externos y qué datos tienen **prohibición absoluta** de guardarse en texto plano.
+Exact specification of where every piece of data lives on **Windows 10/11**, how it is safely serialized, what `.bak` backup rules apply when editing external files, and which data is **strictly prohibited** from being stored in plaintext.
 
 ---
 
-## 1. Mapa de Almacenamiento en Windows
+## 1. Windows Storage Map
 
-| Almacén | Ubicación exacta en Windows | Contenido permitido | Cifrado / Protección |
+| Store | Exact Location on Windows | Allowed Content | Encryption / Protection |
 | :--- | :--- | :--- | :--- |
-| **Configuración del usuario** | `%APPDATA%\Luixiang\config.json` | Preferencias visuales, atajos, configuración opt-in de Android Bridge, los 13 permisos MCP y metadatos de dispositivos vinculados (sin secretos). | Escritura atómica (`config.json.tmp` → rename) + ACL de usuario Windows. |
-| **Base de datos local** | `%LOCALAPPDATA%\Luixiang\luixiang.db` (SQLite · WAL mode) | Notas rápidas, tareas (`Todo`), ítems de Bandeja (`Shelf`), historial filtrado del portapapeles y anillo de auditoría sin payloads. | Permisos NTFS del usuario actual + WAL (`PRAGMA journal_mode = WAL`). |
-| **Certificado TLS LAN** | `%LOCALAPPDATA%\Luixiang\certs\lan-bridge.pem` | Certificado autofirmado para Wi-Fi LAN (`wss://`) + huella `SHA-256`. | Clave privada protegida con DPAPI (`lan-bridge.key.dpapi`). |
-| **Bóveda de Secretos** | Windows Credential Manager (`CRED_TYPE_GENERIC`) | `luixiang/gemini_api` y `luixiang/deskdeck_bridge_token`. | **Windows DPAPI** (`CryptProtectData`) + **Windows Hello** opt-in. |
-| **Respaldos MCP** | Junto al archivo original del cliente (`*.bak`) | Copia intacta previa a cualquier inyección del botón `Connect`. | Conserva permisos originales del archivo del cliente. |
+| **User configuration** | `%APPDATA%\Luixiang\config.json` | Visual preferences, shortcuts, opt-in Android Bridge settings, the 13 MCP permissions, and paired device metadata (no secrets). | Atomic write (`config.json.tmp` → rename) + Windows user ACL. |
+| **Local database** | `%LOCALAPPDATA%\Luixiang\luixiang.db` (SQLite · WAL mode) | Quick notes, tasks (`Todo`), Shelf items (`Shelf`), filtered clipboard history, and zero-payload audit ring buffer. | Current-user NTFS permissions + WAL (`PRAGMA journal_mode = WAL`). |
+| **LAN TLS certificate** | `%LOCALAPPDATA%\Luixiang\certs\lan-bridge.pem` | Self-signed certificate for Wi-Fi LAN (`wss://`) + `SHA-256` fingerprint. | Private key protected with DPAPI (`lan-bridge.key.dpapi`). |
+| **Secret Vault** | Windows Credential Manager (`CRED_TYPE_GENERIC`) | `luixiang/gemini_api` and `luixiang/deskdeck_bridge_token`. | **Windows DPAPI** (`CryptProtectData`) + opt-in **Windows Hello**. |
+| **MCP backups** | Next to the original client file (`*.bak`) | Unmodified copy taken before any `Connect` button injection. | Preserves the original client file permissions. |
 
 ---
 
-## 2. Esquema Canónico de `%APPDATA%\Luixiang\config.json`
+## 2. Canonical Schema of `%APPDATA%\Luixiang\config.json`
 
-Incluye siempre `schemaVersion` para migraciones limpias entre versiones sin perder preferencias:
+Always includes `schemaVersion` for clean migrations across versions without losing preferences:
 
 ```json
 {
@@ -113,11 +113,11 @@ Incluye siempre `schemaVersion` para migraciones limpias entre versiones sin per
 }
 ```
 
-> **Invariante al cargar `config.json`:** Al arrancar y al guardar, Rust invoca `enforce_invariants()` para validar `language` (`'en'` | `'es'` sanitizado), asegurar que `delete_clear_items` nunca quede activo sin permiso de lectura y normalizar `autoLockMinutes` (`0 | 2 | 5 | 15`) y `askAiProfile` (`'fast' | 'balanced'`). Los campos legados `ringConfig` y `shortcuts.open_ring` permanecen aceptados en deserialización por retrocompatibilidad aunque la UI de Action Ring fue retirada.
+> **Invariant on `config.json` load:** On startup and save, Rust calls `enforce_invariants()` to validate `language` (sanitized `'en'` | `'es'`), guarantee `delete_clear_items` is never active without a reading permission, and normalize `autoLockMinutes` (`0 | 2 | 5 | 15`) and `askAiProfile` (`'fast' | 'balanced'`). Legacy fields `ringConfig` and `shortcuts.open_ring` remain accepted during deserialization for backward compatibility even though the Action Ring UI was retired.
 
 ---
 
-## 3. Esquema SQLite (`%LOCALAPPDATA%\Luixiang\luixiang.db`)
+## 3. SQLite Schema (`%LOCALAPPDATA%\Luixiang\luixiang.db`)
 
 ```sql
 PRAGMA journal_mode = WAL;
@@ -142,7 +142,7 @@ CREATE TABLE IF NOT EXISTS shelf_items (
   item_id TEXT PRIMARY KEY,
   kind TEXT NOT NULL,            -- 'file' | 'link' | 'text'
   title TEXT NOT NULL,
-  ref_value TEXT NOT NULL,       -- ruta local o URL
+  ref_value TEXT NOT NULL,       -- local path or URL
   added_at_ms INTEGER NOT NULL
 );
 
@@ -154,7 +154,7 @@ CREATE TABLE IF NOT EXISTS clipboard_history (
   captured_at_ms INTEGER NOT NULL
 );
 
--- Auditoría estrictamente SIN payloads (0 bytes de argumentos ni respuestas)
+-- Strictly zero-payload audit log (0 bytes of arguments or responses)
 CREATE TABLE IF NOT EXISTS connection_audit (
   id TEXT PRIMARY KEY,
   timestamp_utc_ms INTEGER NOT NULL,
@@ -186,32 +186,32 @@ CREATE TABLE IF NOT EXISTS hydration_daily (
 CREATE INDEX IF NOT EXISTS idx_audit_time ON connection_audit(timestamp_utc_ms DESC);
 ```
 
-### Política de Retención y Límites
-- **`connection_audit`:** Máximo `500` registros más recientes (rotación FIFO automática al insertar) y botón **Limpiar** desde UI (`audit_clear`).
-- **`clipboard_history`:** Máximo `100` entradas no fijadas. Antes de insertar, **siempre** comprobar `is_clipboard_concealed(...)` y descartar cualquier ítem de gestores de contraseñas sin tocar disco.
-- **`notifications`:** Máximo `50` alertas recientes en cola.
-- **`hydration_daily`:** Mantiene registro diario local (`YYYY-MM-DD`, objetivo base `1500 ml`) con poda automática de entradas mayores a **90 días**.
+### Retention Policy and Limits
+- **`connection_audit`:** Max `500` most recent entries (automatic FIFO rotation on insert) plus a **Clear** button in the UI (`audit_clear`).
+- **`clipboard_history`:** Max `100` unpinned entries. Before inserting, **always** check `is_clipboard_concealed(...)` and drop any password-manager item without touching disk.
+- **`notifications`:** Max `50` recent alerts in the queue.
+- **`hydration_daily`:** Keeps a local daily log (`YYYY-MM-DD`, base goal `1500 ml`) with automatic pruning of entries older than **90 days**.
 
-Para reglas completas de seguridad y cifrado, consulta [`SECURITY_AND_VAULT.md`](./SECURITY_AND_VAULT.md).
-
----
-
-## 4. Política de Respaldo `.bak` para Clientes MCP Externos
-
-Cuando el usuario hace clic en **Connect** en **MCP y Agentes**, `rust-windows` debe seguir este algoritmo atómico:
-
-1. Localizar el archivo destino (`claude_desktop_config.json`, `mcp.json`, `config.toml` o `mcp_config.json`).
-2. Si existe, copiarlo íntegramente a `<ruta>.bak` (o `<ruta>.<timestamp>.bak` si ya existe un `.bak`) **antes** de modificarlo.
-3. Parsear el JSON/TOML existente preservando todas las demás claves y servidores MCP del usuario.
-4. Inyectar o actualizar únicamente el bloque `luixiang` (con `startup_timeout_sec = 30` y `tool_timeout_sec = 180` en Codex).
-5. Escribir a `<ruta>.tmp` y renombrar atómicamente sobre `<ruta>`.
-6. Al desconectar (`connect: false`), eliminar solo la entrada `luixiang` sin alterar el resto del archivo.
+For full security and encryption rules, see [`SECURITY_AND_VAULT.md`](./SECURITY_AND_VAULT.md).
 
 ---
 
-## 5. Lista Roja — Datos Prohibidos en Texto Plano o `localStorage`
+## 4. `.bak` Backup Policy for External MCP Clients
 
-- [ ] **Nunca** persistir `GEMINI_API_KEY` ni el Bearer token de DeskDeck en `config.json`, SQLite, logs ni `localStorage`.
-- [ ] **Nunca** guardar argumentos ni respuestas de llamadas MCP en `connection_audit` ni en archivos de log.
-- [ ] **Nunca** almacenar ítems del portapapeles con formatos `ExcludeClipboardContentFromMonitorProcessing`, `CanIncludeInClipboardHistory` u `org.nspasteboard.ConcealedType`.
-- [ ] **Nunca** incluir el Bearer token dentro del JSON del código QR efímero de 60 s.
+When the user clicks **Connect** in **MCP & Agents**, `rust-windows` follows this atomic algorithm:
+
+1. Locate the target file (`claude_desktop_config.json`, `mcp.json`, `config.toml`, or `mcp_config.json`).
+2. If it exists, copy it verbatim to `<path>.bak` (or `<path>.<timestamp>.bak` if a `.bak` already exists) **before** modifying it.
+3. Parse the existing JSON/TOML preserving all other user keys and MCP servers.
+4. Inject or update only the `luixiang` entry (with `startup_timeout_sec = 30` and `tool_timeout_sec = 180` for Codex).
+5. Write to `<path>.tmp` and atomically rename over `<path>`.
+6. On disconnect (`connect: false`), remove only the `luixiang` entry without altering the rest of the file.
+
+---
+
+## 5. Red List — Data Prohibited in Plaintext or `localStorage`
+
+- [ ] **Never** persist `GEMINI_API_KEY` or the DeskDeck Bearer token in `config.json`, SQLite, logs, or `localStorage`.
+- [ ] **Never** store MCP call arguments or responses in `connection_audit` or log files.
+- [ ] **Never** store clipboard items flagged with `ExcludeClipboardContentFromMonitorProcessing`, `CanIncludeInClipboardHistory`, or `org.nspasteboard.ConcealedType`.
+- [ ] **Never** include the Bearer token inside the ephemeral 60 s QR code JSON.

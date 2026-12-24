@@ -1,15 +1,15 @@
-# Guía de Contribución
+# Contributing Guide
 
-Gracias por contribuir a **Luixiang**. Esta guía resume el flujo de trabajo, los requisitos locales y las comprobaciones obligatorias antes de integrar cambios.
+Thank you for contributing to **Luixiang**. This guide summarizes the workflow, local requirements, and mandatory checks before integrating changes.
 
-## Requisitos Previos
+## Prerequisites
 
-- **Node.js 20+** y `npm`
-- **Rust** (toolchain MSVC) y **Visual Studio 2022 Build Tools** con carga de trabajo C++ para compilar `rust-windows/`
-- **Android SDK** (opcional, requerido únicamente para compilar o probar `app-android/`)
+- **Node.js 20+** and `npm`
+- **Rust** (MSVC toolchain) and **Visual Studio 2022 Build Tools** with the C++ workload to compile `rust-windows/`
+- **Android SDK** (optional, required only to build or test `app-android/`)
 - **Git**
 
-## Configuración Local
+## Local Setup
 
 ```powershell
 git clone https://github.com/LuiccianDev/luixiang.git
@@ -18,41 +18,41 @@ npm install
 npm run dev:desktop
 ```
 
-## Flujo de Ramas y Commits
+## Branching and Commit Workflow
 
-- La rama principal del repositorio es **`master`**.
-- Crea ramas descriptivas para cambios medianos o grandes (por ejemplo: `feat/bridge-telemetry`, `fix/tray-scaling`, `docs/security-guide`).
-- Usa mensajes de commit claros siguiendo [Conventional Commits](https://www.conventionalcommits.org/):
-  - `feat(...)`: nueva funcionalidad
-  - `fix(...)`: corrección de error
-  - `docs(...)`: cambios de documentación
-  - `chore(...)`: mantenimiento, configuración o recursos
+- The repository's primary branch is **`master`**.
+- Create descriptive branches for medium or large changes (for example: `feat/bridge-telemetry`, `fix/tray-scaling`, `docs/security-guide`).
+- Use clear commit messages following [Conventional Commits](https://www.conventionalcommits.org/):
+  - `feat(...)`: new functionality
+  - `fix(...)`: bug fix
+  - `docs(...)`: documentation changes
+  - `chore(...)`: maintenance, configuration, or assets
 
-## Reglas de Seguridad y Diseño
+## Security and Design Rules
 
-- **Zero-Secrets en frontend:** nunca agregues claves API, tokens ni credenciales en `src/`, `localStorage` ni `config.json`. Todo secreto vive en DPAPI (Windows) o Android Keystore (`AES-256-GCM`).
-- **Cambios mínimos y enfocados:** mantén cada PR limitado a un objetivo concreto sin refactorizaciones no relacionadas.
-- **Idioma e i18n:** si añades texto visible en la interfaz, mantén paridad exacta entre `src/i18n/es.ts` y `src/i18n/en.ts`.
+- **Zero-Secrets in Frontend:** never add API keys, tokens, or credentials to `src/`, `localStorage`, or `config.json`. All secrets live in DPAPI (Windows) or Android Keystore (`AES-256-GCM`).
+- **Minimal, Focused Changes:** keep each PR scoped to a single concrete objective without unrelated refactors.
+- **Language and i18n:** when adding user-visible UI text, maintain exact parity between `src/i18n/es.ts` and `src/i18n/en.ts`.
 
-## Verificación Obligatoria
+## Mandatory Verification
 
-Ejecuta los comandos correspondientes al área modificada antes de abrir o mergear cambios:
+Run the commands matching the modified area before opening or merging changes:
 
 ```powershell
-# Frontend TypeScript (lint, strict types, tests y build)
+# Frontend TypeScript (lint, strict types, tests, and build)
 npm run lint
 npx tsc --noEmit --noUnusedLocals --noUnusedParameters
 npm run test
 npm run build
 
-# Host nativo Rust (requiere MSVC link.exe en PATH o Developer Shell)
+# Native Rust host (requires MSVC link.exe in PATH or Developer Shell)
 npm run rust:check
 npm run rust:test
 
-# Cliente Android (si se modifica app-android/)
+# Android client (if app-android/ is modified)
 npm run android:test
 ```
 
-## Documentación
+## Documentation
 
-Si tus cambios afectan comandos IPC, esquemas de persistencia, permisos MCP o el protocolo del puente, actualiza la guía correspondiente en `docs/` o `app-android/docs/` y registra los cambios visibles en [`CHANGELOG.md`](./CHANGELOG.md).
+If your changes affect IPC commands, persistence schemas, MCP permissions, or the bridge protocol, update the corresponding guide in `docs/` or `app-android/docs/` and record visible changes in [`CHANGELOG.md`](./CHANGELOG.md).
