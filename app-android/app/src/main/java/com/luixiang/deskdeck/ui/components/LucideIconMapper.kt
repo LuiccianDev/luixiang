@@ -17,6 +17,9 @@ fun lucideDrawableForKey(key: String, labelHint: String = ""): Int? {
     // App-specific audio mixer hints take priority so generic keys never flatten distinct apps.
     when {
         normHint.contains("spotify") || normHint.contains("music") -> return LucideR.drawable.lucide_ic_disc_3
+        normHint.contains("whatsapp") -> return LucideR.drawable.lucide_ic_messages_square
+        normHint.contains("warp") -> return LucideR.drawable.lucide_ic_square_terminal
+        normHint.contains("antigravity") -> return LucideR.drawable.lucide_ic_orbit
         normHint.contains("discord") || normHint.contains("slack") || normHint.contains("teams") || normHint.contains("chat") ->
             return LucideR.drawable.lucide_ic_message_circle
         normHint.contains("chrome") || normHint.contains("edge") || normHint.contains("firefox") || normHint.contains("browser") ->
@@ -26,6 +29,9 @@ fun lucideDrawableForKey(key: String, labelHint: String = ""): Int? {
 
     return when (normKey) {
         "terminal" -> LucideR.drawable.lucide_ic_terminal
+        "warp" -> LucideR.drawable.lucide_ic_square_terminal
+        "antigravity" -> LucideR.drawable.lucide_ic_orbit
+        "whatsapp" -> LucideR.drawable.lucide_ic_messages_square
         "code" -> LucideR.drawable.lucide_ic_code_xml
         "browser", "globe", "web" -> LucideR.drawable.lucide_ic_globe
         "files", "folder" -> LucideR.drawable.lucide_ic_folder
@@ -58,6 +64,13 @@ fun lucideDrawableForKey(key: String, labelHint: String = ""): Int? {
         "spark" -> LucideR.drawable.lucide_ic_sparkles
         "home" -> LucideR.drawable.lucide_ic_house
         "eye" -> LucideR.drawable.lucide_ic_eye
+        "camera" -> LucideR.drawable.lucide_ic_camera
+        "timer" -> LucideR.drawable.lucide_ic_timer
+        "check" -> LucideR.drawable.lucide_ic_list_checks
+        "clipboard" -> LucideR.drawable.lucide_ic_clipboard_list
+        "water" -> LucideR.drawable.lucide_ic_droplets
+        "collapse" -> LucideR.drawable.lucide_ic_minimize_2
+        "shell_style" -> LucideR.drawable.lucide_ic_panel_top
         else -> null
     }
 }

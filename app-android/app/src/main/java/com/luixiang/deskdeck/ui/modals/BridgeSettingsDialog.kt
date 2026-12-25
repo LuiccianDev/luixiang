@@ -71,7 +71,11 @@ import com.luixiang.deskdeck.data.model.AppSplashStyle
 import com.luixiang.deskdeck.data.model.BridgeConfig
 import com.luixiang.deskdeck.data.model.ConnectionMode
 import com.luixiang.deskdeck.data.model.ConnectionStatus
+import com.luixiang.deskdeck.data.model.CustomDeckProfile
+import com.luixiang.deskdeck.data.model.DeckProfilePreset
 import com.luixiang.deskdeck.data.model.DeskPageId
+import com.luixiang.deskdeck.data.model.MacroButton
+import com.luixiang.deskdeck.data.model.MacroProfileId
 import com.luixiang.deskdeck.ui.components.DeskModalMotionDefaults
 import com.luixiang.deskdeck.ui.components.EditorialSplashOverlay
 import com.luixiang.deskdeck.ui.components.IosSegmentedControl
@@ -113,7 +117,11 @@ fun BridgeSettingsDialog(
     onSetAppLanguage: (AppLanguage) -> Unit = {},
     onSetAmbientMotionEnabled: (Boolean) -> Unit = {},
     onSetShowBottomQuickControls: (Boolean) -> Unit = {},
-    onRetryReconnect: () -> Unit = {}
+    onRetryReconnect: () -> Unit = {},
+    onSelectMacroProfile: (MacroProfileId) -> Unit = {},
+    onSelectCustomProfile: (String) -> Unit = {},
+    onCreateCustomProfile: (String, DeckProfilePreset, List<MacroButton>) -> Unit = { _, _, _ -> },
+    onDeleteCustomProfile: (String) -> Unit = {}
 ) {
     val bridgeState = remember(
         state.config,
@@ -159,14 +167,22 @@ fun BridgeSettingsDialog(
         onSetAppLanguage = onSetAppLanguage,
         onSetAmbientMotionEnabled = onSetAmbientMotionEnabled,
         onSetShowBottomQuickControls = onSetShowBottomQuickControls,
-        onRetryReconnect = onRetryReconnect
+        onRetryReconnect = onRetryReconnect,
+        activeMacroProfile = state.activeMacroProfile,
+        activeCustomProfileId = state.activeCustomProfileId,
+        customDeckProfiles = state.customDeckProfiles,
+        macroProfiles = state.macroProfiles,
+        onSelectMacroProfile = onSelectMacroProfile,
+        onSelectCustomProfile = onSelectCustomProfile,
+        onCreateCustomProfile = onCreateCustomProfile,
+        onDeleteCustomProfile = onDeleteCustomProfile
     )
 }
 
 /**
  * Light-Only Modular Settings dialog with 3 clean domains:
  * 0. Connection (USB / Wi-Fi TLS 1.3 / Bluetooth, QR, Host/Port, Token, Test & Connect)
- * 1. Workspace (Monitor service, alert thresholds, visible pages, macros)
+ * 1. Workspace (Deck profiles, monitor service, alert thresholds, visible pages, macros)
  * 2. Preferences (Language, startup cover, screen behavior, city, dock visibility, protocol v1.2)
  *
  * Uses a single-column segmented layout in portrait (< 600.dp) and a 2-column master-detail
@@ -188,7 +204,15 @@ fun BridgeSettingsDialog(
     onSetAppLanguage: (AppLanguage) -> Unit = {},
     onSetAmbientMotionEnabled: (Boolean) -> Unit = {},
     onSetShowBottomQuickControls: (Boolean) -> Unit = {},
-    onRetryReconnect: () -> Unit = {}
+    onRetryReconnect: () -> Unit = {},
+    activeMacroProfile: MacroProfileId = MacroProfileId.WORK,
+    activeCustomProfileId: String? = null,
+    customDeckProfiles: List<CustomDeckProfile> = emptyList(),
+    macroProfiles: Map<MacroProfileId, List<MacroButton>> = emptyMap(),
+    onSelectMacroProfile: (MacroProfileId) -> Unit = {},
+    onSelectCustomProfile: (String) -> Unit = {},
+    onCreateCustomProfile: (String, DeckProfilePreset, List<MacroButton>) -> Unit = { _, _, _ -> },
+    onDeleteCustomProfile: (String) -> Unit = {}
 ) {
     var selectedTab by remember { mutableIntStateOf(0) }
     var previewSplashStyle by remember { mutableStateOf<AppSplashStyle?>(null) }
@@ -425,6 +449,14 @@ fun BridgeSettingsDialog(
                                         onUpdateThresholds = onUpdateThresholds,
                                         onAddMacroClick = onAddMacroClick,
                                         onResetMacros = onResetMacros,
+                                        activeMacroProfile = activeMacroProfile,
+                                        activeCustomProfileId = activeCustomProfileId,
+                                        customDeckProfiles = customDeckProfiles,
+                                        macroProfiles = macroProfiles,
+                                        onSelectMacroProfile = onSelectMacroProfile,
+                                        onSelectCustomProfile = onSelectCustomProfile,
+                                        onCreateCustomProfile = onCreateCustomProfile,
+                                        onDeleteCustomProfile = onDeleteCustomProfile,
                                         controlHeight = controlHeight
                                     )
                                 }

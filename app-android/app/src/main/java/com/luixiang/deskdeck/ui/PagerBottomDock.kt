@@ -2,12 +2,16 @@ package com.luixiang.deskdeck.ui
 
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -26,11 +30,13 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -41,6 +47,7 @@ import androidx.compose.ui.unit.sp
 import com.composables.icons.lucide.R as LucideR
 import com.luixiang.deskdeck.R
 import com.luixiang.deskdeck.data.model.DeskPageId
+import com.luixiang.deskdeck.ui.components.DeskPageMotionDefaults
 import com.luixiang.deskdeck.ui.theme.DeskTextPrimary
 import com.luixiang.deskdeck.ui.theme.FloatingDockActiveBubble
 import com.luixiang.deskdeck.ui.theme.FloatingDockActiveIcon
@@ -122,7 +129,20 @@ internal fun PagerBottomDock(
         .border(width = 1.dp, color = dockBorder, shape = CircleShape)
 
     val activeShortcutIndex = PrimaryDockShortcuts.indexOfFirst { it.pageId == currentPage }
+    val isPrimaryShortcutActive = !isSettingsOpen && activeShortcutIndex >= 0
     val isSecondaryPageActive = !isSettingsOpen && currentPage != null && activeShortcutIndex < 0
+    val primaryStep = if (isVerticalRail) slotSize + 4.dp else slotSize + slotGap
+    val slidingPrimaryIndex = if (activeShortcutIndex >= 0) activeShortcutIndex else 0
+    val slidingOffset by animateDpAsState(
+        targetValue = primaryStep * slidingPrimaryIndex,
+        animationSpec = DeskPageMotionDefaults.dockIndicatorSpringSpec(),
+        label = "dock_sliding_pill_offset"
+    )
+    val slidingAlpha by animateFloatAsState(
+        targetValue = if (isPrimaryShortcutActive) 1f else 0f,
+        animationSpec = DeskPageMotionDefaults.silkySpringSpec(),
+        label = "dock_sliding_pill_alpha"
+    )
 
     if (isVerticalRail) {
         Box(
@@ -176,25 +196,41 @@ internal fun PagerBottomDock(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
-                        PrimaryDockShortcuts.forEach { shortcut ->
-                            val targetIdx = pages.indexOf(shortcut.pageId)
-                            val isSelected = !isSettingsOpen && currentPage == shortcut.pageId
-                            DockIconSlot(
-                                drawableRes = shortcut.drawableRes,
-                                contentDescription = stringResource(shortcut.contentDescriptionRes),
-                                selected = isSelected,
-                                enabled = targetIdx >= 0,
-                                showSecondaryDot = false,
-                                size = slotSize,
-                                iconSize = iconSize,
-                                activeBubble = activeBubble,
-                                activeIconColor = activeIconColor,
-                                inactiveIconColor = inactiveIconColor,
-                                onClick = {
-                                    if (targetIdx >= 0) onJumpToPageIndex(targetIdx) else onOpenQuickHub()
-                                },
-                                modifier = Modifier.testTag("dock_nav_${shortcut.pageId.name}")
+                        Box {
+                            Box(
+                                modifier = Modifier
+                                    .offset(y = slidingOffset)
+                                    .size(slotSize)
+                                    .graphicsLayer { alpha = slidingAlpha }
+                                    .clip(CircleShape)
+                                    .background(activeBubble)
                             )
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                PrimaryDockShortcuts.forEach { shortcut ->
+                                    val targetIdx = pages.indexOf(shortcut.pageId)
+                                    val isSelected = !isSettingsOpen && currentPage == shortcut.pageId
+                                    DockIconSlot(
+                                        drawableRes = shortcut.drawableRes,
+                                        contentDescription = stringResource(shortcut.contentDescriptionRes),
+                                        selected = isSelected,
+                                        enabled = targetIdx >= 0,
+                                        showSecondaryDot = false,
+                                        drawOwnBubble = false,
+                                        size = slotSize,
+                                        iconSize = iconSize,
+                                        activeBubble = activeBubble,
+                                        activeIconColor = activeIconColor,
+                                        inactiveIconColor = inactiveIconColor,
+                                        onClick = {
+                                            if (targetIdx >= 0) onJumpToPageIndex(targetIdx) else onOpenQuickHub()
+                                        },
+                                        modifier = Modifier.testTag("dock_nav_${shortcut.pageId.name}")
+                                    )
+                                }
+                            }
                         }
 
                         DockIconSlot(
@@ -203,6 +239,7 @@ internal fun PagerBottomDock(
                             selected = isSecondaryPageActive,
                             enabled = true,
                             showSecondaryDot = isSecondaryPageActive,
+                            drawOwnBubble = true,
                             size = slotSize,
                             iconSize = iconSize,
                             activeBubble = activeBubble,
@@ -290,25 +327,41 @@ internal fun PagerBottomDock(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(slotGap)
             ) {
-                PrimaryDockShortcuts.forEach { shortcut ->
-                    val targetIdx = pages.indexOf(shortcut.pageId)
-                    val isSelected = !isSettingsOpen && currentPage == shortcut.pageId
-                    DockIconSlot(
-                        drawableRes = shortcut.drawableRes,
-                        contentDescription = stringResource(shortcut.contentDescriptionRes),
-                        selected = isSelected,
-                        enabled = targetIdx >= 0,
-                        showSecondaryDot = false,
-                        size = slotSize,
-                        iconSize = iconSize,
-                        activeBubble = activeBubble,
-                        activeIconColor = activeIconColor,
-                        inactiveIconColor = inactiveIconColor,
-                        onClick = {
-                            if (targetIdx >= 0) onJumpToPageIndex(targetIdx) else onOpenQuickHub()
-                        },
-                        modifier = Modifier.testTag("dock_nav_${shortcut.pageId.name}")
+                Box {
+                    Box(
+                        modifier = Modifier
+                            .offset(x = slidingOffset)
+                            .size(slotSize)
+                            .graphicsLayer { alpha = slidingAlpha }
+                            .clip(CircleShape)
+                            .background(activeBubble)
                     )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(slotGap)
+                    ) {
+                        PrimaryDockShortcuts.forEach { shortcut ->
+                            val targetIdx = pages.indexOf(shortcut.pageId)
+                            val isSelected = !isSettingsOpen && currentPage == shortcut.pageId
+                            DockIconSlot(
+                                drawableRes = shortcut.drawableRes,
+                                contentDescription = stringResource(shortcut.contentDescriptionRes),
+                                selected = isSelected,
+                                enabled = targetIdx >= 0,
+                                showSecondaryDot = false,
+                                drawOwnBubble = false,
+                                size = slotSize,
+                                iconSize = iconSize,
+                                activeBubble = activeBubble,
+                                activeIconColor = activeIconColor,
+                                inactiveIconColor = inactiveIconColor,
+                                onClick = {
+                                    if (targetIdx >= 0) onJumpToPageIndex(targetIdx) else onOpenQuickHub()
+                                },
+                                modifier = Modifier.testTag("dock_nav_${shortcut.pageId.name}")
+                            )
+                        }
+                    }
                 }
 
                 Spacer(
@@ -365,13 +418,21 @@ private fun DockIconSlot(
     activeIconColor: Color,
     inactiveIconColor: Color,
     onClick: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    drawOwnBubble: Boolean = true
 ) {
+    val interactionSource = remember { MutableInteractionSource() }
+    val isPressed by interactionSource.collectIsPressedAsState()
+    val pressScale by animateFloatAsState(
+        targetValue = if (isPressed) 0.90f else 1f,
+        animationSpec = DeskPageMotionDefaults.dockPressSpringSpec(),
+        label = "dock_slot_press_scale"
+    )
     val containerColor by animateColorAsState(
-        targetValue = if (selected) activeBubble else Color.Transparent,
+        targetValue = if (drawOwnBubble && selected) activeBubble else Color.Transparent,
         animationSpec = spring(
             dampingRatio = Spring.DampingRatioNoBouncy,
-            stiffness = Spring.StiffnessMediumLow
+            stiffness = DeskPageMotionDefaults.DOCK_INDICATOR_STIFFNESS
         ),
         label = "dock_slot_bg"
     )
@@ -381,16 +442,28 @@ private fun DockIconSlot(
             !enabled -> inactiveIconColor.copy(alpha = 0.35f)
             else -> inactiveIconColor
         },
-        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioNoBouncy,
+            stiffness = DeskPageMotionDefaults.DOCK_INDICATOR_STIFFNESS
+        ),
         label = "dock_slot_tint"
     )
 
     Box(
         modifier = modifier
             .size(size)
+            .graphicsLayer {
+                scaleX = pressScale
+                scaleY = pressScale
+            }
             .clip(CircleShape)
             .background(containerColor)
-            .clickable(enabled = enabled, onClick = onClick),
+            .clickable(
+                interactionSource = interactionSource,
+                indication = null,
+                enabled = enabled,
+                onClick = onClick
+            ),
         contentAlignment = Alignment.Center
     ) {
         Icon(

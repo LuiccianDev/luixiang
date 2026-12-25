@@ -539,6 +539,7 @@ fun ControlDeckGaugesPage(
     onToggleMute: () -> Unit,
     modifier: Modifier = Modifier,
     onSelectMacroProfile: (MacroProfileId) -> Unit = {},
+    onSelectCustomProfile: (String) -> Unit = {},
     onSelectPowerProfile: (PowerProfilePreset) -> Unit = {},
     onToggleMicMute: () -> Unit = {},
     onToggleOnAir: () -> Unit = {},
@@ -571,6 +572,7 @@ fun ControlDeckGaugesPage(
         },
         onMacroLongPress = onMacroLongPress,
         onSelectMacroProfile = onSelectMacroProfile,
+        onSelectCustomProfile = onSelectCustomProfile,
         modifier = modifier
     )
 }

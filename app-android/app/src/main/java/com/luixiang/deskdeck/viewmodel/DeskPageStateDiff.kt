@@ -67,6 +67,8 @@ internal fun areUiStatesEquivalentForPage(
                 old.reconnectState == new.reconnectState &&
                 old.lastCommandAck == new.lastCommandAck &&
                 old.activeMacroProfile == new.activeMacroProfile &&
+                old.activeCustomProfileId == new.activeCustomProfileId &&
+                old.customDeckProfiles == new.customDeckProfiles &&
                 old.activePowerProfile == new.activePowerProfile &&
                 old.macros == new.macros &&
                 old.audioMixer == new.audioMixer &&

@@ -249,4 +249,99 @@ class ControlDeckGridRobolectricTest {
         vm.selectPowerProfile(PowerProfilePreset.GAMING)
         assertEquals(PowerProfilePreset.GAMING, vm.uiState.value.activePowerProfile)
     }
+
+    @Test
+    fun controlDeck_includesWarpAntigravityWhatsappAndMigratesNonDestructively() {
+        val defaults = com.luixiang.deskdeck.data.model.DefaultDeskData.defaultMacros
+        val payloads = defaults.map { it.payload }.toSet()
+        assertTrue(payloads.contains("warp"))
+        assertTrue(payloads.contains("antigravity"))
+        assertTrue(payloads.contains("whatsapp"))
+        assertFalse(payloads.contains("open_settings"))
+
+        // Non-destructive v2 migration keeps user macros and appends only missing new apps once
+        val userMacro = com.luixiang.deskdeck.data.model.MacroButton(
+            id = "user_custom",
+            label = "My Tool",
+            iconKey = "bolt",
+            accent = com.luixiang.deskdeck.data.model.MacroAccent.BLUE,
+            actionType = com.luixiang.deskdeck.data.model.MacroActionType.APP_LAUNCH,
+            payload = "code"
+        )
+        val existingWarp = com.luixiang.deskdeck.data.model.MacroButton(
+            id = "custom_warp",
+            label = "Warp Dev",
+            iconKey = "warp",
+            accent = com.luixiang.deskdeck.data.model.MacroAccent.SLATE,
+            actionType = com.luixiang.deskdeck.data.model.MacroActionType.APP_LAUNCH,
+            payload = "warp"
+        )
+        val migrated = com.luixiang.deskdeck.data.preferences.migrateWorkMacrosV2(listOf(userMacro, existingWarp))
+        assertEquals(4, migrated.size)
+        assertTrue(migrated.any { it.id == "user_custom" })
+        assertTrue(migrated.any { it.id == "custom_warp" })
+        assertTrue(migrated.any { it.payload == "antigravity" })
+        assertTrue(migrated.any { it.payload == "whatsapp" })
+        // Idempotent second pass
+        assertEquals(migrated, com.luixiang.deskdeck.data.preferences.migrateWorkMacrosV2(migrated))
+    }
+
+    @Test
+    fun controlDeck_rendersCustomProfileNameAndSwitchesToCustomMacros() {
+        val customProfile = com.luixiang.deskdeck.data.model.CustomDeckProfile(
+            id = "custom_dev",
+            name = "Dev Chat",
+            preset = com.luixiang.deskdeck.data.model.DeckProfilePreset.CUSTOM,
+            iconKey = "spark",
+            macros = listOf(
+                com.luixiang.deskdeck.data.model.MacroButton(
+                    id = "cp_warp",
+                    label = "Warp",
+                    iconKey = "warp",
+                    accent = com.luixiang.deskdeck.data.model.MacroAccent.SLATE,
+                    actionType = com.luixiang.deskdeck.data.model.MacroActionType.APP_LAUNCH,
+                    payload = "warp"
+                ),
+                com.luixiang.deskdeck.data.model.MacroButton(
+                    id = "cp_wa",
+                    label = "WhatsApp",
+                    iconKey = "whatsapp",
+                    accent = com.luixiang.deskdeck.data.model.MacroAccent.GREEN,
+                    actionType = com.luixiang.deskdeck.data.model.MacroActionType.APP_LAUNCH,
+                    payload = "whatsapp"
+                )
+            )
+        )
+        var selectedCustomId: String? = null
+        val triggers = mutableListOf<DeskCommandTrigger>()
+
+        composeRule.setContent {
+            DeskDeckTheme {
+                Box(modifier = Modifier.size(width = 412.dp, height = 840.dp)) {
+                    ControlDeckDashboard(
+                        state = DeskUiState(
+                            customDeckProfiles = listOf(customProfile),
+                            activeCustomProfileId = customProfile.id,
+                            macros = customProfile.macros
+                        ),
+                        onCommandTrigger = { triggers.add(it) },
+                        onMacroLongPress = {},
+                        onSelectMacroProfile = {},
+                        onSelectCustomProfile = { selectedCustomId = it }
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNode(hasTestTag("control_deck_grid"))
+            .performScrollToNode(hasTestTag("macro_btn_cp_warp"))
+        composeRule.onNode(hasTestTag("macro_btn_cp_warp")).performClick()
+        assertTrue(triggers.any { it is DeskCommandTrigger.TriggerMacro && it.macro.payload == "warp" })
+
+        composeRule.onNode(hasTestTag("control_deck_grid"))
+            .performScrollToNode(hasTestTag("macro_profile_custom_dev"))
+        composeRule.onNode(hasTestTag("macro_profile_custom_dev")).performClick()
+        assertEquals("custom_dev", selectedCustomId)
+    }
 }

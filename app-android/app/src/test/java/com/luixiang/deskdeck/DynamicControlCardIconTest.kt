@@ -40,6 +40,9 @@ class DynamicControlCardIconTest {
     fun materialIconCatalog_filtersByKeywordAndCategoryAndPreservesLegacyAliases() {
         val searchResults = MaterialIconCatalog.filter(query = "vscode")
         assertTrue(searchResults.any { it.key == "code" })
+        assertTrue(MaterialIconCatalog.filter(query = "warp").any { it.key == "warp" })
+        assertTrue(MaterialIconCatalog.filter(query = "antigravity").any { it.key == "antigravity" })
+        assertTrue(MaterialIconCatalog.filter(query = "whatsapp").any { it.key == "whatsapp" })
 
         val studioResults = MaterialIconCatalog.filter(
             query = "",

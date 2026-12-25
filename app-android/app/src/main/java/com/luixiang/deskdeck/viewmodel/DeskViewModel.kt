@@ -19,6 +19,7 @@ import com.luixiang.deskdeck.data.model.BridgeCapabilities
 import com.luixiang.deskdeck.data.model.BridgeConfig
 import com.luixiang.deskdeck.data.model.ConnectionMode
 import com.luixiang.deskdeck.data.model.ConnectionStatus
+import com.luixiang.deskdeck.data.model.DeckProfilePreset
 import com.luixiang.deskdeck.data.model.DefaultDeskData
 import com.luixiang.deskdeck.data.model.DeskNotification
 import com.luixiang.deskdeck.data.model.DeskPageId
@@ -160,6 +161,22 @@ class DeskViewModel(application: Application) : AndroidViewModel(application) {
             scope = viewModelScope,
             started = SharingStarted.Eagerly,
             initialValue = AppearanceUiState()
+        )
+
+    val deckProfilesState: StateFlow<DeckProfilesUiState> = _uiState
+        .map { state ->
+            DeckProfilesUiState(
+                activeMacroProfile = state.activeMacroProfile,
+                activeCustomProfileId = state.activeCustomProfileId,
+                customDeckProfiles = state.customDeckProfiles,
+                macroProfiles = state.macroProfiles
+            )
+        }
+        .distinctUntilChanged()
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.Eagerly,
+            initialValue = DeckProfilesUiState()
         )
 
     /**
@@ -363,10 +380,14 @@ class DeskViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             prefsRepo.activeMacroProfileFlow.collectLatest { profileId ->
                 _uiState.update { state ->
-                    val deck = state.macroProfiles[profileId]
-                        ?: DefaultDeskData.defaultMacrosByProfile[profileId]
-                        ?: DefaultDeskData.defaultMacros
-                    state.copy(activeMacroProfile = profileId, macros = deck)
+                    if (state.activeCustomProfileId != null) {
+                        state.copy(activeMacroProfile = profileId)
+                    } else {
+                        val deck = state.macroProfiles[profileId]
+                            ?: DefaultDeskData.defaultMacrosByProfile[profileId]
+                            ?: DefaultDeskData.defaultMacros
+                        state.copy(activeMacroProfile = profileId, macros = deck)
+                    }
                 }
             }
         }
@@ -380,10 +401,59 @@ class DeskViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             prefsRepo.macroProfilesFlow.collectLatest { profiles ->
                 _uiState.update { state ->
-                    val deck = profiles[state.activeMacroProfile]
-                        ?: DefaultDeskData.defaultMacrosByProfile[state.activeMacroProfile]
-                        ?: DefaultDeskData.defaultMacros
-                    state.copy(macroProfiles = profiles, macros = deck)
+                    if (state.activeCustomProfileId != null) {
+                        state.copy(macroProfiles = profiles)
+                    } else {
+                        val deck = profiles[state.activeMacroProfile]
+                            ?: DefaultDeskData.defaultMacrosByProfile[state.activeMacroProfile]
+                            ?: DefaultDeskData.defaultMacros
+                        state.copy(macroProfiles = profiles, macros = deck)
+                    }
+                }
+            }
+        }
+        viewModelScope.launch {
+            prefsRepo.customDeckProfilesFlow.collectLatest { customProfiles ->
+                _uiState.update { state ->
+                    val activeCustom = state.activeCustomProfileId?.let { id ->
+                        customProfiles.firstOrNull { it.id == id }
+                    }
+                    when {
+                        activeCustom != null -> state.copy(
+                            customDeckProfiles = customProfiles,
+                            macros = activeCustom.macros
+                        )
+                        state.activeCustomProfileId != null -> {
+                            val fallback = state.macroProfiles[state.activeMacroProfile]
+                                ?: DefaultDeskData.defaultMacrosByProfile[state.activeMacroProfile]
+                                ?: DefaultDeskData.defaultMacros
+                            state.copy(
+                                customDeckProfiles = customProfiles,
+                                activeCustomProfileId = null,
+                                macros = fallback
+                            )
+                        }
+                        else -> state.copy(customDeckProfiles = customProfiles)
+                    }
+                }
+            }
+        }
+        viewModelScope.launch {
+            prefsRepo.activeCustomProfileIdFlow.collectLatest { customId ->
+                _uiState.update { state ->
+                    if (customId == null) {
+                        val fallback = state.macroProfiles[state.activeMacroProfile]
+                            ?: DefaultDeskData.defaultMacrosByProfile[state.activeMacroProfile]
+                            ?: DefaultDeskData.defaultMacros
+                        state.copy(activeCustomProfileId = null, macros = fallback)
+                    } else {
+                        val match = state.customDeckProfiles.firstOrNull { it.id == customId }
+                        if (match != null) {
+                            state.copy(activeCustomProfileId = customId, macros = match.macros)
+                        } else {
+                            state.copy(activeCustomProfileId = customId)
+                        }
+                    }
                 }
             }
         }
@@ -575,6 +645,16 @@ class DeskViewModel(application: Application) : AndroidViewModel(application) {
     // --- Stream Deck Macro Profiles & Power Profile ---
 
     fun selectMacroProfile(profileId: MacroProfileId) = macrosAndNotes.selectMacroProfile(profileId)
+
+    fun selectCustomDeckProfile(profileId: String) = macrosAndNotes.selectCustomDeckProfile(profileId)
+
+    fun createCustomDeckProfile(
+        name: String,
+        preset: DeckProfilePreset,
+        macros: List<MacroButton>
+    ) = macrosAndNotes.createCustomDeckProfile(name, preset, macros)
+
+    fun deleteCustomDeckProfile(profileId: String) = macrosAndNotes.deleteCustomDeckProfile(profileId)
 
     fun selectPowerProfile(preset: PowerProfilePreset) = macrosAndNotes.selectPowerProfile(preset)
 

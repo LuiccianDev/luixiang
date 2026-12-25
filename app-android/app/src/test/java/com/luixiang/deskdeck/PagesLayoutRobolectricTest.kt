@@ -719,4 +719,52 @@ class PagesLayoutRobolectricTest {
         composeRule.onNode(hasTestTag("dock_open_settings")).assertIsDisplayed().performClick()
         assertEquals(2, settingsClicks)
     }
+
+    @Test
+    fun bridgeSettingsDialog_workspaceTabCreatesCustomDeckProfileWithChosenPreset() {
+        var createdName = ""
+        var createdPreset: com.luixiang.deskdeck.data.model.DeckProfilePreset? = null
+        var createdMacros: List<com.luixiang.deskdeck.data.model.MacroButton> = emptyList()
+
+        composeRule.setContent {
+            DeskDeckTheme {
+                com.luixiang.deskdeck.ui.modals.BridgeSettingsDialog(
+                    state = DeskUiState(),
+                    hostState = HostTelemetryUiState(),
+                    onDismiss = {},
+                    onSaveConfig = { _, _ -> },
+                    onDisconnect = {},
+                    onTestHealth = {},
+                    onResetMacros = {},
+                    onAddMacroClick = {},
+                    onToggleMonitorService = {},
+                    onUpdateThresholds = {},
+                    onCreateCustomProfile = { name, preset, macros ->
+                        createdName = name
+                        createdPreset = preset
+                        createdMacros = macros
+                    }
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNode(hasTestTag("settings_tab_1")).performClick()
+        composeRule.waitForIdle()
+        composeRule.onNode(hasTestTag("settings_deck_profiles_section")).assertIsDisplayed()
+        composeRule.onNode(hasTestTag("settings_create_profile_btn")).performClick()
+        composeRule.waitForIdle()
+        composeRule.onNode(hasTestTag("deck_profile_editor_dialog")).assertIsDisplayed()
+        composeRule.onNode(hasTestTag("profile_name_input")).performTextInput("Focus AI")
+        composeRule.onNode(hasTestTag("profile_preset_WORK")).performClick()
+        composeRule.waitForIdle()
+        composeRule.onNode(hasTestTag("save_custom_profile_btn")).performScrollTo().performClick()
+        composeRule.waitForIdle()
+
+        assertEquals("Focus AI", createdName)
+        assertEquals(com.luixiang.deskdeck.data.model.DeckProfilePreset.WORK, createdPreset)
+        assertTrue(createdMacros.any { it.payload == "warp" })
+        assertTrue(createdMacros.any { it.payload == "antigravity" })
+        assertTrue(createdMacros.any { it.payload == "whatsapp" })
+    }
 }

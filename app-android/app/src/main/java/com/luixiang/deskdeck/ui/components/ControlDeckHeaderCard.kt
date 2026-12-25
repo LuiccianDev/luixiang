@@ -60,8 +60,11 @@ import com.luixiang.deskdeck.R
 import com.luixiang.deskdeck.data.bridge.BridgeCommandAck
 import com.luixiang.deskdeck.data.bridge.ReconnectState
 import com.luixiang.deskdeck.data.model.ConnectionStatus
+import com.luixiang.deskdeck.data.model.CustomDeckProfile
 import com.luixiang.deskdeck.data.model.MacroProfileId
 import com.luixiang.deskdeck.data.model.PowerProfilePreset
+import com.luixiang.deskdeck.ui.theme.OledActiveLimeInk
+import com.luixiang.deskdeck.ui.theme.OledActiveSoftTint
 import com.luixiang.deskdeck.ui.theme.AccentAmber
 import com.luixiang.deskdeck.ui.theme.AccentCoral
 import com.luixiang.deskdeck.ui.theme.AccentGreen
@@ -302,7 +305,7 @@ internal fun ControlDeckStatusHeaderCard(
  */
 @Composable
 internal fun ControlDeckTopFilterBar(
-    activeProfile: MacroProfileId,
+    activeProfileLabel: String,
     activePowerProfile: PowerProfilePreset,
     activeFilter: ControlCardCategory,
     onSelectFilter: (ControlCardCategory) -> Unit
@@ -340,14 +343,15 @@ internal fun ControlDeckTopFilterBar(
                     .clip(CircleShape)
                     .background(Color(0xFFEBEBF0))
                     .padding(horizontal = 11.dp, vertical = 5.dp)
+                    .testTag("control_deck_active_profile_pill")
             ) {
                 Text(
-                    text = "${activeProfile.label} · $powerLabel",
+                    text = "$activeProfileLabel · $powerLabel",
                     style = MaterialTheme.typography.labelSmall.copy(
                         fontSize = 11.sp,
                         fontWeight = FontWeight.Medium
                     ),
-                    color = DeskTextSecondary,
+                    color = DeskTextPrimary,
                     maxLines = 1
                 )
             }
@@ -405,14 +409,37 @@ internal fun ControlDeckTopFilterBar(
 @Composable
 internal fun ControlDeckWorkspacePowerCard(
     activeProfile: MacroProfileId,
+    activeCustomProfileId: String?,
+    customProfiles: List<CustomDeckProfile>,
     activePowerProfile: PowerProfilePreset,
     onSelectProfile: (MacroProfileId) -> Unit,
+    onSelectCustomProfile: (String) -> Unit,
     onSelectPowerProfile: (PowerProfilePreset) -> Unit
 ) {
     val space = DeskSpace
     val haptic = LocalHapticFeedback.current
     val visibleProfiles = MacroProfileId.entries.filter { it != MacroProfileId.STREAMING }
-    val selectedProfileIdx = visibleProfiles.indexOf(activeProfile).coerceAtLeast(0)
+    val allLabels = buildList {
+        visibleProfiles.forEach { add(it.label) }
+        customProfiles.forEach { add(it.name) }
+    }
+    val allTags = buildList {
+        visibleProfiles.forEach { add("macro_profile_${it.name}") }
+        customProfiles.forEach { add("macro_profile_${it.id}") }
+    }
+    val selectedProfileIdx = if (activeCustomProfileId != null) {
+        val customIdx = customProfiles.indexOfFirst { it.id == activeCustomProfileId }
+        if (customIdx >= 0) visibleProfiles.size + customIdx else 0
+    } else {
+        visibleProfiles.indexOf(activeProfile).coerceAtLeast(0)
+    }
+    val selectByIndex: (Int) -> Unit = { idx ->
+        if (idx < visibleProfiles.size) {
+            onSelectProfile(visibleProfiles[idx])
+        } else {
+            customProfiles.getOrNull(idx - visibleProfiles.size)?.let { onSelectCustomProfile(it.id) }
+        }
+    }
     val powerProfiles = PowerProfilePreset.entries
     val selectedPowerIdx = powerProfiles.indexOf(activePowerProfile).coerceAtLeast(0)
     val powerLabels = powerProfiles.map { preset ->
@@ -423,6 +450,56 @@ internal fun ControlDeckWorkspacePowerCard(
         }
     }
     val powerCds = powerLabels.map { label -> stringResource(R.string.cd_select_power_profile, label) }
+
+    val profileSelector: @Composable (Modifier, androidx.compose.ui.unit.Dp) -> Unit = { selMod, h ->
+        if (allLabels.size <= 3) {
+            IosSegmentedControl(
+                options = allLabels,
+                selectedIndex = selectedProfileIdx,
+                onSelect = selectByIndex,
+                itemTestTags = allTags,
+                modifier = selMod.testTag("macro_profile_switcher"),
+                height = h
+            )
+        } else {
+            Row(
+                modifier = selMod
+                    .horizontalScroll(rememberScrollState())
+                    .testTag("macro_profile_switcher"),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                allLabels.forEachIndexed { idx, label ->
+                    val selected = idx == selectedProfileIdx
+                    Box(
+                        modifier = Modifier
+                            .height(h)
+                            .clip(CircleShape)
+                            .background(if (selected) OledActiveSoftTint else Color(0xFFEBEBF0))
+                            .border(
+                                width = 1.dp,
+                                color = if (selected) Color(0xFFF6C9DA) else OledGlassBorder,
+                                shape = CircleShape
+                            )
+                            .clickable { selectByIndex(idx) }
+                            .padding(horizontal = 13.dp)
+                            .testTag(allTags[idx]),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = label,
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontSize = 11.5.sp,
+                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
+                            ),
+                            color = if (selected) OledActiveLimeInk else DeskTextPrimary,
+                            maxLines = 1
+                        )
+                    }
+                }
+            }
+        }
+    }
 
     IosGroupedCard(
         modifier = Modifier.fillMaxWidth(),
@@ -445,16 +522,7 @@ internal fun ControlDeckWorkspacePowerCard(
                     ),
                     color = DeskTextMuted
                 )
-                IosSegmentedControl(
-                    options = visibleProfiles.map { it.label },
-                    selectedIndex = selectedProfileIdx,
-                    onSelect = { idx -> onSelectProfile(visibleProfiles[idx]) },
-                    itemTestTags = visibleProfiles.map { "macro_profile_${it.name}" },
-                    modifier = Modifier
-                        .weight(0.9f)
-                        .testTag("macro_profile_switcher"),
-                    height = 32.dp
-                )
+                profileSelector(Modifier.weight(0.9f), 32.dp)
                 IosSegmentedControl(
                     options = powerLabels,
                     selectedIndex = selectedPowerIdx,
@@ -488,14 +556,7 @@ internal fun ControlDeckWorkspacePowerCard(
                     modifier = Modifier.padding(horizontal = 2.dp)
                 )
 
-                IosSegmentedControl(
-                    options = visibleProfiles.map { it.label },
-                    selectedIndex = selectedProfileIdx,
-                    onSelect = { idx -> onSelectProfile(visibleProfiles[idx]) },
-                    itemTestTags = visibleProfiles.map { "macro_profile_${it.name}" },
-                    modifier = Modifier.testTag("macro_profile_switcher"),
-                    height = 36.dp
-                )
+                profileSelector(Modifier.fillMaxWidth(), 36.dp)
 
                 IosSegmentedControl(
                     options = powerLabels,

@@ -37,8 +37,8 @@ class DeskPageTransitionsTest {
         val posMid = computePageTransitionTransform(offsetDistance = 0.5f, motionEnabled = true)
         val negMid = computePageTransitionTransform(offsetDistance = -0.5f, motionEnabled = true)
 
-        assertEquals(0.975f, posMid.scale, 0.0001f)
-        assertEquals(0.74f, posMid.alpha, 0.0001f)
+        assertEquals(0.9825f, posMid.scale, 0.0001f)
+        assertEquals(0.86f, posMid.alpha, 0.0001f)
         assertEquals(posMid, negMid)
     }
 
@@ -62,7 +62,7 @@ class DeskPageTransitionsTest {
     fun silkySpringSpec_usesNoBouncyCriticallyDampedSpring() {
         val spec = DeskPageMotionDefaults.silkySpringSpec()
         assertEquals(Spring.DampingRatioNoBouncy, spec.dampingRatio, 0.0001f)
-        assertEquals(Spring.StiffnessMediumLow, spec.stiffness, 0.0001f)
+        assertEquals(DeskPageMotionDefaults.PAGE_SPRING_STIFFNESS, spec.stiffness, 0.0001f)
     }
 
     @Test

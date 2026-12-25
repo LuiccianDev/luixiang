@@ -11,6 +11,7 @@ import com.luixiang.deskdeck.data.model.AlertThresholds
 import com.luixiang.deskdeck.data.model.AppSplashStyle
 import com.luixiang.deskdeck.data.model.AutomationRule
 import com.luixiang.deskdeck.data.model.BridgeConfig
+import com.luixiang.deskdeck.data.model.CustomDeckProfile
 import com.luixiang.deskdeck.data.model.DefaultDeskData
 import com.luixiang.deskdeck.data.model.DeskNote
 import com.luixiang.deskdeck.data.model.DeskPageId
@@ -49,6 +50,7 @@ class DeskPreferencesRepository internal constructor(
 
     companion object {
         private const val CURRENT_PAGES_SCHEMA_VERSION = 4
+        internal const val CURRENT_MACROS_SCHEMA_VERSION = 2
         private const val STARTUP_PREFS_NAME = "luixiang_startup_prefs"
         private const val KEY_CACHED_SPLASH_STYLE = "splash_style"
 
@@ -122,6 +124,11 @@ class DeskPreferencesRepository internal constructor(
             Types.newParameterizedType(List::class.java, MacroProfileDeck::class.java)
         )
     }
+    private val customDeckProfileListAdapter by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
+        moshi.adapter<List<CustomDeckProfile>>(
+            Types.newParameterizedType(List::class.java, CustomDeckProfile::class.java)
+        )
+    }
     private val taskListAdapter by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
         moshi.adapter<List<DeskTask>>(
             Types.newParameterizedType(List::class.java, DeskTask::class.java)
@@ -143,6 +150,9 @@ class DeskPreferencesRepository internal constructor(
         val ALERT_THRESHOLDS = stringPreferencesKey("alert_thresholds_json")
         val MACROS = stringPreferencesKey("macros_json")
         val MACRO_PROFILES = stringPreferencesKey("macro_profiles_json")
+        val MACROS_SCHEMA_VERSION = intPreferencesKey("macros_schema_version")
+        val CUSTOM_DECK_PROFILES = stringPreferencesKey("custom_deck_profiles_json")
+        val ACTIVE_CUSTOM_PROFILE_ID = stringPreferencesKey("active_custom_profile_id")
         val ACTIVE_MACRO_PROFILE = stringPreferencesKey("active_macro_profile")
         val ACTIVE_POWER_PROFILE = stringPreferencesKey("active_power_profile")
         val TODAY_TASKS = stringPreferencesKey("today_tasks_json")
@@ -223,13 +233,19 @@ class DeskPreferencesRepository internal constructor(
         .flowOn(Dispatchers.IO)
 
     val macroProfilesFlow: Flow<Map<MacroProfileId, List<MacroButton>>> = appContext.deskDataStore.data
-        .map { prefs -> prefs[Keys.MACRO_PROFILES] to prefs[Keys.MACROS] }
+        .map { prefs ->
+            Triple(
+                prefs[Keys.MACRO_PROFILES],
+                prefs[Keys.MACROS],
+                prefs[Keys.MACROS_SCHEMA_VERSION] ?: 1
+            )
+        }
         .distinctUntilChanged()
-        .map { (profilesJson, legacyJson) ->
+        .map { (profilesJson, legacyJson, schemaVersion) ->
             val storedDecks = profilesJson?.let { json ->
                 runCatching { macroProfileDeckListAdapter.fromJson(json) }.getOrNull()
             }
-            if (!storedDecks.isNullOrEmpty()) {
+            val resolved = if (!storedDecks.isNullOrEmpty()) {
                 val map = DefaultDeskData.defaultMacrosByProfile.toMutableMap()
                 storedDecks.forEach { deck ->
                     map[deck.profileId] = deck.macros
@@ -245,7 +261,27 @@ class DeskPreferencesRepository internal constructor(
                     }
                 }
             }
+            if (schemaVersion < CURRENT_MACROS_SCHEMA_VERSION) {
+                resolved[MacroProfileId.WORK] = migrateWorkMacrosV2(
+                    resolved[MacroProfileId.WORK] ?: DefaultDeskData.defaultMacros
+                )
+            }
+            resolved
         }
+        .flowOn(Dispatchers.IO)
+
+    val customDeckProfilesFlow: Flow<List<CustomDeckProfile>> = appContext.deskDataStore.data
+        .map { prefs -> prefs[Keys.CUSTOM_DECK_PROFILES] }
+        .distinctUntilChanged()
+        .map { json ->
+            json?.let { runCatching { customDeckProfileListAdapter.fromJson(it) }.getOrNull() }
+                ?: emptyList()
+        }
+        .flowOn(Dispatchers.IO)
+
+    val activeCustomProfileIdFlow: Flow<String?> = appContext.deskDataStore.data
+        .map { prefs -> prefs[Keys.ACTIVE_CUSTOM_PROFILE_ID]?.takeIf { it.isNotBlank() } }
+        .distinctUntilChanged()
         .flowOn(Dispatchers.IO)
 
     val todayTasksFlow: Flow<List<DeskTask>> = appContext.deskDataStore.data
@@ -397,6 +433,24 @@ class DeskPreferencesRepository internal constructor(
         val encoded = macroProfileDeckListAdapter.toJson(decks)
         appContext.deskDataStore.edit { prefs ->
             prefs[Keys.MACRO_PROFILES] = encoded
+            prefs[Keys.MACROS_SCHEMA_VERSION] = CURRENT_MACROS_SCHEMA_VERSION
+        }
+    }
+
+    suspend fun saveCustomDeckProfiles(profiles: List<CustomDeckProfile>) = withContext(Dispatchers.IO) {
+        val encoded = customDeckProfileListAdapter.toJson(profiles)
+        appContext.deskDataStore.edit { prefs ->
+            prefs[Keys.CUSTOM_DECK_PROFILES] = encoded
+        }
+    }
+
+    suspend fun saveActiveCustomProfileId(profileId: String?) = withContext(Dispatchers.IO) {
+        appContext.deskDataStore.edit { prefs ->
+            if (profileId.isNullOrBlank()) {
+                prefs.remove(Keys.ACTIVE_CUSTOM_PROFILE_ID)
+            } else {
+                prefs[Keys.ACTIVE_CUSTOM_PROFILE_ID] = profileId
+            }
         }
     }
 
@@ -439,4 +493,18 @@ class DeskPreferencesRepository internal constructor(
             prefs[Keys.COUNTER] = value
         }
     }
+}
+
+/**
+ * Pure, non-destructive migration appending Warp, Antigravity, and WhatsApp launchers to an
+ * existing Work deck if they are not already present by id or payload.
+ */
+internal fun migrateWorkMacrosV2(existing: List<MacroButton>): List<MacroButton> {
+    val existingIds = existing.map { it.id.lowercase() }.toSet()
+    val existingPayloads = existing.map { it.payload.trim().lowercase() }.toSet()
+    val missing = DefaultDeskData.coreAppLauncherMacros.filterNot { candidate ->
+        existingIds.contains(candidate.id.lowercase()) ||
+            existingPayloads.contains(candidate.payload.trim().lowercase())
+    }
+    return if (missing.isEmpty()) existing else existing + missing
 }

@@ -336,7 +336,7 @@ fun DeskDeckApp(
             val pagerContent: @Composable (Modifier) -> Unit = { pagerMod ->
                 HorizontalPager(
                     state = pagerState,
-                    beyondViewportPageCount = 0,
+                    beyondViewportPageCount = 1,
                     flingBehavior = pagerFlingBehavior,
                     key = { index -> pages.getOrNull(index)?.name ?: index },
                     modifier = pagerMod.testTag("desk_pager")
@@ -381,7 +381,7 @@ fun DeskDeckApp(
                 Row(modifier = contentModifier) {
                     PagerBottomDock(
                         pages = pages,
-                        currentPageIndexProvider = { pagerState.currentPage },
+                        currentPageIndexProvider = { pagerState.targetPage },
                         showQuickControls = bridgeSettings.config.showBottomQuickControls,
                         availableWidth = availableWidth,
                         horizontalPadding = 0.dp,
@@ -407,7 +407,7 @@ fun DeskDeckApp(
                     )
                     PagerBottomDock(
                         pages = pages,
-                        currentPageIndexProvider = { pagerState.currentPage },
+                        currentPageIndexProvider = { pagerState.targetPage },
                         showQuickControls = bridgeSettings.config.showBottomQuickControls,
                         availableWidth = availableWidth,
                         horizontalPadding = responsiveSpacing.screenHorizontal,
@@ -433,6 +433,7 @@ fun DeskDeckApp(
     }
 
     if (showSettingsModal) {
+        val deckProfiles by viewModel.deckProfilesState.collectAsStateWithLifecycle()
         BridgeSettingsDialog(
             bridgeState = bridgeSettings,
             hostSettings = hostSettings,
@@ -453,7 +454,15 @@ fun DeskDeckApp(
             onSetAppLanguage = viewModel::setAppLanguage,
             onSetAmbientMotionEnabled = viewModel::setAmbientMotionEnabled,
             onSetShowBottomQuickControls = viewModel::setShowBottomQuickControls,
-            onRetryReconnect = viewModel::retryBridgeNow
+            onRetryReconnect = viewModel::retryBridgeNow,
+            activeMacroProfile = deckProfiles.activeMacroProfile,
+            activeCustomProfileId = deckProfiles.activeCustomProfileId,
+            customDeckProfiles = deckProfiles.customDeckProfiles,
+            macroProfiles = deckProfiles.macroProfiles,
+            onSelectMacroProfile = viewModel::selectMacroProfile,
+            onSelectCustomProfile = viewModel::selectCustomDeckProfile,
+            onCreateCustomProfile = viewModel::createCustomDeckProfile,
+            onDeleteCustomProfile = viewModel::deleteCustomDeckProfile
         )
     }
 

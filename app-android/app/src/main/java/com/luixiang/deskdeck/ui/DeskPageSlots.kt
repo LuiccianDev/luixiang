@@ -127,6 +127,7 @@ private fun DeskStatePageSlot(
         DeskPageId.DECK_GAUGES -> ControlDeckGaugesPage(
             state = state,
             onSelectMacroProfile = viewModel::selectMacroProfile,
+            onSelectCustomProfile = viewModel::selectCustomDeckProfile,
             onSelectPowerProfile = viewModel::selectPowerProfile,
             onMacroClick = { macro ->
                 viewModel.triggerMacro(macro, onOpenSettings)

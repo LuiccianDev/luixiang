@@ -19,11 +19,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import com.luixiang.deskdeck.data.model.AlertThresholds
+import com.luixiang.deskdeck.data.model.CustomDeckProfile
 import com.luixiang.deskdeck.data.model.MacroButton
 import com.luixiang.deskdeck.data.model.MacroProfileId
 import com.luixiang.deskdeck.data.model.PowerProfilePreset
 import com.luixiang.deskdeck.ui.theme.DeskSpace
 import com.luixiang.deskdeck.viewmodel.DeskUiState
+import com.luixiang.deskdeck.viewmodel.activeDeckLabel
 import kotlinx.coroutines.delay
 
 /**
@@ -38,6 +40,7 @@ fun ControlDeckDashboard(
     onMacroLongPress: (MacroButton) -> Unit,
     onSelectMacroProfile: (MacroProfileId) -> Unit,
     modifier: Modifier = Modifier,
+    onSelectCustomProfile: (String) -> Unit = {},
     thresholds: AlertThresholds = AlertThresholds(),
     animationsEnabled: Boolean = true
 ) {
@@ -86,11 +89,15 @@ fun ControlDeckDashboard(
         ) {
             controlDeckInteractiveItems(
                 activeProfile = state.activeMacroProfile,
+                activeCustomProfileId = state.activeCustomProfileId,
+                customProfiles = state.customDeckProfiles,
+                activeProfileLabel = state.activeDeckLabel(),
                 activePowerProfile = state.activePowerProfile,
                 activeFilter = activeFilter,
                 cards = cards,
                 lastTriggeredCardId = lastTriggeredCardId,
                 onSelectProfile = onSelectMacroProfile,
+                onSelectCustomProfile = onSelectCustomProfile,
                 onSelectPowerProfile = { onCommandTrigger(DeskCommandTrigger.SelectPowerProfile(it)) },
                 onSelectFilter = { activeFilter = it },
                 onResetFilter = { activeFilter = ControlCardCategory.ALL },
@@ -104,11 +111,15 @@ fun ControlDeckDashboard(
 
 private fun LazyGridScope.controlDeckInteractiveItems(
     activeProfile: MacroProfileId,
+    activeCustomProfileId: String?,
+    customProfiles: List<CustomDeckProfile>,
+    activeProfileLabel: String,
     activePowerProfile: PowerProfilePreset,
     activeFilter: ControlCardCategory,
     cards: List<DeskControlCardItem>,
     lastTriggeredCardId: String?,
     onSelectProfile: (MacroProfileId) -> Unit,
+    onSelectCustomProfile: (String) -> Unit,
     onSelectPowerProfile: (PowerProfilePreset) -> Unit,
     onSelectFilter: (ControlCardCategory) -> Unit,
     onResetFilter: () -> Unit,
@@ -123,7 +134,7 @@ private fun LazyGridScope.controlDeckInteractiveItems(
         span = { GridItemSpan(maxLineSpan) }
     ) {
         ControlDeckTopFilterBar(
-            activeProfile = activeProfile,
+            activeProfileLabel = activeProfileLabel,
             activePowerProfile = activePowerProfile,
             activeFilter = activeFilter,
             onSelectFilter = onSelectFilter
@@ -178,8 +189,11 @@ private fun LazyGridScope.controlDeckInteractiveItems(
     ) {
         ControlDeckWorkspacePowerCard(
             activeProfile = activeProfile,
+            activeCustomProfileId = activeCustomProfileId,
+            customProfiles = customProfiles,
             activePowerProfile = activePowerProfile,
             onSelectProfile = onSelectProfile,
+            onSelectCustomProfile = onSelectCustomProfile,
             onSelectPowerProfile = onSelectPowerProfile
         )
     }

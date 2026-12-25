@@ -582,4 +582,45 @@
     <string name="pages_sheet_title">Páginas</string>
     <string name="bridge_info_footer">Bridge v1.2 · Local</string>
     <string name="control_deck_workspace_power_title">Perfil y energía</string>
+
+    <!-- Perfiles personalizados del Deck y Controles del Notch -->
+    <string name="icon_label_warp">Warp</string>
+    <string name="icon_label_antigravity">Antigravity</string>
+    <string name="icon_label_whatsapp">WhatsApp</string>
+    <string name="icon_label_clipboard">Portapapeles</string>
+    <string name="icon_label_water">Agua</string>
+    <string name="deck_profiles_section_header">Perfiles del Deck</string>
+    <string name="deck_profiles_section_subtitle">Elige el tipo de perfil y las acciones visibles</string>
+    <string name="deck_profiles_create_btn">Nuevo perfil</string>
+    <string name="deck_profiles_create_title">Crear perfil del Deck</string>
+    <string name="deck_profiles_name_label">Nombre del perfil</string>
+    <string name="deck_profiles_type_label">Tipo de perfil</string>
+    <string name="deck_profiles_actions_label">Acciones incluidas</string>
+    <string name="deck_profiles_save_btn">Crear perfil</string>
+    <string name="deck_profiles_active_badge">ACTIVO</string>
+    <string name="deck_profiles_count_meta">%1$d teclas</string>
+    <string name="deck_profiles_builtin_badge">Integrado</string>
+    <string name="deck_profile_preset_work">Trabajo</string>
+    <string name="deck_profile_preset_gaming">Juegos</string>
+    <string name="deck_profile_preset_custom">Personalizado</string>
+    <string name="cd_delete_profile">Eliminar perfil personalizado</string>
+    <string name="notch_quick_actions_title">Acciones rápidas</string>
+    <string name="notch_views_section_title">Abrir vista en el Notch</string>
+    <string name="notch_action_open_view">Abrir vista</string>
+    <string name="notch_action_collapse">Colapsar</string>
+    <string name="notch_action_toggle_shell">Estilo Notch</string>
+    <string name="notch_action_start_dictation">Dictado</string>
+    <string name="notch_action_toggle_clipboard">Portapapeles</string>
+    <string name="notch_view_home">Inicio</string>
+    <string name="notch_view_music">Música</string>
+    <string name="notch_view_ai">Preguntar IA</string>
+    <string name="notch_view_camera">Cámara</string>
+    <string name="notch_view_pomodoro">Pomodoro</string>
+    <string name="notch_view_todo">Tareas</string>
+    <string name="notch_view_shelf">Shelf</string>
+    <string name="notch_view_audio">Audio</string>
+    <string name="notch_view_telemetry">Monitor</string>
+    <string name="notch_view_water">Agua</string>
+    <string name="shelf_paste_clipboard_btn">Pegar portapapeles</string>
+    <string name="shelf_clipboard_empty">El portapapeles no tiene texto</string>
 </resources>

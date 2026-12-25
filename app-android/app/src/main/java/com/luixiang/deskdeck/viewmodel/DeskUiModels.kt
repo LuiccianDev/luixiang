@@ -14,6 +14,7 @@ import com.luixiang.deskdeck.data.model.BridgeCapabilities
 import com.luixiang.deskdeck.data.model.BridgeConfig
 import com.luixiang.deskdeck.data.model.CalendarEvent
 import com.luixiang.deskdeck.data.model.ConnectionStatus
+import com.luixiang.deskdeck.data.model.CustomDeckProfile
 import com.luixiang.deskdeck.data.model.DefaultDeskData
 import com.luixiang.deskdeck.data.model.DeskNote
 import com.luixiang.deskdeck.data.model.DeskNotification
@@ -43,6 +44,14 @@ data class AppearanceUiState(
     val language: AppLanguage = AppLanguage.SYSTEM,
     val keepScreenOn: Boolean = true,
     val landscapeLock: Boolean = false
+)
+
+@Immutable
+data class DeckProfilesUiState(
+    val activeMacroProfile: MacroProfileId = MacroProfileId.WORK,
+    val activeCustomProfileId: String? = null,
+    val customDeckProfiles: List<CustomDeckProfile> = emptyList(),
+    val macroProfiles: Map<MacroProfileId, List<MacroButton>> = DefaultDeskData.defaultMacrosByProfile
 )
 
 @Immutable
@@ -97,6 +106,8 @@ data class DeskUiState(
     val telemetry: SystemTelemetry = SystemTelemetry(),
     val media: MediaState = MediaState(),
     val activeMacroProfile: MacroProfileId = MacroProfileId.WORK,
+    val activeCustomProfileId: String? = null,
+    val customDeckProfiles: List<CustomDeckProfile> = emptyList(),
     val activePowerProfile: PowerProfilePreset = PowerProfilePreset.PERFORMANCE,
     val macroProfiles: Map<MacroProfileId, List<MacroButton>> = DefaultDeskData.defaultMacrosByProfile,
     val macros: List<MacroButton> = DefaultDeskData.defaultMacros,
@@ -151,6 +162,11 @@ data class DeskUiState(
             hasCapability = ::hasCapability
         )
 }
+
+internal fun DeskUiState.activeDeckLabel(): String =
+    activeCustomProfileId?.let { cid ->
+        customDeckProfiles.firstOrNull { it.id == cid }?.name
+    } ?: activeMacroProfile.label
 
 internal fun sortDeskNotes(notes: List<DeskNote>): List<DeskNote> =
     notes.sortedWith(

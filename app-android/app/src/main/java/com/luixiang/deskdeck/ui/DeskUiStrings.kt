@@ -6,10 +6,13 @@ import com.luixiang.deskdeck.R
 import com.luixiang.deskdeck.data.model.AppLanguage
 import com.luixiang.deskdeck.data.model.AppSplashStyle
 import com.luixiang.deskdeck.data.model.ConnectionMode
+import com.luixiang.deskdeck.data.model.DeckProfilePreset
 import com.luixiang.deskdeck.data.model.DeskPageId
 import com.luixiang.deskdeck.data.model.MacroAccent
 import com.luixiang.deskdeck.data.model.MacroActionType
 import com.luixiang.deskdeck.data.model.MacroProfileId
+import com.luixiang.deskdeck.data.model.NotchControlAction
+import com.luixiang.deskdeck.data.model.NotchViewTarget
 import com.luixiang.deskdeck.data.model.PcPowerAction
 import com.luixiang.deskdeck.data.model.PowerProfilePreset
 import com.luixiang.deskdeck.ui.components.MaterialIconEntry
@@ -72,6 +75,36 @@ fun MacroProfileId.labelRes(): Int = when (this) {
 }
 
 @StringRes
+fun DeckProfilePreset.labelRes(): Int = when (this) {
+    DeckProfilePreset.WORK -> R.string.deck_profile_preset_work
+    DeckProfilePreset.GAMING -> R.string.deck_profile_preset_gaming
+    DeckProfilePreset.CUSTOM -> R.string.deck_profile_preset_custom
+}
+
+@StringRes
+fun NotchControlAction.labelRes(): Int = when (this) {
+    NotchControlAction.OPEN_VIEW -> R.string.notch_action_open_view
+    NotchControlAction.COLLAPSE -> R.string.notch_action_collapse
+    NotchControlAction.TOGGLE_SHELL_STYLE -> R.string.notch_action_toggle_shell
+    NotchControlAction.START_DICTATION -> R.string.notch_action_start_dictation
+    NotchControlAction.TOGGLE_CLIPBOARD -> R.string.notch_action_toggle_clipboard
+}
+
+@StringRes
+fun NotchViewTarget.labelRes(): Int = when (this) {
+    NotchViewTarget.HOME -> R.string.notch_view_home
+    NotchViewTarget.MUSIC -> R.string.notch_view_music
+    NotchViewTarget.ASK_AI -> R.string.notch_view_ai
+    NotchViewTarget.CAMERA -> R.string.notch_view_camera
+    NotchViewTarget.POMODORO -> R.string.notch_view_pomodoro
+    NotchViewTarget.TODO -> R.string.notch_view_todo
+    NotchViewTarget.SHELF -> R.string.notch_view_shelf
+    NotchViewTarget.AUDIO -> R.string.notch_view_audio
+    NotchViewTarget.TELEMETRY -> R.string.notch_view_telemetry
+    NotchViewTarget.WATER -> R.string.notch_view_water
+}
+
+@StringRes
 fun PowerProfilePreset.labelRes(): Int = when (this) {
     PowerProfilePreset.GAMING -> R.string.power_profile_gaming
     PowerProfilePreset.SILENT -> R.string.power_profile_silent
@@ -123,6 +156,8 @@ fun PcPowerAction.subtitleRes(): Int = when (this) {
 @StringRes
 fun MaterialIconEntry.labelRes(): Int = when (key) {
     "terminal" -> R.string.icon_label_terminal
+    "warp" -> R.string.icon_label_warp
+    "antigravity" -> R.string.icon_label_antigravity
     "code" -> R.string.icon_label_code
     "browser" -> R.string.icon_label_browser
     "files" -> R.string.icon_label_files
@@ -160,6 +195,7 @@ fun MaterialIconEntry.labelRes(): Int = when (key) {
     "record" -> R.string.icon_label_record
     "podcast" -> R.string.icon_label_podcast
     "discord" -> R.string.icon_label_discord
+    "whatsapp" -> R.string.icon_label_whatsapp
     "camera" -> R.string.icon_label_camera
     "screenshot" -> R.string.icon_label_screenshot
     "cast" -> R.string.icon_label_cast
@@ -176,6 +212,8 @@ fun MaterialIconEntry.labelRes(): Int = when (key) {
     "spark" -> R.string.icon_label_spark
     "home" -> R.string.icon_label_home
     "eye" -> R.string.icon_label_eye
+    "clipboard" -> R.string.icon_label_clipboard
+    "water" -> R.string.icon_label_water
     else -> R.string.icon_label_terminal
 }
 

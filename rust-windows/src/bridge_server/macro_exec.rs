@@ -75,6 +75,9 @@ pub(super) fn classify_whitelisted_macro(
             "discord" => Ok(WhitelistedMacro::LaunchApp("discord")),
             "spotify" => Ok(WhitelistedMacro::LaunchApp("spotify")),
             "wt.exe" | "terminal" => Ok(WhitelistedMacro::LaunchApp("terminal")),
+            "warp" | "warp.exe" => Ok(WhitelistedMacro::LaunchApp("warp")),
+            "antigravity" | "antigravity.exe" => Ok(WhitelistedMacro::LaunchApp("antigravity")),
+            "whatsapp" | "whatsapp.exe" => Ok(WhitelistedMacro::LaunchApp("whatsapp")),
             "code" | "vscode" => Ok(WhitelistedMacro::LaunchApp("code")),
             "explorer" | "files" => Ok(WhitelistedMacro::LaunchApp("explorer")),
             "browser" | "edge" | "chrome" => Ok(WhitelistedMacro::LaunchApp("browser")),
@@ -196,6 +199,46 @@ fn launch_whitelisted_app(app_key: &str) -> Result<String, String> {
                 .ok_or_else(|| "Terminal no disponible en esta PC.".to_string())?;
             spawn_detached(&exe, &[])?;
             Ok("Terminal abierto.".to_string())
+        }
+        "warp" => {
+            let candidates = [
+                env_path("LOCALAPPDATA", r"Programs\Warp\warp.exe"),
+                Some(PathBuf::from(r"C:\Program Files\Warp\warp.exe")),
+            ];
+            let exe = first_existing(&candidates)
+                .ok_or_else(|| "Warp no está instalado en esta PC.".to_string())?;
+            spawn_detached(&exe, &[])?;
+            Ok("Warp iniciado.".to_string())
+        }
+        "antigravity" => {
+            let candidates = [
+                env_path("LOCALAPPDATA", r"Programs\antigravity\Antigravity.exe"),
+                env_path("LOCALAPPDATA", r"Programs\Antigravity IDE\Antigravity.exe"),
+                Some(PathBuf::from(r"C:\Program Files\Antigravity\Antigravity.exe")),
+            ];
+            let exe = first_existing(&candidates)
+                .ok_or_else(|| "Antigravity no está instalado en esta PC.".to_string())?;
+            spawn_detached(&exe, &[])?;
+            Ok("Antigravity iniciado.".to_string())
+        }
+        "whatsapp" => {
+            let direct_candidates = [
+                env_path("LOCALAPPDATA", r"WhatsApp\WhatsApp.exe"),
+                env_path("LOCALAPPDATA", r"Microsoft\WindowsApps\WhatsApp.exe"),
+            ];
+            if let Some(exe) = first_existing(&direct_candidates) {
+                spawn_detached(&exe, &[])?;
+                return Ok("WhatsApp iniciado.".to_string());
+            }
+            const WA_MSIX_PKG: &str = "5319275A.WhatsAppDesktop_cv1g1gvanyjgm";
+            let has_msix = env_path("LOCALAPPDATA", &format!(r"Packages\{WA_MSIX_PKG}"))
+                .is_some_and(|p| p.is_dir());
+            if has_msix {
+                let explorer = PathBuf::from(r"C:\Windows\explorer.exe");
+                spawn_detached(&explorer, &[r"shell:AppsFolder\5319275A.WhatsAppDesktop_cv1g1gvanyjgm!App"])?;
+                return Ok("WhatsApp iniciado.".to_string());
+            }
+            Err("WhatsApp no está instalado en esta PC.".to_string())
         }
         "explorer" => {
             let exe = PathBuf::from(r"C:\Windows\explorer.exe");
@@ -413,6 +456,30 @@ mod tests {
             WhitelistedMacro::LaunchApp("spotify")
         );
         assert_eq!(
+            classify_whitelisted_macro("APP_LAUNCH", "warp").unwrap(),
+            WhitelistedMacro::LaunchApp("warp")
+        );
+        assert_eq!(
+            classify_whitelisted_macro("APP_LAUNCH", "warp.exe").unwrap(),
+            WhitelistedMacro::LaunchApp("warp")
+        );
+        assert_eq!(
+            classify_whitelisted_macro("APP_LAUNCH", "antigravity").unwrap(),
+            WhitelistedMacro::LaunchApp("antigravity")
+        );
+        assert_eq!(
+            classify_whitelisted_macro("APP_LAUNCH", "Antigravity.exe").unwrap(),
+            WhitelistedMacro::LaunchApp("antigravity")
+        );
+        assert_eq!(
+            classify_whitelisted_macro("APP_LAUNCH", "whatsapp").unwrap(),
+            WhitelistedMacro::LaunchApp("whatsapp")
+        );
+        assert_eq!(
+            classify_whitelisted_macro("APP_LAUNCH", "whatsapp.exe").unwrap(),
+            WhitelistedMacro::LaunchApp("whatsapp")
+        );
+        assert_eq!(
             classify_whitelisted_macro("HOTKEY", "F12").unwrap(),
             WhitelistedMacro::Hotkey("SCREENSHOT")
         );
@@ -446,6 +513,7 @@ mod tests {
         assert!(classify_whitelisted_macro("HOTKEY", "WIN+G").is_err());
         assert!(classify_whitelisted_macro("APP_LAUNCH", "cmd.exe /c whoami").is_err());
         assert!(classify_whitelisted_macro("APP_LAUNCH", "powershell.exe").is_err());
+        assert!(classify_whitelisted_macro("APP_LAUNCH", "warp.exe /c whoami").is_err());
         assert!(classify_whitelisted_macro("OBS", "").is_err());
         assert!(classify_whitelisted_macro("OBS", "   ").is_err());
         assert!(classify_whitelisted_macro("WEBHOOK", "").is_err());

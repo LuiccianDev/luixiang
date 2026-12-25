@@ -32,7 +32,11 @@ import com.luixiang.deskdeck.R
 import com.luixiang.deskdeck.data.model.AlertThresholds
 import com.luixiang.deskdeck.data.model.AppLanguage
 import com.luixiang.deskdeck.data.model.AppSplashStyle
+import com.luixiang.deskdeck.data.model.CustomDeckProfile
+import com.luixiang.deskdeck.data.model.DeckProfilePreset
 import com.luixiang.deskdeck.data.model.DeskPageId
+import com.luixiang.deskdeck.data.model.MacroButton
+import com.luixiang.deskdeck.data.model.MacroProfileId
 import com.luixiang.deskdeck.ui.theme.AccentAmber
 import com.luixiang.deskdeck.ui.theme.AccentOrange
 import com.luixiang.deskdeck.ui.theme.DeskSurfacePill
@@ -68,8 +72,29 @@ internal fun LazyListScope.bridgeWorkspaceAlertsTabItems(
     onUpdateThresholds: (AlertThresholds) -> Unit,
     onAddMacroClick: () -> Unit,
     onResetMacros: () -> Unit,
+    activeMacroProfile: MacroProfileId = MacroProfileId.WORK,
+    activeCustomProfileId: String? = null,
+    customDeckProfiles: List<CustomDeckProfile> = emptyList(),
+    macroProfiles: Map<MacroProfileId, List<MacroButton>> = emptyMap(),
+    onSelectMacroProfile: (MacroProfileId) -> Unit = {},
+    onSelectCustomProfile: (String) -> Unit = {},
+    onCreateCustomProfile: (String, DeckProfilePreset, List<MacroButton>) -> Unit = { _, _, _ -> },
+    onDeleteCustomProfile: (String) -> Unit = {},
     controlHeight: Dp
 ) {
+    item(key = "workspace_deck_profiles", contentType = "deck_profiles") {
+        DeckProfilesSettingsSection(
+            activeMacroProfile = activeMacroProfile,
+            activeCustomProfileId = activeCustomProfileId,
+            customDeckProfiles = customDeckProfiles,
+            macroProfiles = macroProfiles,
+            onSelectMacroProfile = onSelectMacroProfile,
+            onSelectCustomProfile = onSelectCustomProfile,
+            onCreateCustomProfile = onCreateCustomProfile,
+            onDeleteCustomProfile = onDeleteCustomProfile
+        )
+    }
+
     item(key = "workspace_monitor_alerts", contentType = "display_controls") {
         SettingsGroupedCard {
             CompactSwitchRow(
