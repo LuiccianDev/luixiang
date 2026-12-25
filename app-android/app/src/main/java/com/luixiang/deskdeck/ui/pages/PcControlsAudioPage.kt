@@ -48,7 +48,9 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import com.composables.icons.lucide.R as LucideR
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -58,6 +60,7 @@ import com.luixiang.deskdeck.data.model.PcPowerAction
 import com.luixiang.deskdeck.ui.labelRes
 import com.luixiang.deskdeck.ui.subtitleRes
 import com.luixiang.deskdeck.ui.components.CardHeaderRow
+import com.luixiang.deskdeck.ui.components.IosSlider
 import com.luixiang.deskdeck.ui.components.DeskCard
 import com.luixiang.deskdeck.ui.components.VolumeMixerCard
 import androidx.compose.foundation.BorderStroke
@@ -272,10 +275,7 @@ private fun DisplayAndPowerCard(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(OledGlassControl)
-                    .border(0.75.dp, OledGlassBorder, RoundedCornerShape(16.dp))
-                    .padding(horizontal = 13.dp, vertical = if (compactHeight) 10.dp else 13.dp),
+                    .padding(horizontal = 2.dp, vertical = 4.dp),
                 verticalArrangement = Arrangement.spacedBy(if (compactHeight) 8.dp else 10.dp)
             ) {
                 Row(
@@ -288,10 +288,10 @@ private fun DisplayAndPowerCard(
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.Brightness6,
+                            painter = painterResource(LucideR.drawable.lucide_ic_sun),
                             contentDescription = stringResource(R.string.cd_brightness),
-                            tint = OledTelemetryChampagne,
-                            modifier = Modifier.size(20.dp)
+                            tint = OledTelemetryPlatinum,
+                            modifier = Modifier.size(18.dp)
                         )
                         Text(
                             text = stringResource(R.string.display_brightness_label),
@@ -314,18 +314,13 @@ private fun DisplayAndPowerCard(
                     )
                 }
 
-                Slider(
+                IosSlider(
                     value = brightnessPercent.toFloat(),
                     onValueChange = { onBrightnessChange(it.roundToInt()) },
                     valueRange = 10f..100f,
-                    colors = SliderDefaults.colors(
-                        thumbColor = OledTelemetryPlatinum,
-                        activeTrackColor = OledTelemetryPlatinum,
-                        inactiveTrackColor = OledGlassBorder
-                    ),
+                    activeColor = OledTelemetryPlatinum,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(28.dp)
                         .testTag("pc_brightness_slider")
                 )
 

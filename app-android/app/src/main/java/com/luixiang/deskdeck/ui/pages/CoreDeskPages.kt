@@ -27,7 +27,14 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.rounded.BatteryChargingFull
 import androidx.compose.material.icons.rounded.BatteryStd
+import androidx.compose.material.icons.rounded.DeveloperBoard
+import androidx.compose.material.icons.rounded.Memory
+import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.Thermostat
+import androidx.compose.material.icons.rounded.Wifi
+import com.luixiang.deskdeck.ui.components.IosGroupedCard
+import com.luixiang.deskdeck.ui.components.IosHairlineDivider
+import com.luixiang.deskdeck.ui.components.IosListRow
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -200,9 +207,12 @@ fun HomeOverviewPage(
                 HomeClockWeatherLeaf(
                     fallbackClock = state.clock,
                     weather = state.weather,
-                    compact = true,
+                    compact = false,
+                    centered = true,
                     clockProvider = clockProvider,
-                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 6.dp)
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 22.dp)
                 )
                 HomeMediaControllerLeaf(
                     fallbackMedia = state.media,
@@ -215,6 +225,7 @@ fun HomeOverviewPage(
                     onToggleMute = onToggleMute,
                     showV12Extras = state.hasCapability(BridgeCapabilities.MEDIA_LYRICS),
                     twoPaneLyrics = false,
+                    showInlineLyrics = false,
                     onSelectOutputDevice = onSelectOutputDevice,
                     onExpandMusic = onOpenMusicFocus,
                     modifier = Modifier.fillMaxWidth()
@@ -238,6 +249,7 @@ private fun HomeClockWeatherLeaf(
     weather: WeatherInfo,
     compact: Boolean,
     clockProvider: (@Composable () -> ClockSnapshot)?,
+    centered: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     val activeClock = clockProvider?.invoke() ?: fallbackClock
@@ -245,6 +257,7 @@ private fun HomeClockWeatherLeaf(
         clock = activeClock,
         weather = weather,
         compact = compact,
+        centered = centered,
         modifier = modifier
     )
 }
@@ -261,6 +274,7 @@ private fun HomeMediaControllerLeaf(
     onToggleMute: () -> Unit,
     showV12Extras: Boolean,
     twoPaneLyrics: Boolean,
+    showInlineLyrics: Boolean = true,
     onSelectOutputDevice: (String) -> Unit,
     onExpandMusic: (() -> Unit)?,
     modifier: Modifier = Modifier
@@ -277,6 +291,7 @@ private fun HomeMediaControllerLeaf(
         onToggleMute = onToggleMute,
         showV12Extras = showV12Extras,
         twoPaneLyrics = twoPaneLyrics,
+        showInlineLyrics = showInlineLyrics,
         onSelectOutputDevice = onSelectOutputDevice,
         onExpandMusic = onExpandMusic,
         modifier = modifier
@@ -338,25 +353,58 @@ private fun HomeHardwareHealthStrip(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = space.cardPadding, vertical = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                    .padding(top = 14.dp, bottom = 4.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Text(
-                        text = stringResource(R.string.home_health_strip_title).uppercase(),
-                        style = MaterialTheme.typography.labelMedium,
-                        color = DeskTextSecondary
+                        text = stringResource(R.string.home_health_strip_title),
+                        style = MaterialTheme.typography.titleMedium.copy(
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.SemiBold
+                        ),
+                        color = DeskTextPrimary
                     )
                     HomeOpenChartsPill(onOpenCharts = onOpenCharts)
                 }
-                HomeHealthMetricsRow(
-                    telemetry = telemetry,
-                    modifier = Modifier.fillMaxWidth()
-                )
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    IosHairlineDivider(startIndent = 16.dp)
+                    IosListRow(
+                        title = "CPU",
+                        leadingIcon = Icons.Rounded.DeveloperBoard,
+                        trailingText = "${telemetry.cpuPercent}%",
+                        trailingColor = if (telemetry.cpuPercent >= 85) AccentCoral else DeskTextPrimary,
+                        onClick = onOpenCharts
+                    )
+                    IosHairlineDivider(startIndent = 47.dp)
+                    IosListRow(
+                        title = "GPU",
+                        leadingIcon = Icons.Rounded.Speed,
+                        trailingText = "${telemetry.gpuPercent}%",
+                        trailingColor = if (telemetry.gpuPercent >= 85) AccentCoral else DeskTextPrimary,
+                        onClick = onOpenCharts
+                    )
+                    IosHairlineDivider(startIndent = 47.dp)
+                    IosListRow(
+                        title = "RAM",
+                        leadingIcon = Icons.Rounded.Memory,
+                        trailingText = String.format(Locale.US, "%.1f GB", telemetry.ramUsedGb),
+                        onClick = onOpenCharts
+                    )
+                    IosHairlineDivider(startIndent = 47.dp)
+                    IosListRow(
+                        title = stringResource(R.string.core_net_label),
+                        leadingIcon = Icons.Rounded.Wifi,
+                        trailingText = "${telemetry.pingMs} ms",
+                        onClick = onOpenCharts
+                    )
+                }
             }
         }
     }

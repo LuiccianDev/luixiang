@@ -18,6 +18,7 @@ import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.unit.Dp
@@ -122,6 +123,7 @@ class PagesLayoutRobolectricTest {
         }
         composeRule.onNode(hasTestTag("home_hardware_health_strip")).performScrollTo().assertIsDisplayed()
         composeRule.onNode(hasTestTag("home_open_charts_btn")).performScrollTo().assertIsDisplayed()
+        composeRule.onNode(hasTestTag("home_settings_icon_btn")).assertDoesNotExist()
     }
 
     @Test
@@ -152,8 +154,14 @@ class PagesLayoutRobolectricTest {
             )
         }
         composeRule.onNode(hasTestTag("cpu_realtime_chart")).performScrollTo().assertIsDisplayed()
+        composeRule.onNode(hasTestTag("dashboard_metric_RAM")).performScrollTo().performClick()
+        composeRule.waitForIdle()
         composeRule.onNode(hasTestTag("ram_realtime_chart")).performScrollTo().assertIsDisplayed()
+        composeRule.onNode(hasTestTag("dashboard_metric_GPU")).performScrollTo().performClick()
+        composeRule.waitForIdle()
         composeRule.onNode(hasTestTag("gpu_realtime_chart")).performScrollTo().assertIsDisplayed()
+        composeRule.onNode(hasTestTag("dashboard_metric_NET")).performScrollTo().performClick()
+        composeRule.waitForIdle()
         composeRule.onNode(hasTestTag("network_realtime_chart")).performScrollTo().assertIsDisplayed()
     }
 
@@ -180,20 +188,17 @@ class PagesLayoutRobolectricTest {
 
 
     @Test
-    fun dashboardSettingsPanel_exposesSystemLightDarkThemeSwitcher() {
+    fun dashboardSettingsPanel_hasNoThemeSwitcher() {
         val hostState = HostTelemetryUiState()
-        var selectedTheme = com.luixiang.deskdeck.data.model.AppThemeMode.DARK
 
         composeRule.setContent {
-            DeskDeckTheme(darkTheme = selectedTheme != com.luixiang.deskdeck.data.model.AppThemeMode.LIGHT) {
+            DeskDeckTheme {
                 Box(modifier = Modifier.size(width = 360.dp, height = 740.dp)) {
                     DashboardScreenContent(
                         hostState = hostState,
                         onToggleMonitorService = {},
                         onRefreshNow = {},
-                        onUpdateThresholds = {},
-                        themeMode = selectedTheme,
-                        onSetThemeMode = { selectedTheme = it }
+                        onUpdateThresholds = {}
                     )
                 }
             }
@@ -201,25 +206,15 @@ class PagesLayoutRobolectricTest {
         composeRule.waitForIdle()
         composeRule.onNode(hasTestTag("dashboard_thresholds_toggle_btn")).performClick()
         composeRule.waitForIdle()
-        composeRule.onNode(hasTestTag("dashboard_theme_switcher")).performScrollTo().assertIsDisplayed()
-        composeRule.onNode(hasTestTag("dashboard_theme_mode_LIGHT")).performClick()
-        composeRule.waitForIdle()
-        assertEquals(com.luixiang.deskdeck.data.model.AppThemeMode.LIGHT, selectedTheme)
-        composeRule.onNode(hasTestTag("dashboard_theme_mode_SYSTEM")).performClick()
-        composeRule.waitForIdle()
-        assertEquals(com.luixiang.deskdeck.data.model.AppThemeMode.SYSTEM, selectedTheme)
+        composeRule.onNode(hasTestTag("dashboard_theme_switcher")).assertDoesNotExist()
     }
 
     @Test
-    fun bridgeSettingsDialog_displaysThemeBadgeAndSwitchesSystemLightDark() {
-        var selectedTheme = com.luixiang.deskdeck.data.model.AppThemeMode.DARK
-
+    fun bridgeSettingsDialog_showsThreeModulesWithoutDarkBadge() {
         composeRule.setContent {
-            DeskDeckTheme(darkTheme = selectedTheme != com.luixiang.deskdeck.data.model.AppThemeMode.LIGHT) {
+            DeskDeckTheme {
                 com.luixiang.deskdeck.ui.modals.BridgeSettingsDialog(
-                    state = DeskUiState(
-                        config = com.luixiang.deskdeck.data.model.BridgeConfig(themeMode = selectedTheme)
-                    ),
+                    state = DeskUiState(),
                     hostState = HostTelemetryUiState(),
                     onDismiss = {},
                     onSaveConfig = { _, _ -> },
@@ -228,53 +223,41 @@ class PagesLayoutRobolectricTest {
                     onResetMacros = {},
                     onAddMacroClick = {},
                     onToggleMonitorService = {},
-                    onUpdateThresholds = {},
-                    onSetThemeMode = { selectedTheme = it }
+                    onUpdateThresholds = {}
                 )
             }
         }
         composeRule.waitForIdle()
-        composeRule.onNode(hasTestTag("settings_oled_mode_badge")).assertIsDisplayed()
-        composeRule.onNode(hasTestTag("settings_tab_1")).performClick()
+        composeRule.onNode(hasTestTag("settings_oled_mode_badge")).assertDoesNotExist()
+        composeRule.onNode(hasTestTag("settings_tab_0")).assertIsDisplayed()
+        composeRule.onNode(hasTestTag("settings_tab_1")).assertIsDisplayed()
+        composeRule.onNode(hasTestTag("settings_tab_2")).performClick()
         composeRule.waitForIdle()
         composeRule.onNode(hasTestTag("settings_appearance_section")).performScrollTo().assertIsDisplayed()
-        composeRule.onNode(hasTestTag("theme_mode_LIGHT")).performClick()
-        composeRule.waitForIdle()
-        assertEquals(com.luixiang.deskdeck.data.model.AppThemeMode.LIGHT, selectedTheme)
-        composeRule.onNode(hasTestTag("theme_mode_SYSTEM")).performClick()
-        composeRule.waitForIdle()
-        assertEquals(com.luixiang.deskdeck.data.model.AppThemeMode.SYSTEM, selectedTheme)
+        composeRule.onNode(hasTestTag("theme_mode_LIGHT")).assertDoesNotExist()
     }
 
     @Test
-    fun deskDeckTheme_switchesCleanlyBetweenOledDarkAndIvoryLightPalettes() {
-        val isDarkState = androidx.compose.runtime.mutableStateOf(true)
+    fun deskDeckTheme_locksPorcelainLightOnlyPalette() {
         var observedSurface = androidx.compose.ui.graphics.Color.Unspecified
         var observedBg = androidx.compose.ui.graphics.Color.Unspecified
         var observedCta = androidx.compose.ui.graphics.Color.Unspecified
-        var observedIsDark = false
+        var observedDock = androidx.compose.ui.graphics.Color.Unspecified
 
         composeRule.setContent {
-            DeskDeckTheme(darkTheme = isDarkState.value) {
+            DeskDeckTheme {
                 observedSurface = com.luixiang.deskdeck.ui.theme.DeskSurface
                 observedBg = com.luixiang.deskdeck.ui.theme.DeskBackground
                 observedCta = com.luixiang.deskdeck.ui.theme.OledCtaWhite
-                observedIsDark = com.luixiang.deskdeck.ui.theme.LocalDeskColors.current.isDark
+                observedDock = com.luixiang.deskdeck.ui.theme.FloatingDockSurface
                 com.luixiang.deskdeck.ui.components.DeskCard(modifier = Modifier.size(120.dp)) {}
             }
         }
         composeRule.waitForIdle()
-        org.junit.Assert.assertTrue(observedIsDark)
-        org.junit.Assert.assertEquals(com.luixiang.deskdeck.ui.theme.DarkDeskSurface, observedSurface)
-        org.junit.Assert.assertEquals(com.luixiang.deskdeck.ui.theme.DarkDeskBg, observedBg)
-        org.junit.Assert.assertEquals(com.luixiang.deskdeck.ui.theme.DarkOledCtaWhite, observedCta)
-
-        isDarkState.value = false
-        composeRule.waitForIdle()
-        org.junit.Assert.assertFalse(observedIsDark)
-        org.junit.Assert.assertEquals(com.luixiang.deskdeck.ui.theme.LightDeskSurface, observedSurface)
-        org.junit.Assert.assertEquals(com.luixiang.deskdeck.ui.theme.LightDeskBg, observedBg)
-        org.junit.Assert.assertEquals(com.luixiang.deskdeck.ui.theme.LightCtaCarbon, observedCta)
+        assertEquals(com.luixiang.deskdeck.ui.theme.LightDeskSurface, observedSurface)
+        assertEquals(com.luixiang.deskdeck.ui.theme.LightDeskBg, observedBg)
+        assertEquals(com.luixiang.deskdeck.ui.theme.LightCtaCarbon, observedCta)
+        assertEquals(com.luixiang.deskdeck.ui.theme.LightFloatingDockSurface, observedDock)
     }
 
     @Test
@@ -352,12 +335,16 @@ class PagesLayoutRobolectricTest {
         }
         composeRule.waitForIdle()
 
-        composeRule.onNode(hasTestTag("macro_profile_GAMING")).performScrollTo().performClick()
+        composeRule.onNode(hasTestTag("control_deck_grid"))
+            .performScrollToNode(hasTestTag("macro_profile_GAMING"))
+        composeRule.onNode(hasTestTag("macro_profile_GAMING")).performClick()
         composeRule.waitForIdle()
         assertEquals(MacroProfileId.GAMING, selectedProfile)
 
         composeRule.onNode(hasTestTag("macro_profile_STREAMING")).assertDoesNotExist()
-        composeRule.onNode(hasTestTag("macro_profile_WORK")).performScrollTo().performClick()
+        composeRule.onNode(hasTestTag("control_deck_grid"))
+            .performScrollToNode(hasTestTag("macro_profile_WORK"))
+        composeRule.onNode(hasTestTag("macro_profile_WORK")).performClick()
         composeRule.waitForIdle()
         assertEquals(MacroProfileId.WORK, selectedProfile)
     }
@@ -397,8 +384,7 @@ class PagesLayoutRobolectricTest {
     }
 
     @Test
-    fun volumeMixerCard_darkAndLightThemes_rendersSlidersAndTogglesMutes() {
-        val isDark = androidx.compose.runtime.mutableStateOf(true)
+    fun volumeMixerCard_lightTheme_rendersSlidersAndTogglesMutes() {
         var micMutedToggled = false
         var lastMutedAppId: String? = null
         val mixer = PcAudioMixerState(
@@ -411,7 +397,7 @@ class PagesLayoutRobolectricTest {
         )
 
         composeRule.setContent {
-            DeskDeckTheme(darkTheme = isDark.value) {
+            DeskDeckTheme {
                 Box(modifier = Modifier.size(width = 360.dp, height = 740.dp)) {
                     VolumeMixerCard(
                         mixer = mixer,
@@ -440,12 +426,6 @@ class PagesLayoutRobolectricTest {
         composeRule.onNode(hasTestTag("app_mute_spotify")).performScrollTo().performClick()
         composeRule.waitForIdle()
         assertEquals("spotify", lastMutedAppId)
-
-        // Verify smooth Light theme transition renders cleanly
-        isDark.value = false
-        composeRule.mainClock.advanceTimeBy(400L)
-        composeRule.waitForIdle()
-        composeRule.onNode(hasTestTag("volume_mixer_card")).assertIsDisplayed()
         composeRule.onNode(hasTestTag("app_channel_row_discord")).performScrollTo().assertIsDisplayed()
     }
 
@@ -457,7 +437,7 @@ class PagesLayoutRobolectricTest {
             channels = emptyList()
         )
         composeRule.setContent {
-            DeskDeckTheme(darkTheme = false) {
+            DeskDeckTheme {
                 Box(modifier = Modifier.size(width = 360.dp, height = 640.dp)) {
                     VolumeMixerCard(
                         mixer = emptyMixer,
@@ -488,7 +468,7 @@ class PagesLayoutRobolectricTest {
         )
 
         composeRule.setContent {
-            DeskDeckTheme(darkTheme = true) {
+            DeskDeckTheme {
                 com.luixiang.deskdeck.ui.modals.BridgeSettingsDialog(
                     state = stateWithAck,
                     hostState = HostTelemetryUiState(),
@@ -499,8 +479,7 @@ class PagesLayoutRobolectricTest {
                     onResetMacros = {},
                     onAddMacroClick = {},
                     onToggleMonitorService = {},
-                    onUpdateThresholds = {},
-                    onSetThemeMode = {}
+                    onUpdateThresholds = {}
                 )
             }
         }
@@ -527,29 +506,18 @@ class PagesLayoutRobolectricTest {
     }
 
     @Test
-    fun quickDeckNavigatorDialog_jumpsPagesSwitchesThemeTogglesControlsAndOpensBridge() {
+    fun quickDeckNavigatorDialog_isPurePagesSelectorWithoutDuplicates() {
         var selectedPage: com.luixiang.deskdeck.data.model.DeskPageId? = null
-        var selectedTheme = com.luixiang.deskdeck.data.model.AppThemeMode.DARK
-        var auroraEnabled = true
-        var showQuickBar = true
-        var bridgeOpened = false
         var dismissedCount = 0
 
         composeRule.setContent {
-            DeskDeckTheme(darkTheme = selectedTheme != com.luixiang.deskdeck.data.model.AppThemeMode.LIGHT) {
+            DeskDeckTheme {
                 com.luixiang.deskdeck.ui.modals.QuickDeckNavigatorDialog(
                     pages = com.luixiang.deskdeck.data.model.DeskPageId.entries,
                     currentPageIndex = com.luixiang.deskdeck.data.model.DeskPageId.entries.lastIndex,
                     pcName = "WORKSTATION",
                     connectionStatus = com.luixiang.deskdeck.data.model.ConnectionStatus.PREVIEW,
-                    themeMode = selectedTheme,
-                    ambientMotionEnabled = auroraEnabled,
-                    showBottomQuickControls = showQuickBar,
                     onSelectPage = { selectedPage = it },
-                    onSetThemeMode = { selectedTheme = it },
-                    onSetAmbientMotionEnabled = { auroraEnabled = it },
-                    onSetShowBottomQuickControls = { showQuickBar = it },
-                    onOpenBridgeSettings = { bridgeOpened = true },
                     onDismiss = { dismissedCount += 1 }
                 )
             }
@@ -557,27 +525,15 @@ class PagesLayoutRobolectricTest {
         composeRule.waitForIdle()
 
         composeRule.onNode(hasTestTag("quick_navigator_dialog")).assertIsDisplayed()
-        composeRule.onNode(hasTestTag("quick_theme_mode_LIGHT")).performClick()
-        composeRule.waitForIdle()
-        assertEquals(com.luixiang.deskdeck.data.model.AppThemeMode.LIGHT, selectedTheme)
-
-        composeRule.onNode(hasTestTag("quick_hub_aurora_toggle")).performClick()
-        composeRule.waitForIdle()
-        assertEquals(false, auroraEnabled)
-
-        composeRule.onNode(hasTestTag("quick_hub_desk_mode_toggle")).performClick()
-        composeRule.waitForIdle()
-        assertEquals(false, showQuickBar)
+        composeRule.onNode(hasTestTag("quick_theme_mode_LIGHT")).assertDoesNotExist()
+        composeRule.onNode(hasTestTag("quick_hub_aurora_toggle")).assertDoesNotExist()
+        composeRule.onNode(hasTestTag("quick_hub_desk_mode_toggle")).assertDoesNotExist()
+        composeRule.onNode(hasTestTag("quick_hub_open_bridge_btn")).assertDoesNotExist()
 
         composeRule.onNode(hasTestTag("quick_jump_HOME")).performClick()
         composeRule.waitForIdle()
         assertEquals(com.luixiang.deskdeck.data.model.DeskPageId.HOME, selectedPage)
         assertEquals(1, dismissedCount)
-
-        composeRule.onNode(hasTestTag("quick_hub_open_bridge_btn")).performClick()
-        composeRule.waitForIdle()
-        assertTrue(bridgeOpened)
-        assertEquals(2, dismissedCount)
     }
 
     @Test
@@ -585,7 +541,7 @@ class PagesLayoutRobolectricTest {
         var quickControlsEnabled = true
 
         composeRule.setContent {
-            DeskDeckTheme(darkTheme = true) {
+            DeskDeckTheme {
                 com.luixiang.deskdeck.ui.modals.BridgeSettingsDialog(
                     state = DeskUiState(
                         config = com.luixiang.deskdeck.data.model.BridgeConfig(showBottomQuickControls = quickControlsEnabled)
@@ -599,14 +555,13 @@ class PagesLayoutRobolectricTest {
                     onAddMacroClick = {},
                     onToggleMonitorService = {},
                     onUpdateThresholds = {},
-                    onSetThemeMode = {},
                     onSetShowBottomQuickControls = { quickControlsEnabled = it }
                 )
             }
         }
         composeRule.waitForIdle()
 
-        composeRule.onNode(hasTestTag("settings_tab_1")).performClick()
+        composeRule.onNode(hasTestTag("settings_tab_2")).performClick()
         composeRule.waitForIdle()
         composeRule.onNode(hasTestTag("settings_quick_controls_switch")).performScrollTo().assertIsDisplayed()
         composeRule.onNode(hasTestTag("settings_quick_controls_switch")).performClick()
@@ -620,7 +575,7 @@ class PagesLayoutRobolectricTest {
         var requestedJump by mutableStateOf<Int?>(null)
 
         composeRule.setContent {
-            DeskDeckTheme(darkTheme = true) {
+            DeskDeckTheme {
                 val pagerState = rememberPagerState(
                     initialPage = 0,
                     pageCount = { pages.size }
@@ -670,7 +625,7 @@ class PagesLayoutRobolectricTest {
     }
 
     @Test
-    fun bridgeSettingsDialog_landscape_displaysCompactPillsAndSaveButton() {
+    fun bridgeSettingsDialog_landscape_displaysMasterDetailAndSaveButton() {
         var saved = false
         var dismissed = false
 
@@ -685,12 +640,13 @@ class PagesLayoutRobolectricTest {
                 onResetMacros = {},
                 onAddMacroClick = {},
                 onToggleMonitorService = {},
-                onUpdateThresholds = {},
-                onSetThemeMode = {}
+                onUpdateThresholds = {}
             )
         }
 
         composeRule.onNode(hasTestTag("settings_tab_0")).assertIsDisplayed()
+        composeRule.onNode(hasTestTag("settings_tab_1")).assertIsDisplayed()
+        composeRule.onNode(hasTestTag("settings_tab_2")).assertIsDisplayed()
         composeRule.onNode(hasTestTag("mode_USB_ADB")).assertIsDisplayed()
         composeRule.onNode(hasTestTag("mode_WIFI_LAN")).assertIsDisplayed()
         composeRule.onNode(hasTestTag("save_preferences_btn")).assertIsDisplayed().performClick()
@@ -704,7 +660,7 @@ class PagesLayoutRobolectricTest {
         var dismissed = false
 
         composeRule.setContent {
-            DeskDeckTheme(darkTheme = true) {
+            DeskDeckTheme {
                 com.luixiang.deskdeck.ui.modals.BridgeSettingsDialog(
                     state = DeskUiState(),
                     hostState = HostTelemetryUiState(),
@@ -715,8 +671,7 @@ class PagesLayoutRobolectricTest {
                     onResetMacros = {},
                     onAddMacroClick = {},
                     onToggleMonitorService = {},
-                    onUpdateThresholds = {},
-                    onSetThemeMode = {}
+                    onUpdateThresholds = {}
                 )
             }
         }
@@ -725,5 +680,43 @@ class PagesLayoutRobolectricTest {
         composeRule.onNode(hasTestTag("close_settings_btn")).performClick()
         composeRule.waitForIdle()
         assertTrue(dismissed)
+    }
+
+    @Test
+    fun pagerBottomDock_opensSettingsInPortraitAndLandscapeRail() {
+        var settingsClicks = 0
+        var verticalRail by mutableStateOf(false)
+        composeRule.setContent {
+            DeskDeckTheme {
+                Box(
+                    modifier = Modifier.size(
+                        width = if (verticalRail) 80.dp else 412.dp,
+                        height = if (verticalRail) 380.dp else 100.dp
+                    )
+                ) {
+                    com.luixiang.deskdeck.ui.PagerBottomDock(
+                        pages = com.luixiang.deskdeck.data.model.DeskPageId.entries,
+                        currentPageIndexProvider = { 0 },
+                        showQuickControls = true,
+                        availableWidth = if (verticalRail) 80.dp else 412.dp,
+                        horizontalPadding = if (verticalRail) 4.dp else 16.dp,
+                        verticalPadding = 8.dp,
+                        onOpenQuickHub = {},
+                        onOpenSettings = { settingsClicks += 1 },
+                        onJumpToPageIndex = {},
+                        isVerticalRail = verticalRail,
+                        isSettingsOpen = verticalRail
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNode(hasTestTag("dock_open_settings")).assertIsDisplayed().performClick()
+        assertEquals(1, settingsClicks)
+
+        verticalRail = true
+        composeRule.waitForIdle()
+        composeRule.onNode(hasTestTag("dock_open_settings")).assertIsDisplayed().performClick()
+        assertEquals(2, settingsClicks)
     }
 }

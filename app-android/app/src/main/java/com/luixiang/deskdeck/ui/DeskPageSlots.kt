@@ -53,9 +53,7 @@ internal fun DeskPageSlot(
     when (pageId) {
         DeskPageId.TELEMETRY_DASHBOARD -> DashboardScreen(
             hostTelemetryViewModel = hostTelemetryViewModel,
-            onToggleMonitorService = onToggleMonitorService,
-            themeMode = bridgeSettings.config.themeMode,
-            onSetThemeMode = viewModel::setThemeMode
+            onToggleMonitorService = onToggleMonitorService
         )
 
         else -> DeskStatePageSlot(

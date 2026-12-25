@@ -15,7 +15,9 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -62,9 +64,9 @@ import com.luixiang.deskdeck.ui.components.shouldUseDistantJumpTransition
 import com.luixiang.deskdeck.ui.modals.BridgeSettingsDialog
 import com.luixiang.deskdeck.ui.modals.MacroEditorDialog
 import com.luixiang.deskdeck.ui.modals.QuickDeckNavigatorDialog
-import com.luixiang.deskdeck.ui.theme.IsDeskDarkTheme
 import com.luixiang.deskdeck.ui.theme.LocalDeskSpacing
 import com.luixiang.deskdeck.ui.theme.deskSpacingForHeight
+import com.luixiang.deskdeck.ui.theme.isWideDeskLayout
 import com.luixiang.deskdeck.viewmodel.DeskViewModel
 import com.luixiang.deskdeck.viewmodel.HostTelemetryViewModel
 import kotlinx.coroutines.Job
@@ -270,7 +272,6 @@ fun DeskDeckApp(
         label = "settings_backdrop_blur_progress"
     )
 
-    val isDark = IsDeskDarkTheme
     val ambientTouchState = remember { AuroraTouchState() }
     Box(
         modifier = Modifier
@@ -281,7 +282,6 @@ fun DeskDeckApp(
             )
     ) {
         DeskAmbientBackdropLayer(
-            isDark = isDark,
             motionEnabled = bridgeSettings.config.ambientMotionEnabled,
             isPaused = anyModalOpen || !isLifecycleResumed,
             pagerState = pagerState,
@@ -295,52 +295,51 @@ fun DeskDeckApp(
         ) {
         val responsiveSpacing = deskSpacingForHeight(maxHeight)
         val availableWidth = maxWidth
+        val isWide = isWideDeskLayout(maxWidth, maxHeight)
         CompositionLocalProvider(LocalDeskSpacing provides responsiveSpacing) {
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .widthIn(max = 1120.dp)
-                    .align(Alignment.Center)
-                    .graphicsLayer {
-                        val progress = backdropProgressState.value
-                        val depthScale = if (systemAnimationsEnabled) {
-                            lerp(1f, DeskModalMotionDefaults.BACKDROP_DEPTH_SCALE, progress)
-                        } else {
-                            1f
-                        }
-                        scaleX = depthScale
-                        scaleY = depthScale
-                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                            val blurPx = DeskModalMotionDefaults.BACKDROP_BLUR_RADIUS.toPx() * progress
-                            renderEffect = if (blurPx > 0.5f) {
-                                BlurEffect(
-                                    radiusX = blurPx,
-                                    radiusY = blurPx,
-                                    edgeTreatment = TileMode.Decal
-                                )
-                            } else {
-                                null
-                            }
-                        }
-                    }
-            ) {
-                val pagerFlingBehavior = PagerDefaults.flingBehavior(
-                    state = pagerState,
-                    snapAnimationSpec = if (systemAnimationsEnabled) {
-                        DeskPageMotionDefaults.silkySpringSpec()
+            val contentModifier = Modifier
+                .fillMaxSize()
+                .widthIn(max = 1120.dp)
+                .align(Alignment.Center)
+                .graphicsLayer {
+                    val progress = backdropProgressState.value
+                    val depthScale = if (systemAnimationsEnabled) {
+                        lerp(1f, DeskModalMotionDefaults.BACKDROP_DEPTH_SCALE, progress)
                     } else {
-                        snap()
+                        1f
                     }
-                )
+                    scaleX = depthScale
+                    scaleY = depthScale
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                        val blurPx = DeskModalMotionDefaults.BACKDROP_BLUR_RADIUS.toPx() * progress
+                        renderEffect = if (blurPx > 0.5f) {
+                            BlurEffect(
+                                radiusX = blurPx,
+                                radiusY = blurPx,
+                                edgeTreatment = TileMode.Decal
+                            )
+                        } else {
+                            null
+                        }
+                    }
+                }
+
+            val pagerFlingBehavior = PagerDefaults.flingBehavior(
+                state = pagerState,
+                snapAnimationSpec = if (systemAnimationsEnabled) {
+                    DeskPageMotionDefaults.silkySpringSpec()
+                } else {
+                    snap()
+                }
+            )
+
+            val pagerContent: @Composable (Modifier) -> Unit = { pagerMod ->
                 HorizontalPager(
                     state = pagerState,
                     beyondViewportPageCount = 0,
                     flingBehavior = pagerFlingBehavior,
                     key = { index -> pages.getOrNull(index)?.name ?: index },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .weight(1f)
-                        .testTag("desk_pager")
+                    modifier = pagerMod.testTag("desk_pager")
                 ) { pageIndex ->
                     val pageId = pages.getOrNull(pageIndex) ?: return@HorizontalPager
                     val isPageActive by remember(pagerState, pageIndex) {
@@ -376,18 +375,50 @@ fun DeskDeckApp(
                         )
                     }
                 }
+            }
 
-                PagerBottomDock(
-                    pages = pages,
-                    currentPageIndexProvider = { pagerState.currentPage },
-                    showQuickControls = bridgeSettings.config.showBottomQuickControls,
-                    availableWidth = availableWidth,
-                    horizontalPadding = responsiveSpacing.screenHorizontal,
-                    verticalPadding = if (responsiveSpacing.isCompactHeight) 5.dp else 8.dp,
-                    onOpenQuickHub = { showQuickHub = true },
-                    onOpenSettings = { showSettingsModal = true },
-                    onJumpToPageIndex = jumpToPageIndex
-                )
+            if (isWide) {
+                Row(modifier = contentModifier) {
+                    PagerBottomDock(
+                        pages = pages,
+                        currentPageIndexProvider = { pagerState.currentPage },
+                        showQuickControls = bridgeSettings.config.showBottomQuickControls,
+                        availableWidth = availableWidth,
+                        horizontalPadding = 0.dp,
+                        verticalPadding = 0.dp,
+                        isVerticalRail = true,
+                        isSettingsOpen = showSettingsModal,
+                        onOpenQuickHub = { showQuickHub = true },
+                        onOpenSettings = { showSettingsModal = true },
+                        onJumpToPageIndex = jumpToPageIndex
+                    )
+                    pagerContent(
+                        Modifier
+                            .weight(1f)
+                            .fillMaxHeight()
+                    )
+                }
+            } else {
+                Column(modifier = contentModifier) {
+                    pagerContent(
+                        Modifier
+                            .fillMaxWidth()
+                            .weight(1f)
+                    )
+                    PagerBottomDock(
+                        pages = pages,
+                        currentPageIndexProvider = { pagerState.currentPage },
+                        showQuickControls = bridgeSettings.config.showBottomQuickControls,
+                        availableWidth = availableWidth,
+                        horizontalPadding = responsiveSpacing.screenHorizontal,
+                        verticalPadding = if (responsiveSpacing.isCompactHeight) 4.dp else 8.dp,
+                        isVerticalRail = false,
+                        isSettingsOpen = showSettingsModal,
+                        onOpenQuickHub = { showQuickHub = true },
+                        onOpenSettings = { showSettingsModal = true },
+                        onJumpToPageIndex = jumpToPageIndex
+                    )
+                }
             }
         }
 
@@ -418,7 +449,6 @@ fun DeskDeckApp(
             },
             onToggleMonitorService = toggleBackgroundMonitor,
             onUpdateThresholds = hostTelemetryViewModel::updateThresholds,
-            onSetThemeMode = viewModel::setThemeMode,
             onSetSplashStyle = viewModel::setSplashStyle,
             onSetAppLanguage = viewModel::setAppLanguage,
             onSetAmbientMotionEnabled = viewModel::setAmbientMotionEnabled,
@@ -433,14 +463,7 @@ fun DeskDeckApp(
             currentPageIndex = pagerState.currentPage,
             pcName = bridgeSettings.config.pcName,
             connectionStatus = bridgeSettings.connectionStatus,
-            themeMode = bridgeSettings.config.themeMode,
-            ambientMotionEnabled = bridgeSettings.config.ambientMotionEnabled,
-            showBottomQuickControls = bridgeSettings.config.showBottomQuickControls,
             onSelectPage = navigateToPage,
-            onSetThemeMode = viewModel::setThemeMode,
-            onSetAmbientMotionEnabled = viewModel::setAmbientMotionEnabled,
-            onSetShowBottomQuickControls = viewModel::setShowBottomQuickControls,
-            onOpenBridgeSettings = { showSettingsModal = true },
             onDismiss = { showQuickHub = false }
         )
     }
@@ -466,7 +489,6 @@ fun DeskDeckApp(
 
 @Composable
 private fun DeskAmbientBackdropLayer(
-    isDark: Boolean,
     motionEnabled: Boolean,
     isPaused: Boolean,
     pagerState: PagerState,
@@ -478,7 +500,6 @@ private fun DeskAmbientBackdropLayer(
             .fillMaxSize()
             .graphicsLayer()
             .livingAmbientDuotoneBackground(
-                isDark = isDark,
                 motionEnabled = motionEnabled,
                 isPaused = isPaused || pagerState.isScrollInProgress,
                 touchState = touchState

@@ -52,12 +52,6 @@ object BridgeCapabilities {
     )
 }
 
-enum class AppThemeMode(val label: String) {
-    SYSTEM("System"),
-    LIGHT("Light"),
-    DARK("Dark")
-}
-
 enum class AppSplashStyle {
     EDITORIAL_FULL_BLEED,
     GALLERY_FRAME,
@@ -110,7 +104,6 @@ data class BridgeConfig(
     val landscapeLock: Boolean = false,
     val cityName: String = "Tallinn",
     val enabledPages: List<String> = DeskPageId.entries.map { it.name },
-    val themeMode: AppThemeMode = AppThemeMode.DARK,
     val splashStyle: AppSplashStyle = AppSplashStyle.EDITORIAL_FULL_BLEED,
     val language: AppLanguage = AppLanguage.SYSTEM,
     val ambientMotionEnabled: Boolean = true,

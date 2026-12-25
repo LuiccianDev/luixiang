@@ -87,6 +87,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
+import com.composables.icons.lucide.R as LucideR
 import com.luixiang.deskdeck.R
 import com.luixiang.deskdeck.data.model.MacroAccent
 import com.luixiang.deskdeck.data.model.MediaState
@@ -96,13 +97,12 @@ import com.luixiang.deskdeck.ui.theme.DeskSpace
 import com.luixiang.deskdeck.ui.theme.DeskSurfaceElevated
 import com.luixiang.deskdeck.ui.theme.DeskSurfacePill
 import com.luixiang.deskdeck.ui.theme.DeskTextMuted
-import com.luixiang.deskdeck.ui.theme.LightDeskTextPrimary
-import com.luixiang.deskdeck.ui.theme.LightDeskTextSecondary
 import com.luixiang.deskdeck.ui.theme.DeskTextPrimary
 import com.luixiang.deskdeck.ui.theme.DeskTextSecondary
-import com.luixiang.deskdeck.ui.theme.IsDeskDarkTheme
 import com.luixiang.deskdeck.ui.theme.JetBrainsMono
+import com.luixiang.deskdeck.ui.theme.OledActiveLime
 import com.luixiang.deskdeck.ui.theme.OledActiveLimeInk
+import com.luixiang.deskdeck.ui.theme.OledActiveSoftTint
 import com.luixiang.deskdeck.ui.theme.OledCtaWhite
 import com.luixiang.deskdeck.ui.theme.OledGlassBorder
 import com.luixiang.deskdeck.ui.theme.OledGlassControl
@@ -145,11 +145,13 @@ fun DigitalClockWeatherBlock(
     clock: ClockSnapshot,
     weather: WeatherInfo,
     compact: Boolean = false,
+    centered: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     val compactHeight = DeskSpace.isCompactHeight
     val timeSize = when {
         compactHeight -> 40.sp
+        centered -> 62.sp
         compact -> 50.sp
         else -> 60.sp
     }
@@ -160,17 +162,18 @@ fun DigitalClockWeatherBlock(
     }
     Column(
         modifier = modifier,
-        verticalArrangement = Arrangement.Center
+        verticalArrangement = Arrangement.Center,
+        horizontalAlignment = if (centered) Alignment.CenterHorizontally else Alignment.Start
     ) {
         Row(verticalAlignment = Alignment.Top) {
             Text(
                 text = formatTwoDigits(clock.hour24),
                 fontFamily = PlusJakartaSans,
-                fontWeight = FontWeight.Light,
+                fontWeight = if (centered) FontWeight.Normal else FontWeight.Light,
                 fontSize = timeSize,
                 lineHeight = timeSize,
-                color = LightDeskTextPrimary,
-                letterSpacing = (-2.2).sp
+                color = DeskTextPrimary,
+                letterSpacing = (-2.4).sp
             )
             Text(
                 text = ":",
@@ -178,90 +181,105 @@ fun DigitalClockWeatherBlock(
                 fontWeight = FontWeight.Light,
                 fontSize = timeSize,
                 lineHeight = timeSize,
-                color = LightDeskTextSecondary.copy(alpha = 0.65f),
+                color = DeskTextSecondary.copy(alpha = 0.55f),
                 modifier = Modifier.padding(horizontal = 2.dp)
             )
             Text(
                 text = formatTwoDigits(clock.minute),
                 fontFamily = PlusJakartaSans,
-                fontWeight = FontWeight.Light,
+                fontWeight = if (centered) FontWeight.Normal else FontWeight.Light,
                 fontSize = timeSize,
                 lineHeight = timeSize,
-                color = LightDeskTextPrimary,
-                letterSpacing = (-2.2).sp
+                color = DeskTextPrimary,
+                letterSpacing = (-2.4).sp
             )
-            Spacer(modifier = Modifier.width(5.dp))
-            Text(
-                text = formatTwoDigits(clock.second),
-                fontFamily = JetBrainsMono,
-                fontWeight = FontWeight.Normal,
-                fontSize = secSize,
-                color = LightDeskTextSecondary,
-                modifier = Modifier.padding(top = if (compactHeight) 4.dp else 6.dp)
-            )
+            if (!centered) {
+                Spacer(modifier = Modifier.width(5.dp))
+                Text(
+                    text = formatTwoDigits(clock.second),
+                    fontFamily = JetBrainsMono,
+                    fontWeight = FontWeight.Normal,
+                    fontSize = secSize,
+                    color = DeskTextSecondary,
+                    modifier = Modifier.padding(top = if (compactHeight) 4.dp else 6.dp)
+                )
+            }
         }
 
-        Spacer(modifier = Modifier.height(if (compactHeight) 2.dp else 5.dp))
+        Spacer(modifier = Modifier.height(if (compactHeight) 2.dp else 6.dp))
         Text(
             text = clock.dateFormatted,
             style = MaterialTheme.typography.titleMedium.copy(
-                fontSize = if (compactHeight) 12.sp else if (compact) 13.5.sp else 15.sp,
+                fontSize = if (compactHeight) 12.sp else 14.sp,
                 fontWeight = FontWeight.Medium
             ),
-            color = LightDeskTextSecondary,
+            color = DeskTextSecondary,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )
 
-        Spacer(modifier = Modifier.height(if (compactHeight) 6.dp else if (compact) 10.dp else 14.dp))
-        val weatherShape = RoundedCornerShape(if (compactHeight) 14.dp else 18.dp)
+        Spacer(modifier = Modifier.height(if (compactHeight) 6.dp else 12.dp))
+        val weatherShape = CircleShape
         Box(
             modifier = Modifier.deskGlassSurface(
                 shape = weatherShape,
-                elevation = DeskCardElevation.HERO
+                elevation = if (centered) DeskCardElevation.STANDARD else DeskCardElevation.HERO
             )
         ) {
             Row(
                 modifier = Modifier.padding(
                     horizontal = if (compactHeight) 10.dp else 14.dp,
-                    vertical = if (compactHeight) 6.dp else 9.dp
+                    vertical = if (compactHeight) 6.dp else 7.dp
                 ),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(if (compactHeight) 8.dp else 11.dp)
+                horizontalArrangement = Arrangement.spacedBy(if (compactHeight) 6.dp else 8.dp)
             ) {
                 Icon(
                     imageVector = Icons.Rounded.Cloud,
                     contentDescription = weather.condition,
-                    tint = OledTelemetryChampagne,
-                    modifier = Modifier.size(if (compactHeight) 18.dp else if (compact) 22.dp else 26.dp)
+                    tint = DeskTextSecondary,
+                    modifier = Modifier.size(if (compactHeight) 16.dp else 17.dp)
                 )
                 Text(
                     text = "${weather.currentTempC}°",
                     fontFamily = PlusJakartaSans,
-                    fontWeight = FontWeight.Light,
-                    fontSize = if (compactHeight) 18.sp else if (compact) 24.sp else 28.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = if (compactHeight) 14.sp else 14.5.sp,
                     color = DeskTextPrimary
                 )
-                Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                if (centered) {
                     Text(
                         text = "${weather.condition} · ${weather.city}",
                         style = MaterialTheme.typography.bodyMedium.copy(
                             fontWeight = FontWeight.Medium,
-                            fontSize = if (compactHeight) 11.sp else 12.5.sp
-                        ),
-                        color = DeskTextPrimary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Text(
-                        text = stringResource(R.string.weather_high_low_feels, weather.highC, weather.lowC, weather.feelsLikeC),
-                        style = MaterialTheme.typography.bodyMedium.copy(
-                            fontSize = if (compactHeight) 10.sp else 11.5.sp
+                            fontSize = 12.5.sp
                         ),
                         color = DeskTextSecondary,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
+                } else {
+                    Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                        Text(
+                            text = "${weather.condition} · ${weather.city}",
+                            style = MaterialTheme.typography.bodyMedium.copy(
+                                fontWeight = FontWeight.Medium,
+                                fontSize = if (compactHeight) 11.sp else 12.5.sp
+                            ),
+                            color = DeskTextPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = stringResource(R.string.weather_high_low_feels, weather.highC, weather.lowC, weather.feelsLikeC),
+                            style = MaterialTheme.typography.bodyMedium.copy(
+                                fontSize = if (compactHeight) 10.sp else 11.5.sp
+                            ),
+                            color = DeskTextSecondary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                 }
             }
         }
@@ -284,13 +302,14 @@ fun MediaControllerCard(
     modifier: Modifier = Modifier,
     showV12Extras: Boolean = false,
     twoPaneLyrics: Boolean = false,
+    showInlineLyrics: Boolean = true,
     onSelectOutputDevice: (String) -> Unit = {},
     onExpandMusic: (() -> Unit)? = null
 ) {
     val space = DeskSpace
     val compactHeight = space.isCompactHeight
     var outputMenuExpanded by remember { mutableStateOf(false) }
-    val showLyrics = showV12Extras && media.lyrics.isNotEmpty()
+    val showLyrics = showV12Extras && showInlineLyrics && media.lyrics.isNotEmpty()
     val sleekTwoPane = twoPaneLyrics && compactHeight
 
     DeskCard(
@@ -339,12 +358,27 @@ fun MediaControllerCard(
                                 modifier = Modifier.matchParentSize()
                             )
                         } else {
-                            Image(
-                                painter = painterResource(id = R.drawable.img_album_midnight_1796513030803),
-                                contentDescription = stringResource(R.string.cd_album_art),
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier.matchParentSize()
-                            )
+                            Box(
+                                modifier = Modifier
+                                    .matchParentSize()
+                                    .background(OledActiveSoftTint),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(artSize * 0.62f)
+                                        .clip(CircleShape)
+                                        .background(Color.White),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        painter = painterResource(LucideR.drawable.lucide_ic_disc_3),
+                                        contentDescription = stringResource(R.string.cd_album_art),
+                                        tint = OledActiveLime,
+                                        modifier = Modifier.size(artSize * 0.34f)
+                                    )
+                                }
+                            }
                         }
                     }
 
@@ -362,7 +396,7 @@ fun MediaControllerCard(
                         )
                         Spacer(modifier = Modifier.height(1.dp))
                         Text(
-                            text = if (sleekTwoPane) "${media.artist} · ${media.source}" else media.artist,
+                            text = if (sleekTwoPane || !showInlineLyrics) "${media.artist} · ${media.source}" else media.artist,
                             style = MaterialTheme.typography.bodyMedium.copy(
                                 fontSize = if (sleekTwoPane) 11.sp else 12.sp
                             ),
@@ -372,7 +406,7 @@ fun MediaControllerCard(
                         )
                     }
 
-                    if (!sleekTwoPane) {
+                    if (!sleekTwoPane && showInlineLyrics) {
                         Surface(
                             color = OledGlassControl,
                             border = BorderStroke(0.75.dp, OledGlassBorder),
@@ -452,18 +486,15 @@ fun MediaControllerCard(
                             style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.5.sp),
                             color = DeskTextMuted
                         )
-                        Slider(
+                        IosSlider(
                             value = media.positionSec.toFloat(),
                             onValueChange = { onSeek(it.toInt()) },
                             valueRange = 0f..media.durationSec.coerceAtLeast(1).toFloat(),
-                            colors = SliderDefaults.colors(
-                                thumbColor = OledActiveLimeInk,
-                                activeTrackColor = OledActiveLimeInk,
-                                inactiveTrackColor = OledGlassBorder
-                            ),
+                            activeColor = OledActiveLimeInk,
+                            thumbSize = if (sleekTwoPane) 14.dp else 18.dp,
+                            trackHeight = 4.dp,
                             modifier = Modifier
                                 .weight(1f)
-                                .height(if (sleekTwoPane) 20.dp else 26.dp)
                                 .testTag("media_seek_slider")
                         )
                         val remaining = (media.durationSec - media.positionSec).coerceAtLeast(0)

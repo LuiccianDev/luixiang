@@ -570,4 +570,16 @@
     <string name="music_focus_expand">Open full music view</string>
     <string name="music_focus_no_lyrics_title">No live lyrics available</string>
     <string name="music_focus_no_lyrics_subtitle">Synced lyrics will appear here when supported by the current track.</string>
+
+    <!-- Floating Bottom Dock & Control Deck -->
+    <string name="cd_dock_home">Home overview</string>
+    <string name="cd_dock_music">Now playing music</string>
+    <string name="cd_dock_charts">Live telemetry charts</string>
+    <string name="cd_dock_deck">Control deck</string>
+    <string name="cd_dock_settings">Open settings</string>
+    <string name="settings_tab_workspace">Workspace</string>
+    <string name="settings_tab_preferences">Preferences</string>
+    <string name="pages_sheet_title">Pages</string>
+    <string name="bridge_info_footer">Bridge v1.2 · Local</string>
+    <string name="control_deck_workspace_power_title">Workspace &amp; Power</string>
 </resources>

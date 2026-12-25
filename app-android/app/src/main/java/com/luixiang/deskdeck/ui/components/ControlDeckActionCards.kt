@@ -51,6 +51,7 @@ import com.luixiang.deskdeck.ui.theme.DeskTextPrimary
 import com.luixiang.deskdeck.ui.theme.DeskTextSecondary
 import com.luixiang.deskdeck.ui.theme.JetBrainsMono
 import com.luixiang.deskdeck.ui.theme.OledActiveLime
+import com.luixiang.deskdeck.ui.theme.OledActiveSoftTint
 import com.luixiang.deskdeck.ui.theme.OledCtaWhite
 import com.luixiang.deskdeck.ui.theme.OledGlassControl
 import com.luixiang.deskdeck.ui.theme.OledGlassSurface
@@ -71,8 +72,8 @@ internal fun DynamicToggleControlCard(
     val activeInk = if (isAlertToggle) Color.White else OledOnActiveLime
 
     val targetContainer = when {
-        wasRecentlyTriggered -> activeAccent.copy(alpha = 0.20f)
-        card.isActive -> activeAccent.copy(alpha = 0.12f)
+        wasRecentlyTriggered -> if (isAlertToggle) activeAccent.copy(alpha = 0.22f) else OledActiveSoftTint
+        card.isActive -> if (isAlertToggle) activeAccent.copy(alpha = 0.14f) else OledActiveSoftTint
         else -> OledGlassSurface
     }
     val animatedContainer by animateColorAsState(
@@ -81,11 +82,17 @@ internal fun DynamicToggleControlCard(
         label = "toggle_card_bg_${card.id}"
     )
 
-    val activeBorderOverride = if (card.isActive) activeAccent.copy(alpha = 0.42f) else null
+    val activeBorderOverride = if (card.isActive) {
+        if (isAlertToggle) activeAccent.copy(alpha = 0.42f) else Color(0xFFF6C9DA)
+    } else null
     val iconBadgeColor = if (card.isActive) activeAccent else OledGlassControl
     val iconTint = if (card.isActive) activeInk else OledTelemetryPlatinum
-    val badgeBgColor = if (card.isActive) activeAccent else OledGlassControl
-    val badgeTextColor = if (card.isActive) activeInk else DeskTextSecondary
+    val badgeBgColor = if (card.isActive && !isAlertToggle) Color.White.copy(alpha = 0.92f)
+    else if (card.isActive) activeAccent
+    else OledGlassControl
+    val badgeTextColor = if (card.isActive && !isAlertToggle) activeAccent
+    else if (card.isActive) activeInk
+    else DeskTextSecondary
 
     val cardShape = RoundedCornerShape(space.cardCornerRadius)
     val minHeight = if (space.isCompactHeight) 92.dp else 124.dp
@@ -235,23 +242,6 @@ internal fun DynamicMacroControlCard(
                     badgeSize = iconBadgeSize,
                     iconSize = iconGlyphSize
                 )
-
-                Box(
-                    modifier = Modifier
-                        .clip(CircleShape)
-                        .background(OledGlassControl)
-                        .padding(horizontal = 8.dp, vertical = 3.dp)
-                ) {
-                    Text(
-                        text = macro.actionType.name.replace('_', ' '),
-                        style = MaterialTheme.typography.labelSmall.copy(
-                            fontFamily = JetBrainsMono,
-                            fontSize = 9.sp
-                        ),
-                        color = DeskTextMuted,
-                        maxLines = 1
-                    )
-                }
             }
 
             Spacer(modifier = Modifier.height(if (space.isCompactHeight) 8.dp else 12.dp))

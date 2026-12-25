@@ -18,6 +18,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
+import com.composables.icons.lucide.R as LucideR
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil.compose.SubcomposeAsyncImage
@@ -201,6 +203,7 @@ private fun MaterialIconBadge(
     iconSize: Dp,
     modifier: Modifier = Modifier
 ) {
+    val lucideRes = remember(iconKey) { lucideDrawableForKey(iconKey) }
     Box(
         modifier = modifier
             .size(badgeSize)
@@ -209,11 +212,20 @@ private fun MaterialIconBadge(
             .testTag("dynamic_material_icon_badge"),
         contentAlignment = Alignment.Center
     ) {
-        Icon(
-            imageVector = MaterialIconCatalog.iconForKey(iconKey),
-            contentDescription = contentDescription,
-            tint = iconTint,
-            modifier = Modifier.size(iconSize)
-        )
+        if (lucideRes != null) {
+            Icon(
+                painter = painterResource(lucideRes),
+                contentDescription = contentDescription,
+                tint = iconTint,
+                modifier = Modifier.size(iconSize)
+            )
+        } else {
+            Icon(
+                imageVector = MaterialIconCatalog.iconForKey(iconKey),
+                contentDescription = contentDescription,
+                tint = iconTint,
+                modifier = Modifier.size(iconSize)
+            )
+        }
     }
 }

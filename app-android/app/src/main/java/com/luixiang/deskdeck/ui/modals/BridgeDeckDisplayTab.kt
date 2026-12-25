@@ -32,7 +32,6 @@ import com.luixiang.deskdeck.R
 import com.luixiang.deskdeck.data.model.AlertThresholds
 import com.luixiang.deskdeck.data.model.AppLanguage
 import com.luixiang.deskdeck.data.model.AppSplashStyle
-import com.luixiang.deskdeck.data.model.AppThemeMode
 import com.luixiang.deskdeck.data.model.DeskPageId
 import com.luixiang.deskdeck.ui.theme.AccentAmber
 import com.luixiang.deskdeck.ui.theme.AccentOrange
@@ -40,13 +39,16 @@ import com.luixiang.deskdeck.ui.theme.DeskSurfacePill
 import com.luixiang.deskdeck.ui.theme.DeskTextPrimary
 import com.luixiang.deskdeck.ui.theme.DeskTextSecondary
 import com.luixiang.deskdeck.ui.theme.OledActiveLimeInk
+import com.luixiang.deskdeck.ui.theme.OledActiveSoftTint
 import com.luixiang.deskdeck.ui.theme.OledGlassBorder
 import com.luixiang.deskdeck.ui.titleRes
 import com.luixiang.deskdeck.viewmodel.BridgeSettingsUiState
 import com.luixiang.deskdeck.viewmodel.HostMonitorSettingsState
 
-internal fun LazyListScope.bridgeDeckDisplayTabItems(
-    bridgeState: BridgeSettingsUiState,
+/**
+ * Module 2: Workspace & Alerts (background monitor, alert thresholds, visible pages, macros).
+ */
+internal fun LazyListScope.bridgeWorkspaceAlertsTabItems(
     hostSettings: HostMonitorSettingsState,
     alertsEnabled: Boolean,
     onAlertsEnabledChange: (Boolean) -> Unit,
@@ -60,43 +62,15 @@ internal fun LazyListScope.bridgeDeckDisplayTabItems(
     onCpuTempLimitChange: (Int) -> Unit,
     gpuTempLimit: Int,
     onGpuTempLimitChange: (Int) -> Unit,
-    cityName: String,
-    onCityNameChange: (String) -> Unit,
-    keepScreenOn: Boolean,
-    onKeepScreenOnChange: (Boolean) -> Unit,
-    landscapeLock: Boolean,
-    onLandscapeLockChange: (Boolean) -> Unit,
     enabledPages: List<String>,
     onEnabledPagesChange: (List<String>) -> Unit,
     onToggleMonitorService: () -> Unit,
     onUpdateThresholds: (AlertThresholds) -> Unit,
     onAddMacroClick: () -> Unit,
     onResetMacros: () -> Unit,
-    onSetThemeMode: (AppThemeMode) -> Unit,
-    onSetSplashStyle: (AppSplashStyle) -> Unit,
-    onPreviewSplashStyle: (AppSplashStyle) -> Unit,
-    onSetAppLanguage: (AppLanguage) -> Unit,
-    onSetAmbientMotionEnabled: (Boolean) -> Unit,
-    onSetShowBottomQuickControls: (Boolean) -> Unit,
     controlHeight: Dp
 ) {
-    item(key = "theme_appearance", contentType = "preferences_header") {
-        ThemeAppearanceSection(
-            themeMode = bridgeState.config.themeMode,
-            splashStyle = bridgeState.config.splashStyle,
-            language = bridgeState.config.language,
-            ambientMotionEnabled = bridgeState.config.ambientMotionEnabled,
-            showBottomQuickControls = bridgeState.config.showBottomQuickControls,
-            onSetThemeMode = onSetThemeMode,
-            onSetSplashStyle = onSetSplashStyle,
-            onPreviewSplashStyle = onPreviewSplashStyle,
-            onSetAppLanguage = onSetAppLanguage,
-            onSetAmbientMotionEnabled = onSetAmbientMotionEnabled,
-            onSetShowBottomQuickControls = onSetShowBottomQuickControls
-        )
-    }
-
-    item(key = "display_system_group", contentType = "display_controls") {
+    item(key = "workspace_monitor_alerts", contentType = "display_controls") {
         SettingsGroupedCard {
             CompactSwitchRow(
                 title = stringResource(R.string.deck_monitor_service_title),
@@ -105,7 +79,7 @@ internal fun LazyListScope.bridgeDeckDisplayTabItems(
                 onCheckedChange = { onToggleMonitorService() }
             )
 
-            HorizontalDivider(thickness = 0.6.dp, color = OledGlassBorder)
+            HorizontalDivider(thickness = 0.75.dp, color = OledGlassBorder)
 
             CompactSwitchRow(
                 title = stringResource(R.string.deck_alerts_title),
@@ -209,28 +183,6 @@ internal fun LazyListScope.bridgeDeckDisplayTabItems(
                     }
                 }
             }
-
-            HorizontalDivider(thickness = 0.6.dp, color = OledGlassBorder)
-            CompactSwitchRow(
-                title = stringResource(R.string.deck_keep_screen_on_title),
-                checked = keepScreenOn,
-                onCheckedChange = onKeepScreenOnChange
-            )
-
-            HorizontalDivider(thickness = 0.6.dp, color = OledGlassBorder)
-            CompactSwitchRow(
-                title = stringResource(R.string.deck_landscape_lock_title),
-                checked = landscapeLock,
-                onCheckedChange = onLandscapeLockChange
-            )
-
-            HorizontalDivider(thickness = 0.6.dp, color = OledGlassBorder)
-            DeskTextField(
-                value = cityName,
-                onValueChange = onCityNameChange,
-                label = stringResource(R.string.deck_weather_city_label),
-                modifier = Modifier.fillMaxWidth()
-            )
         }
     }
 
@@ -241,7 +193,7 @@ internal fun LazyListScope.bridgeDeckDisplayTabItems(
                 DeskPageId.entries.forEachIndexed { idx, page ->
                     val isOn = enabledPages.contains(page.name)
                     if (idx > 0) {
-                        HorizontalDivider(thickness = 0.6.dp, color = OledGlassBorder)
+                        HorizontalDivider(thickness = 0.75.dp, color = OledGlassBorder)
                     }
                     CompactSwitchRow(
                         title = stringResource(page.titleRes()),
@@ -275,7 +227,7 @@ internal fun LazyListScope.bridgeDeckDisplayTabItems(
                     shape = CircleShape,
                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
                     colors = ButtonDefaults.filledTonalButtonColors(
-                        containerColor = OledActiveLimeInk.copy(alpha = 0.14f),
+                        containerColor = OledActiveSoftTint,
                         contentColor = DeskTextPrimary
                     ),
                     modifier = Modifier
@@ -328,5 +280,66 @@ internal fun LazyListScope.bridgeDeckDisplayTabItems(
                 }
             }
         }
+    }
+}
+
+/**
+ * Module 3: Preferences (language, startup cover, screen behavior, city, dock visibility, protocol summary).
+ */
+internal fun LazyListScope.bridgePreferencesTabItems(
+    bridgeState: BridgeSettingsUiState,
+    cityName: String,
+    onCityNameChange: (String) -> Unit,
+    keepScreenOn: Boolean,
+    onKeepScreenOnChange: (Boolean) -> Unit,
+    landscapeLock: Boolean,
+    onLandscapeLockChange: (Boolean) -> Unit,
+    onSetSplashStyle: (AppSplashStyle) -> Unit,
+    onPreviewSplashStyle: (AppSplashStyle) -> Unit,
+    onSetAppLanguage: (AppLanguage) -> Unit,
+    onSetAmbientMotionEnabled: (Boolean) -> Unit,
+    onSetShowBottomQuickControls: (Boolean) -> Unit
+) {
+    item(key = "preferences_appearance", contentType = "preferences_header") {
+        PreferencesAppearanceSection(
+            splashStyle = bridgeState.config.splashStyle,
+            language = bridgeState.config.language,
+            ambientMotionEnabled = bridgeState.config.ambientMotionEnabled,
+            showBottomQuickControls = bridgeState.config.showBottomQuickControls,
+            onSetSplashStyle = onSetSplashStyle,
+            onPreviewSplashStyle = onPreviewSplashStyle,
+            onSetAppLanguage = onSetAppLanguage,
+            onSetAmbientMotionEnabled = onSetAmbientMotionEnabled,
+            onSetShowBottomQuickControls = onSetShowBottomQuickControls
+        )
+    }
+
+    item(key = "preferences_device_group", contentType = "device_prefs") {
+        SettingsGroupedCard {
+            CompactSwitchRow(
+                title = stringResource(R.string.deck_keep_screen_on_title),
+                checked = keepScreenOn,
+                onCheckedChange = onKeepScreenOnChange
+            )
+
+            HorizontalDivider(thickness = 0.75.dp, color = OledGlassBorder)
+            CompactSwitchRow(
+                title = stringResource(R.string.deck_landscape_lock_title),
+                checked = landscapeLock,
+                onCheckedChange = onLandscapeLockChange
+            )
+
+            HorizontalDivider(thickness = 0.75.dp, color = OledGlassBorder)
+            DeskTextField(
+                value = cityName,
+                onValueChange = onCityNameChange,
+                label = stringResource(R.string.deck_weather_city_label),
+                modifier = Modifier.fillMaxWidth()
+            )
+        }
+    }
+
+    item(key = "protocol_spec_card", contentType = "protocol_spec") {
+        BridgeProtocolSpecCard()
     }
 }

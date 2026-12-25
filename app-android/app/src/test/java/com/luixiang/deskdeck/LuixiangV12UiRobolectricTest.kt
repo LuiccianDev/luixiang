@@ -264,8 +264,7 @@ class LuixiangV12UiRobolectricTest {
                     onResetMacros = {},
                     onAddMacroClick = {},
                     onToggleMonitorService = {},
-                    onUpdateThresholds = {},
-                    onSetThemeMode = {}
+                    onUpdateThresholds = {}
                 )
             }
         }

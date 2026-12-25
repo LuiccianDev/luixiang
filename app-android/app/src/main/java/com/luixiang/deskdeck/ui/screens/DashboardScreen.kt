@@ -20,9 +20,20 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.DeveloperBoard
+import androidx.compose.material.icons.rounded.Memory
+import androidx.compose.material.icons.rounded.Speed
+import androidx.compose.material.icons.rounded.Wifi
+import com.luixiang.deskdeck.ui.components.IosGroupedCard
+import com.luixiang.deskdeck.ui.components.IosHairlineDivider
+import com.luixiang.deskdeck.ui.components.IosListRow
+import com.luixiang.deskdeck.ui.components.IosSegmentedControl
+import com.luixiang.deskdeck.ui.theme.OledActiveLimeInk
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -30,7 +41,6 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.luixiang.deskdeck.R
 import com.luixiang.deskdeck.data.model.AlertThresholds
-import com.luixiang.deskdeck.data.model.AppThemeMode
 import com.luixiang.deskdeck.data.model.HostMonitorStatus
 import com.luixiang.deskdeck.data.model.SystemTelemetry
 import com.luixiang.deskdeck.ui.components.NetworkTelemetryGraphCard
@@ -204,9 +214,7 @@ private fun isSameNetworkTelemetry(old: SystemTelemetry, new: SystemTelemetry): 
 fun DashboardScreen(
     hostTelemetryViewModel: HostTelemetryViewModel,
     onToggleMonitorService: () -> Unit,
-    modifier: Modifier = Modifier,
-    themeMode: AppThemeMode = AppThemeMode.DARK,
-    onSetThemeMode: (AppThemeMode) -> Unit = {}
+    modifier: Modifier = Modifier
 ) {
     var showThresholdSettings by remember { mutableStateOf(false) }
     val space = DeskSpace
@@ -247,9 +255,7 @@ fun DashboardScreen(
                     ThresholdSettingsPanelLeaf(
                         hostTelemetryViewModel = hostTelemetryViewModel,
                         isWide = true,
-                        themeMode = themeMode,
-                        onUpdateThresholds = onUpdateThresholds,
-                        onSetThemeMode = onSetThemeMode
+                        onUpdateThresholds = onUpdateThresholds
                     )
                 }
 
@@ -316,43 +322,120 @@ fun DashboardScreen(
                     ThresholdSettingsPanelLeaf(
                         hostTelemetryViewModel = hostTelemetryViewModel,
                         isWide = false,
-                        themeMode = themeMode,
-                        onUpdateThresholds = onUpdateThresholds,
-                        onSetThemeMode = onSetThemeMode
+                        onUpdateThresholds = onUpdateThresholds
                     )
                 }
 
-                CpuTelemetryChartCardLeaf(
-                    hostTelemetryViewModel = hostTelemetryViewModel,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(266.dp)
+                var selectedMetric by remember { mutableIntStateOf(0) }
+                val metricLabels = listOf("CPU", "RAM", "GPU", "NET")
+
+                IosSegmentedControl(
+                    options = metricLabels,
+                    selectedIndex = selectedMetric,
+                    onSelect = { selectedMetric = it },
+                    itemTestTags = listOf(
+                        "dashboard_metric_CPU",
+                        "dashboard_metric_RAM",
+                        "dashboard_metric_GPU",
+                        "dashboard_metric_NET"
+                    ),
+                    modifier = Modifier.testTag("dashboard_metric_selector")
                 )
 
-                RamTelemetryChartCardLeaf(
-                    hostTelemetryViewModel = hostTelemetryViewModel,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(250.dp)
-                )
+                when (selectedMetric) {
+                    0 -> CpuTelemetryChartCardLeaf(
+                        hostTelemetryViewModel = hostTelemetryViewModel,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(280.dp)
+                    )
+                    1 -> RamTelemetryChartCardLeaf(
+                        hostTelemetryViewModel = hostTelemetryViewModel,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(280.dp)
+                    )
+                    2 -> GpuTelemetryChartCardLeaf(
+                        hostTelemetryViewModel = hostTelemetryViewModel,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(280.dp)
+                    )
+                    else -> NetworkTelemetryGraphCardLeaf(
+                        hostTelemetryViewModel = hostTelemetryViewModel,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(260.dp)
+                    )
+                }
 
-                GpuTelemetryChartCardLeaf(
+                DashboardMetricSummaryCardLeaf(
                     hostTelemetryViewModel = hostTelemetryViewModel,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(250.dp)
-                )
-
-                NetworkTelemetryGraphCardLeaf(
-                    hostTelemetryViewModel = hostTelemetryViewModel,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(238.dp)
+                    selectedIndex = selectedMetric,
+                    onSelect = { selectedMetric = it }
                 )
 
                 Spacer(modifier = Modifier.height(space.bottomScrollPadding))
             }
         }
+    }
+}
+
+@Composable
+private fun DashboardMetricSummaryCardLeaf(
+    hostTelemetryViewModel: HostTelemetryViewModel,
+    selectedIndex: Int,
+    onSelect: (Int) -> Unit
+) {
+    val cpu by remember(hostTelemetryViewModel) {
+        hostTelemetryViewModel.uiState.map { it.telemetry.cpuPercent }.distinctUntilChanged()
+    }.collectAsStateWithLifecycle(initialValue = hostTelemetryViewModel.uiState.value.telemetry.cpuPercent)
+    val ram by remember(hostTelemetryViewModel) {
+        hostTelemetryViewModel.uiState.map { it.ramUsagePercent }.distinctUntilChanged()
+    }.collectAsStateWithLifecycle(initialValue = hostTelemetryViewModel.uiState.value.ramUsagePercent)
+    val gpu by remember(hostTelemetryViewModel) {
+        hostTelemetryViewModel.uiState.map { it.telemetry.gpuPercent }.distinctUntilChanged()
+    }.collectAsStateWithLifecycle(initialValue = hostTelemetryViewModel.uiState.value.telemetry.gpuPercent)
+    val ping by remember(hostTelemetryViewModel) {
+        hostTelemetryViewModel.uiState.map { it.telemetry.pingMs }.distinctUntilChanged()
+    }.collectAsStateWithLifecycle(initialValue = hostTelemetryViewModel.uiState.value.telemetry.pingMs)
+
+    IosGroupedCard(modifier = Modifier.fillMaxWidth()) {
+        IosListRow(
+            title = "CPU",
+            leadingIcon = Icons.Rounded.DeveloperBoard,
+            leadingTint = if (selectedIndex == 0) OledActiveLimeInk else com.luixiang.deskdeck.ui.theme.DeskTextSecondary,
+            trailingText = "$cpu%",
+            trailingColor = if (selectedIndex == 0) OledActiveLimeInk else com.luixiang.deskdeck.ui.theme.DeskTextPrimary,
+            onClick = { onSelect(0) }
+        )
+        IosHairlineDivider(startIndent = 47.dp)
+        IosListRow(
+            title = "RAM",
+            leadingIcon = Icons.Rounded.Memory,
+            leadingTint = if (selectedIndex == 1) OledActiveLimeInk else com.luixiang.deskdeck.ui.theme.DeskTextSecondary,
+            trailingText = "$ram%",
+            trailingColor = if (selectedIndex == 1) OledActiveLimeInk else com.luixiang.deskdeck.ui.theme.DeskTextPrimary,
+            onClick = { onSelect(1) }
+        )
+        IosHairlineDivider(startIndent = 47.dp)
+        IosListRow(
+            title = "GPU",
+            leadingIcon = Icons.Rounded.Speed,
+            leadingTint = if (selectedIndex == 2) OledActiveLimeInk else com.luixiang.deskdeck.ui.theme.DeskTextSecondary,
+            trailingText = "$gpu%",
+            trailingColor = if (selectedIndex == 2) OledActiveLimeInk else com.luixiang.deskdeck.ui.theme.DeskTextPrimary,
+            onClick = { onSelect(2) }
+        )
+        IosHairlineDivider(startIndent = 47.dp)
+        IosListRow(
+            title = stringResource(R.string.core_net_label),
+            leadingIcon = Icons.Rounded.Wifi,
+            leadingTint = if (selectedIndex == 3) OledActiveLimeInk else com.luixiang.deskdeck.ui.theme.DeskTextSecondary,
+            trailingText = "${ping} ms",
+            trailingColor = if (selectedIndex == 3) OledActiveLimeInk else com.luixiang.deskdeck.ui.theme.DeskTextPrimary,
+            onClick = { onSelect(3) }
+        )
     }
 }
 
@@ -410,9 +493,7 @@ private fun ThresholdBreachBannerLeaf(
 private fun ThresholdSettingsPanelLeaf(
     hostTelemetryViewModel: HostTelemetryViewModel,
     isWide: Boolean,
-    themeMode: AppThemeMode,
-    onUpdateThresholds: (AlertThresholds) -> Unit,
-    onSetThemeMode: (AppThemeMode) -> Unit
+    onUpdateThresholds: (AlertThresholds) -> Unit
 ) {
     val panelSlice by remember(hostTelemetryViewModel) {
         hostTelemetryViewModel.uiState
@@ -427,9 +508,7 @@ private fun ThresholdSettingsPanelLeaf(
         cpuTempC = panelSlice.cpuTempC,
         gpuTempC = panelSlice.gpuTempC,
         isWide = isWide,
-        themeMode = themeMode,
-        onUpdateThresholds = onUpdateThresholds,
-        onSetThemeMode = onSetThemeMode
+        onUpdateThresholds = onUpdateThresholds
     )
 }
 
@@ -604,9 +683,7 @@ fun DashboardScreenContent(
     onToggleMonitorService: () -> Unit,
     onRefreshNow: () -> Unit,
     onUpdateThresholds: (AlertThresholds) -> Unit,
-    modifier: Modifier = Modifier,
-    themeMode: AppThemeMode = AppThemeMode.DARK,
-    onSetThemeMode: (AppThemeMode) -> Unit = {}
+    modifier: Modifier = Modifier
 ) {
     var showThresholdSettings by remember { mutableStateOf(false) }
 
@@ -670,9 +747,7 @@ fun DashboardScreenContent(
                         cpuTempC = telemetry.cpuTempC,
                         gpuTempC = telemetry.gpuTempC,
                         isWide = true,
-                        themeMode = themeMode,
-                        onUpdateThresholds = onUpdateThresholds,
-                        onSetThemeMode = onSetThemeMode
+                        onUpdateThresholds = onUpdateThresholds
                     )
                 }
 
@@ -760,42 +835,93 @@ fun DashboardScreenContent(
                         cpuTempC = telemetry.cpuTempC,
                         gpuTempC = telemetry.gpuTempC,
                         isWide = false,
-                        themeMode = themeMode,
-                        onUpdateThresholds = onUpdateThresholds,
-                        onSetThemeMode = onSetThemeMode
+                        onUpdateThresholds = onUpdateThresholds
                     )
                 }
 
-                CpuTelemetryChartCard(
-                    slice = cpuSlice,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(266.dp)
+                var selectedMetric by remember { mutableIntStateOf(0) }
+                val metricLabels = listOf("CPU", "RAM", "GPU", "NET")
+
+                IosSegmentedControl(
+                    options = metricLabels,
+                    selectedIndex = selectedMetric,
+                    onSelect = { selectedMetric = it },
+                    itemTestTags = listOf(
+                        "dashboard_metric_CPU",
+                        "dashboard_metric_RAM",
+                        "dashboard_metric_GPU",
+                        "dashboard_metric_NET"
+                    ),
+                    modifier = Modifier.testTag("dashboard_metric_selector")
                 )
 
-                RamTelemetryChartCard(
-                    slice = ramSlice,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(250.dp)
-                )
+                when (selectedMetric) {
+                    0 -> CpuTelemetryChartCard(
+                        slice = cpuSlice,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(280.dp)
+                    )
+                    1 -> RamTelemetryChartCard(
+                        slice = ramSlice,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(280.dp)
+                    )
+                    2 -> GpuTelemetryChartCard(
+                        slice = gpuSlice,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(280.dp)
+                    )
+                    else -> NetworkTelemetryGraphCard(
+                        telemetry = telemetry,
+                        expanded = true,
+                        compactRail = false,
+                        chartTestTag = "network_realtime_chart",
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(260.dp)
+                    )
+                }
 
-                GpuTelemetryChartCard(
-                    slice = gpuSlice,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(250.dp)
-                )
-
-                NetworkTelemetryGraphCard(
-                    telemetry = telemetry,
-                    expanded = true,
-                    compactRail = false,
-                    chartTestTag = "network_realtime_chart",
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(238.dp)
-                )
+                IosGroupedCard(modifier = Modifier.fillMaxWidth()) {
+                    IosListRow(
+                        title = "CPU",
+                        leadingIcon = Icons.Rounded.DeveloperBoard,
+                        leadingTint = if (selectedMetric == 0) OledActiveLimeInk else com.luixiang.deskdeck.ui.theme.DeskTextSecondary,
+                        trailingText = "${telemetry.cpuPercent}%",
+                        trailingColor = if (selectedMetric == 0) OledActiveLimeInk else com.luixiang.deskdeck.ui.theme.DeskTextPrimary,
+                        onClick = { selectedMetric = 0 }
+                    )
+                    IosHairlineDivider(startIndent = 47.dp)
+                    IosListRow(
+                        title = "RAM",
+                        leadingIcon = Icons.Rounded.Memory,
+                        leadingTint = if (selectedMetric == 1) OledActiveLimeInk else com.luixiang.deskdeck.ui.theme.DeskTextSecondary,
+                        trailingText = "${hostState.ramUsagePercent}%",
+                        trailingColor = if (selectedMetric == 1) OledActiveLimeInk else com.luixiang.deskdeck.ui.theme.DeskTextPrimary,
+                        onClick = { selectedMetric = 1 }
+                    )
+                    IosHairlineDivider(startIndent = 47.dp)
+                    IosListRow(
+                        title = "GPU",
+                        leadingIcon = Icons.Rounded.Speed,
+                        leadingTint = if (selectedMetric == 2) OledActiveLimeInk else com.luixiang.deskdeck.ui.theme.DeskTextSecondary,
+                        trailingText = "${telemetry.gpuPercent}%",
+                        trailingColor = if (selectedMetric == 2) OledActiveLimeInk else com.luixiang.deskdeck.ui.theme.DeskTextPrimary,
+                        onClick = { selectedMetric = 2 }
+                    )
+                    IosHairlineDivider(startIndent = 47.dp)
+                    IosListRow(
+                        title = stringResource(R.string.core_net_label),
+                        leadingIcon = Icons.Rounded.Wifi,
+                        leadingTint = if (selectedMetric == 3) OledActiveLimeInk else com.luixiang.deskdeck.ui.theme.DeskTextSecondary,
+                        trailingText = "${telemetry.pingMs} ms",
+                        trailingColor = if (selectedMetric == 3) OledActiveLimeInk else com.luixiang.deskdeck.ui.theme.DeskTextPrimary,
+                        onClick = { selectedMetric = 3 }
+                    )
+                }
 
                 Spacer(modifier = Modifier.height(space.bottomScrollPadding))
             }

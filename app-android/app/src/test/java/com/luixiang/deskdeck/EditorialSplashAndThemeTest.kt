@@ -18,8 +18,6 @@ import com.luixiang.deskdeck.data.model.AppSplashStyle
 import com.luixiang.deskdeck.data.model.BridgeConfig
 import com.luixiang.deskdeck.ui.components.EditorialSplashOverlay
 import com.luixiang.deskdeck.ui.modals.BridgeSettingsDialog
-import com.luixiang.deskdeck.ui.theme.DarkOledActiveLime
-import com.luixiang.deskdeck.ui.theme.DarkOledOnActiveLime
 import com.luixiang.deskdeck.ui.theme.DeskDeckTheme
 import com.luixiang.deskdeck.ui.theme.LightActiveLime
 import com.luixiang.deskdeck.ui.theme.LightActiveLimeInk
@@ -81,11 +79,9 @@ class EditorialSplashAndThemeTest {
     fun editorialPalette_maintainsWcagAaContrast() {
         val lightPillContrast = contrastRatio(LightActiveLime, LightOnActiveLime)
         val lightInkContrast = contrastRatio(LightActiveLimeInk, LightDeskBg)
-        val darkPillContrast = contrastRatio(DarkOledActiveLime, DarkOledOnActiveLime)
 
         assertTrue("Light active pill contrast too low: $lightPillContrast", lightPillContrast >= 4.5)
         assertTrue("Light active ink contrast too low: $lightInkContrast", lightInkContrast >= 4.5)
-        assertTrue("Dark active pill contrast too low: $darkPillContrast", darkPillContrast >= 4.5)
     }
 
     @Test
@@ -94,11 +90,10 @@ class EditorialSplashAndThemeTest {
         composeRule.mainClock.autoAdvance = false
 
         composeRule.setContent {
-            DeskDeckTheme(darkTheme = false) {
+            DeskDeckTheme {
                 Box(modifier = Modifier.size(width = 360.dp, height = 740.dp)) {
                     EditorialSplashOverlay(
                         style = AppSplashStyle.EDITORIAL_FULL_BLEED,
-                        isDarkTheme = false,
                         isPreview = true,
                         animationsEnabled = false,
                         onFinished = { dismissed = true }
@@ -117,11 +112,10 @@ class EditorialSplashAndThemeTest {
     fun editorialSplashOverlay_rendersGalleryAndMinimalStyles() {
         composeRule.mainClock.autoAdvance = false
         composeRule.setContent {
-            DeskDeckTheme(darkTheme = true) {
+            DeskDeckTheme {
                 Box(modifier = Modifier.size(width = 360.dp, height = 740.dp)) {
                     EditorialSplashOverlay(
                         style = AppSplashStyle.MINIMAL_TYPOGRAPHY,
-                        isDarkTheme = true,
                         isPreview = true,
                         animationsEnabled = false,
                         onFinished = {}
@@ -138,7 +132,7 @@ class EditorialSplashAndThemeTest {
         var selectedStyle = AppSplashStyle.EDITORIAL_FULL_BLEED
 
         composeRule.setContent {
-            DeskDeckTheme(darkTheme = false) {
+            DeskDeckTheme {
                 BridgeSettingsDialog(
                     state = DeskUiState(config = BridgeConfig(splashStyle = selectedStyle)),
                     hostState = HostTelemetryUiState(),
@@ -150,13 +144,12 @@ class EditorialSplashAndThemeTest {
                     onAddMacroClick = {},
                     onToggleMonitorService = {},
                     onUpdateThresholds = {},
-                    onSetThemeMode = {},
                     onSetSplashStyle = { selectedStyle = it }
                 )
             }
         }
         composeRule.waitForIdle()
-        composeRule.onNode(hasTestTag("settings_tab_1")).performClick()
+        composeRule.onNode(hasTestTag("settings_tab_2")).performClick()
         composeRule.waitForIdle()
         composeRule.onNode(hasTestTag("settings_splash_style_switcher")).performScrollTo().assertIsDisplayed()
         composeRule.onNode(hasTestTag("splash_style_GALLERY_FRAME")).performClick()

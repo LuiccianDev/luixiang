@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -23,10 +24,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
@@ -34,44 +34,58 @@ import androidx.compose.ui.unit.sp
 import com.luixiang.deskdeck.data.bridge.EndpointValidationResult
 import com.luixiang.deskdeck.data.model.AppLanguage
 import com.luixiang.deskdeck.data.model.AppSplashStyle
-import com.luixiang.deskdeck.data.model.AppThemeMode
 import com.luixiang.deskdeck.data.model.BridgeConfig
 import com.luixiang.deskdeck.data.model.ConnectionMode
+import com.luixiang.deskdeck.data.model.ConnectionStatus
+import com.luixiang.deskdeck.data.model.DeskPageId
+import com.luixiang.deskdeck.ui.PagerBottomDock
 import com.luixiang.deskdeck.ui.components.EditorialSplashOverlay
+import com.luixiang.deskdeck.ui.components.IosSegmentedControl
 import com.luixiang.deskdeck.ui.components.oledAmbientDuotoneBackground
 import com.luixiang.deskdeck.ui.modals.BridgeConnectionTabContent
 import com.luixiang.deskdeck.ui.modals.BridgeProtocolSpecCard
-import com.luixiang.deskdeck.ui.modals.ThemeAppearanceSection
+import com.luixiang.deskdeck.ui.modals.BridgeSettingsDialog
+import com.luixiang.deskdeck.ui.modals.PreferencesAppearanceSection
+import com.luixiang.deskdeck.ui.modals.QuickDeckNavigatorDialog
 import com.luixiang.deskdeck.ui.pages.AgentsNotchPage
-import com.luixiang.deskdeck.ui.pages.NotchControlsPage
 import com.luixiang.deskdeck.ui.pages.ControlDeckGaugesPage
 import com.luixiang.deskdeck.ui.pages.HomeOverviewPage
 import com.luixiang.deskdeck.ui.pages.MusicFocusOverlay
-import com.luixiang.deskdeck.ui.pages.NotesSyncPage
+import com.luixiang.deskdeck.ui.pages.NotchControlsPage
 import com.luixiang.deskdeck.ui.pages.PcControlsAudioPage
 import com.luixiang.deskdeck.ui.pages.StayAwakePage
 import com.luixiang.deskdeck.ui.screens.DashboardScreenContent
-import com.luixiang.deskdeck.viewmodel.HostTelemetryUiState
+import com.luixiang.deskdeck.ui.theme.AiryLandscapeDeskSpacing
 import com.luixiang.deskdeck.ui.theme.DeskDeckTheme
 import com.luixiang.deskdeck.ui.theme.DeskSurface
-import com.luixiang.deskdeck.ui.theme.DeskSurfaceElevated
 import com.luixiang.deskdeck.ui.theme.DeskTextPrimary
 import com.luixiang.deskdeck.ui.theme.DeskTextSecondary
-import com.luixiang.deskdeck.ui.theme.IsDeskDarkTheme
-import com.luixiang.deskdeck.ui.theme.OledActiveLime
+import com.luixiang.deskdeck.ui.theme.LocalDeskSpacing
 import com.luixiang.deskdeck.ui.theme.OledGlassBorder
 import com.luixiang.deskdeck.ui.theme.OledGlassControl
-import com.luixiang.deskdeck.ui.theme.OledOnActiveLime
 import com.luixiang.deskdeck.viewmodel.BridgeSettingsUiState
 import com.luixiang.deskdeck.viewmodel.DeskUiState
+import com.luixiang.deskdeck.viewmodel.HostMonitorSettingsState
+import com.luixiang.deskdeck.viewmodel.HostTelemetryUiState
+
+private val PreviewPages = listOf(
+    DeskPageId.HOME,
+    DeskPageId.MUSIC,
+    DeskPageId.TELEMETRY_DASHBOARD,
+    DeskPageId.DECK_GAUGES,
+    DeskPageId.PC_CONTROLS,
+    DeskPageId.AGENTS_NOTCH,
+    DeskPageId.NOTCH_CONTROLS,
+    DeskPageId.STAY_AWAKE,
+    DeskPageId.NOTES
+)
 
 @Preview(name = "Splash Editorial Cover", showBackground = true, widthDp = 412, heightDp = 915)
 @Composable
 fun EditorialSplashCoverPreview() {
-    DeskDeckTheme(darkTheme = false) {
+    DeskDeckTheme {
         EditorialSplashOverlay(
             style = AppSplashStyle.EDITORIAL_FULL_BLEED,
-            isDarkTheme = false,
             isPreview = true,
             animationsEnabled = false,
             onFinished = {}
@@ -79,131 +93,232 @@ fun EditorialSplashCoverPreview() {
     }
 }
 
-@Preview(name = "Home Dark OLED", showBackground = true, widthDp = 412, heightDp = 915)
 @Composable
-fun HomeDarkPreview() {
-    DeskDeckTheme(darkTheme = true) {
-        Box(
+private fun PortraitLightShell(
+    activeIndex: Int,
+    content: @Composable () -> Unit
+) {
+    DeskDeckTheme {
+        Column(
             modifier = Modifier
                 .fillMaxSize()
-                .oledAmbientDuotoneBackground(isDark = true)
+                .oledAmbientDuotoneBackground()
         ) {
-            HomeOverviewPage(
-                state = DeskUiState(),
-                onPlayPause = {},
-                onNext = {},
-                onPrevious = {},
-                onSeek = {},
-                onVolumeChange = {},
-                onToggleMute = {},
-                onOpenSettings = {}
+            Box(modifier = Modifier.weight(1f)) {
+                content()
+            }
+            PagerBottomDock(
+                pages = PreviewPages,
+                currentPageIndexProvider = { activeIndex },
+                showQuickControls = true,
+                availableWidth = 412.dp,
+                horizontalPadding = 22.dp,
+                verticalPadding = 8.dp,
+                isVerticalRail = false,
+                onOpenQuickHub = {},
+                onOpenSettings = {},
+                onJumpToPageIndex = {}
             )
         }
     }
 }
 
-@Preview(name = "Home Light Ivory", showBackground = true, widthDp = 412, heightDp = 915)
 @Composable
-fun HomeLightPreview() {
-    DeskDeckTheme(darkTheme = false) {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .oledAmbientDuotoneBackground(isDark = false)
-        ) {
-            HomeOverviewPage(
-                state = DeskUiState(),
-                onPlayPause = {},
-                onNext = {},
-                onPrevious = {},
-                onSeek = {},
-                onVolumeChange = {},
-                onToggleMute = {},
-                onOpenSettings = {}
-            )
+private fun LandscapeLightShell(
+    activeIndex: Int,
+    content: @Composable () -> Unit
+) {
+    DeskDeckTheme {
+        CompositionLocalProvider(LocalDeskSpacing provides AiryLandscapeDeskSpacing) {
+            Row(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .oledAmbientDuotoneBackground()
+            ) {
+                PagerBottomDock(
+                    pages = PreviewPages,
+                    currentPageIndexProvider = { activeIndex },
+                    showQuickControls = true,
+                    availableWidth = 915.dp,
+                    horizontalPadding = 0.dp,
+                    verticalPadding = 0.dp,
+                    isVerticalRail = true,
+                    onOpenQuickHub = {},
+                    onOpenSettings = {},
+                    onJumpToPageIndex = {}
+                )
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                ) {
+                    content()
+                }
+            }
         }
     }
 }
 
-@Preview(name = "Home Dark Landscape", showBackground = true, widthDp = 915, heightDp = 412)
+@Preview(name = "Home Portrait Light", showBackground = true, widthDp = 412, heightDp = 915)
 @Composable
-fun HomeDarkLandscapePreview() {
-    DeskDeckTheme(darkTheme = true) {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .oledAmbientDuotoneBackground(isDark = true)
-        ) {
-            HomeOverviewPage(
-                state = DeskUiState(),
-                onPlayPause = {},
-                onNext = {},
-                onPrevious = {},
-                onSeek = {},
-                onVolumeChange = {},
-                onToggleMute = {},
-                onOpenSettings = {}
-            )
-        }
+fun HomeWithDockLightPreview() {
+    PortraitLightShell(activeIndex = 0) {
+        HomeOverviewPage(
+            state = DeskUiState(),
+            onPlayPause = {},
+            onNext = {},
+            onPrevious = {},
+            onSeek = {},
+            onVolumeChange = {},
+            onToggleMute = {},
+            onOpenSettings = {}
+        )
     }
 }
 
-@Preview(name = "Home Light Landscape", showBackground = true, widthDp = 915, heightDp = 412)
+@Preview(name = "Home Landscape Light + Rail", showBackground = true, widthDp = 915, heightDp = 412)
 @Composable
 fun HomeLightLandscapePreview() {
-    DeskDeckTheme(darkTheme = false) {
+    LandscapeLightShell(activeIndex = 0) {
+        HomeOverviewPage(
+            state = DeskUiState(),
+            onPlayPause = {},
+            onNext = {},
+            onPrevious = {},
+            onSeek = {},
+            onVolumeChange = {},
+            onToggleMute = {},
+            onOpenSettings = {}
+        )
+    }
+}
+
+@Preview(name = "Music Portrait Light", showBackground = true, widthDp = 412, heightDp = 915)
+@Composable
+fun MusicWithDockLightPreview() {
+    val state = DeskUiState()
+    PortraitLightShell(activeIndex = 1) {
+        MusicFocusOverlay(
+            media = state.media,
+            showLyricsSupport = true,
+            onPlayPause = {},
+            onNext = {},
+            onPrevious = {},
+            onSeek = {},
+            onVolumeChange = {},
+            onToggleMute = {},
+            onSelectOutputDevice = {},
+            onClose = {}
+        )
+    }
+}
+
+@Preview(name = "Music Landscape Light + Rail", showBackground = true, widthDp = 915, heightDp = 412)
+@Composable
+fun MusicLandscapeLightPreview() {
+    val state = DeskUiState()
+    LandscapeLightShell(activeIndex = 1) {
+        MusicFocusOverlay(
+            media = state.media,
+            showLyricsSupport = true,
+            onPlayPause = {},
+            onNext = {},
+            onPrevious = {},
+            onSeek = {},
+            onVolumeChange = {},
+            onToggleMute = {},
+            onSelectOutputDevice = {},
+            onClose = {}
+        )
+    }
+}
+
+@Preview(name = "Live Charts Portrait Light", showBackground = true, widthDp = 412, heightDp = 915)
+@Composable
+fun LiveChartsLightPreview() {
+    PortraitLightShell(activeIndex = 2) {
+        DashboardScreenContent(
+            hostState = HostTelemetryUiState(),
+            onToggleMonitorService = {},
+            onRefreshNow = {},
+            onUpdateThresholds = {}
+        )
+    }
+}
+
+@Preview(name = "Live Charts Landscape Light + Rail", showBackground = true, widthDp = 915, heightDp = 412)
+@Composable
+fun LiveChartsLandscapeLightPreview() {
+    LandscapeLightShell(activeIndex = 2) {
+        DashboardScreenContent(
+            hostState = HostTelemetryUiState(),
+            onToggleMonitorService = {},
+            onRefreshNow = {},
+            onUpdateThresholds = {}
+        )
+    }
+}
+
+@Preview(name = "Control Deck Portrait Light", showBackground = true, widthDp = 412, heightDp = 915)
+@Composable
+fun ControlDeckWithDockLightPreview() {
+    PortraitLightShell(activeIndex = 3) {
+        ControlDeckGaugesPage(
+            state = DeskUiState(),
+            onMacroClick = {},
+            onMacroLongPress = {},
+            onPlayPause = {},
+            onNext = {},
+            onPrevious = {},
+            onToggleMute = {},
+            animationsEnabled = false
+        )
+    }
+}
+
+@Preview(name = "Control Deck Landscape Light + Rail", showBackground = true, widthDp = 915, heightDp = 412)
+@Composable
+fun ControlDeckLandscapeLightPreview() {
+    LandscapeLightShell(activeIndex = 3) {
+        ControlDeckGaugesPage(
+            state = DeskUiState(),
+            onMacroClick = {},
+            onMacroLongPress = {},
+            onPlayPause = {},
+            onNext = {},
+            onPrevious = {},
+            onToggleMute = {},
+            animationsEnabled = false
+        )
+    }
+}
+
+@Preview(name = "Pages Pure Portrait Light", showBackground = true, widthDp = 412, heightDp = 915)
+@Composable
+fun QuickDeckNavigatorLightPreview() {
+    DeskDeckTheme {
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .oledAmbientDuotoneBackground(isDark = false)
+                .oledAmbientDuotoneBackground()
         ) {
-            HomeOverviewPage(
-                state = DeskUiState(),
-                onPlayPause = {},
-                onNext = {},
-                onPrevious = {},
-                onSeek = {},
-                onVolumeChange = {},
-                onToggleMute = {},
-                onOpenSettings = {}
+            QuickDeckNavigatorDialog(
+                pages = PreviewPages,
+                currentPageIndex = 0,
+                pcName = "WORKSTATION",
+                connectionStatus = ConnectionStatus.CONNECTED,
+                onSelectPage = {},
+                onDismiss = {}
             )
         }
     }
 }
 
-@Preview(name = "Settings Display Light", showBackground = true, widthDp = 412, heightDp = 915)
+@Preview(name = "Settings Connect Portrait Light", showBackground = true, widthDp = 412, heightDp = 915)
 @Composable
-fun SettingsDisplayLightPreview() {
-    DeskDeckTheme(darkTheme = false) {
-        SettingsPreviewShell(
-            selectedTab = 1,
-            title = "Ajustes",
-            status = "Vista previa"
-        ) {
-            ThemeAppearanceSection(
-                themeMode = AppThemeMode.LIGHT,
-                splashStyle = AppSplashStyle.EDITORIAL_FULL_BLEED,
-                language = AppLanguage.SPANISH,
-                ambientMotionEnabled = true,
-                showBottomQuickControls = true,
-                onSetThemeMode = {},
-                onSetSplashStyle = {},
-                onPreviewSplashStyle = {},
-                onSetAppLanguage = {},
-                onSetAmbientMotionEnabled = {},
-                onSetShowBottomQuickControls = {}
-            )
-            Spacer(modifier = Modifier.height(12.dp))
-            BridgeProtocolSpecCard()
-        }
-    }
-}
-
-@Preview(name = "Settings Connect Dark", showBackground = true, widthDp = 412, heightDp = 915)
-@Composable
-fun SettingsConnectionDarkPreview() {
+fun SettingsConnectionLightPreview() {
     val samplePin = "0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF"
-    DeskDeckTheme(darkTheme = true) {
+    DeskDeckTheme {
         SettingsPreviewShell(
             selectedTab = 0,
             title = "Ajustes",
@@ -249,6 +364,130 @@ fun SettingsConnectionDarkPreview() {
     }
 }
 
+@Preview(name = "Settings Preferences Portrait Light", showBackground = true, widthDp = 412, heightDp = 915)
+@Composable
+fun SettingsPreferencesLightPreview() {
+    DeskDeckTheme {
+        SettingsPreviewShell(
+            selectedTab = 2,
+            title = "Ajustes",
+            status = "Vista previa"
+        ) {
+            PreferencesAppearanceSection(
+                splashStyle = AppSplashStyle.EDITORIAL_FULL_BLEED,
+                language = AppLanguage.SPANISH,
+                ambientMotionEnabled = true,
+                showBottomQuickControls = true,
+                onSetSplashStyle = {},
+                onPreviewSplashStyle = {},
+                onSetAppLanguage = {},
+                onSetAmbientMotionEnabled = {},
+                onSetShowBottomQuickControls = {}
+            )
+            Spacer(modifier = Modifier.height(12.dp))
+            BridgeProtocolSpecCard()
+        }
+    }
+}
+
+@Preview(name = "Settings Landscape 2-Column Light", showBackground = true, widthDp = 915, heightDp = 412)
+@Composable
+fun SettingsLandscapeLightPreview() {
+    DeskDeckTheme {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .oledAmbientDuotoneBackground()
+        ) {
+            BridgeSettingsDialog(
+                bridgeState = BridgeSettingsUiState(
+                    config = BridgeConfig(
+                        mode = ConnectionMode.WIFI_LAN,
+                        host = "192.168.1.42",
+                        port = 8765,
+                        pcName = "WORKSTATION"
+                    )
+                ),
+                hostSettings = HostMonitorSettingsState(),
+                onDismiss = {},
+                onSaveConfig = { _, _ -> },
+                onDisconnect = {},
+                onTestHealth = {},
+                onResetMacros = {},
+                onAddMacroClick = {},
+                onToggleMonitorService = {},
+                onUpdateThresholds = {}
+            )
+        }
+    }
+}
+
+@Preview(name = "PC Controls Light", showBackground = true, widthDp = 412, heightDp = 915)
+@Composable
+fun PcControlsLightPreview() {
+    PortraitLightShell(activeIndex = 4) {
+        PcControlsAudioPage(
+            state = DeskUiState(),
+            onAppVolumeChange = { _, _ -> },
+            onToggleAppMute = {},
+            onMicVolumeChange = {},
+            onToggleMicMute = {},
+            onBrightnessChange = {},
+            onTriggerPowerAction = {}
+        )
+    }
+}
+
+@Preview(name = "Agents Portrait Light", showBackground = true, widthDp = 412, heightDp = 915)
+@Composable
+fun AgentsNotchLightPreview() {
+    PortraitLightShell(activeIndex = 5) {
+        AgentsNotchPage(
+            state = DeskUiState(),
+            onReplyAgentPrompt = { _, _, _ -> },
+            onTriggerNotchControl = { _, _ -> },
+            onPushShelfItem = { _, _, _ -> }
+        )
+    }
+}
+
+@Preview(name = "Agents Landscape Light", showBackground = true, widthDp = 915, heightDp = 412)
+@Composable
+fun AgentsLandscapeLightPreview() {
+    LandscapeLightShell(activeIndex = 5) {
+        AgentsNotchPage(
+            state = DeskUiState(),
+            onReplyAgentPrompt = { _, _, _ -> },
+            onTriggerNotchControl = { _, _ -> },
+            onPushShelfItem = { _, _, _ -> }
+        )
+    }
+}
+
+@Preview(name = "Notch & Shelf Portrait Light", showBackground = true, widthDp = 412, heightDp = 915)
+@Composable
+fun NotchShelfLightPreview() {
+    PortraitLightShell(activeIndex = 6) {
+        NotchControlsPage(
+            state = DeskUiState(),
+            onTriggerNotchControl = { _, _ -> },
+            onPushShelfItem = { _, _, _ -> }
+        )
+    }
+}
+
+@Preview(name = "Stay Awake Portrait Light", showBackground = true, widthDp = 412, heightDp = 915)
+@Composable
+fun StayAwakeLightPreview() {
+    PortraitLightShell(activeIndex = 7) {
+        StayAwakePage(
+            state = DeskUiState(),
+            onSetDurationMinutes = {},
+            onToggleStayAwake = {}
+        )
+    }
+}
+
 @Composable
 private fun SettingsPreviewShell(
     selectedTab: Int,
@@ -259,13 +498,13 @@ private fun SettingsPreviewShell(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .oledAmbientDuotoneBackground(isDark = IsDeskDarkTheme)
+            .oledAmbientDuotoneBackground()
             .padding(horizontal = 14.dp, vertical = 28.dp)
     ) {
         Surface(
             color = DeskSurface,
             shape = RoundedCornerShape(26.dp),
-            border = BorderStroke(0.75.dp, OledGlassBorder),
+            border = BorderStroke(1.dp, OledGlassBorder),
             modifier = Modifier.fillMaxSize()
         ) {
             Column(
@@ -293,7 +532,7 @@ private fun SettingsPreviewShell(
                     Surface(
                         shape = CircleShape,
                         color = OledGlassControl,
-                        border = BorderStroke(0.65.dp, OledGlassBorder),
+                        border = BorderStroke(0.75.dp, OledGlassBorder),
                         modifier = Modifier.size(32.dp)
                     ) {
                         Box(contentAlignment = Alignment.Center) {
@@ -309,35 +548,12 @@ private fun SettingsPreviewShell(
 
                 Spacer(modifier = Modifier.height(12.dp))
 
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(CircleShape)
-                        .background(DeskSurfaceElevated)
-                        .padding(3.dp),
-                    horizontalArrangement = Arrangement.spacedBy(3.dp)
-                ) {
-                    listOf("Conexión", "Pantalla", "Info").forEachIndexed { idx, label ->
-                        val active = idx == selectedTab
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(34.dp)
-                                .clip(CircleShape)
-                                .background(if (active) OledActiveLime else Color.Transparent),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = label,
-                                style = MaterialTheme.typography.labelLarge.copy(
-                                    fontSize = 12.sp,
-                                    fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium
-                                ),
-                                color = if (active) OledOnActiveLime else DeskTextSecondary
-                            )
-                        }
-                    }
-                }
+                IosSegmentedControl(
+                    options = listOf("Conexión", "Espacio", "Preferencias"),
+                    selectedIndex = selectedTab,
+                    onSelect = {},
+                    height = 34.dp
+                )
 
                 Spacer(modifier = Modifier.height(12.dp))
 
@@ -351,268 +567,5 @@ private fun SettingsPreviewShell(
                 }
             }
         }
-    }
-}
-
-@Composable
-private fun PagePreviewBackdrop(
-    darkTheme: Boolean,
-    content: @Composable () -> Unit
-) {
-    DeskDeckTheme(darkTheme = darkTheme) {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .oledAmbientDuotoneBackground(isDark = darkTheme)
-        ) {
-            content()
-        }
-    }
-}
-
-@Preview(name = "Music Dark OLED", showBackground = true, widthDp = 412, heightDp = 915)
-@Composable
-fun MusicDarkPreview() {
-    val state = DeskUiState()
-    PagePreviewBackdrop(darkTheme = true) {
-        MusicFocusOverlay(
-            media = state.media,
-            showLyricsSupport = true,
-            onPlayPause = {},
-            onNext = {},
-            onPrevious = {},
-            onSeek = {},
-            onVolumeChange = {},
-            onToggleMute = {},
-            onSelectOutputDevice = {},
-            onClose = {}
-        )
-    }
-}
-
-@Preview(name = "Music Light Ivory", showBackground = true, widthDp = 412, heightDp = 915)
-@Composable
-fun MusicLightPreview() {
-    val state = DeskUiState()
-    PagePreviewBackdrop(darkTheme = false) {
-        MusicFocusOverlay(
-            media = state.media,
-            showLyricsSupport = true,
-            onPlayPause = {},
-            onNext = {},
-            onPrevious = {},
-            onSeek = {},
-            onVolumeChange = {},
-            onToggleMute = {},
-            onSelectOutputDevice = {},
-            onClose = {}
-        )
-    }
-}
-
-@Preview(name = "Live Charts Dark OLED", showBackground = true, widthDp = 412, heightDp = 915)
-@Composable
-fun LiveChartsDarkPreview() {
-    PagePreviewBackdrop(darkTheme = true) {
-        DashboardScreenContent(
-            hostState = HostTelemetryUiState(),
-            onToggleMonitorService = {},
-            onRefreshNow = {},
-            onUpdateThresholds = {},
-            themeMode = AppThemeMode.DARK
-        )
-    }
-}
-
-@Preview(name = "Live Charts Light Ivory", showBackground = true, widthDp = 412, heightDp = 915)
-@Composable
-fun LiveChartsLightPreview() {
-    PagePreviewBackdrop(darkTheme = false) {
-        DashboardScreenContent(
-            hostState = HostTelemetryUiState(),
-            onToggleMonitorService = {},
-            onRefreshNow = {},
-            onUpdateThresholds = {},
-            themeMode = AppThemeMode.LIGHT
-        )
-    }
-}
-
-@Preview(name = "Control Deck Dark OLED", showBackground = true, widthDp = 412, heightDp = 915)
-@Composable
-fun ControlDeckDarkPreview() {
-    PagePreviewBackdrop(darkTheme = true) {
-        ControlDeckGaugesPage(
-            state = DeskUiState(),
-            onMacroClick = {},
-            onMacroLongPress = {},
-            onPlayPause = {},
-            onNext = {},
-            onPrevious = {},
-            onToggleMute = {},
-            animationsEnabled = false
-        )
-    }
-}
-
-@Preview(name = "Control Deck Light Ivory", showBackground = true, widthDp = 412, heightDp = 915)
-@Composable
-fun ControlDeckLightPreview() {
-    PagePreviewBackdrop(darkTheme = false) {
-        ControlDeckGaugesPage(
-            state = DeskUiState(),
-            onMacroClick = {},
-            onMacroLongPress = {},
-            onPlayPause = {},
-            onNext = {},
-            onPrevious = {},
-            onToggleMute = {},
-            animationsEnabled = false
-        )
-    }
-}
-
-@Preview(name = "PC Controls Dark OLED", showBackground = true, widthDp = 412, heightDp = 915)
-@Composable
-fun PcControlsDarkPreview() {
-    PagePreviewBackdrop(darkTheme = true) {
-        PcControlsAudioPage(
-            state = DeskUiState(),
-            onAppVolumeChange = { _, _ -> },
-            onToggleAppMute = {},
-            onMicVolumeChange = {},
-            onToggleMicMute = {},
-            onBrightnessChange = {},
-            onTriggerPowerAction = {}
-        )
-    }
-}
-
-@Preview(name = "PC Controls Light Ivory", showBackground = true, widthDp = 412, heightDp = 915)
-@Composable
-fun PcControlsLightPreview() {
-    PagePreviewBackdrop(darkTheme = false) {
-        PcControlsAudioPage(
-            state = DeskUiState(),
-            onAppVolumeChange = { _, _ -> },
-            onToggleAppMute = {},
-            onMicVolumeChange = {},
-            onToggleMicMute = {},
-            onBrightnessChange = {},
-            onTriggerPowerAction = {}
-        )
-    }
-}
-
-@Preview(name = "Agents Dark OLED", showBackground = true, widthDp = 412, heightDp = 915)
-@Composable
-fun AgentsNotchDarkPreview() {
-    PagePreviewBackdrop(darkTheme = true) {
-        AgentsNotchPage(
-            state = DeskUiState(),
-            onReplyAgentPrompt = { _, _, _ -> },
-            onTriggerNotchControl = { _, _ -> },
-            onPushShelfItem = { _, _, _ -> }
-        )
-    }
-}
-
-@Preview(name = "Agents Light Ivory", showBackground = true, widthDp = 412, heightDp = 915)
-@Composable
-fun AgentsNotchLightPreview() {
-    PagePreviewBackdrop(darkTheme = false) {
-        AgentsNotchPage(
-            state = DeskUiState(),
-            onReplyAgentPrompt = { _, _, _ -> },
-            onTriggerNotchControl = { _, _ -> },
-            onPushShelfItem = { _, _, _ -> }
-        )
-    }
-}
-
-@Preview(name = "Agents Landscape Light", showBackground = true, widthDp = 915, heightDp = 412)
-@Composable
-fun AgentsLandscapeLightPreview() {
-    PagePreviewBackdrop(darkTheme = false) {
-        AgentsNotchPage(
-            state = DeskUiState(),
-            onReplyAgentPrompt = { _, _, _ -> },
-            onTriggerNotchControl = { _, _ -> },
-            onPushShelfItem = { _, _, _ -> }
-        )
-    }
-}
-
-@Preview(name = "Notch & Shelf Landscape Light", showBackground = true, widthDp = 915, heightDp = 412)
-@Composable
-fun NotchShelfLandscapeLightPreview() {
-    PagePreviewBackdrop(darkTheme = false) {
-        NotchControlsPage(
-            state = DeskUiState(),
-            onTriggerNotchControl = { _, _ -> },
-            onPushShelfItem = { _, _, _ -> }
-        )
-    }
-}
-
-@Preview(name = "Notch & Shelf Dark OLED", showBackground = true, widthDp = 412, heightDp = 915)
-@Composable
-fun NotchShelfDarkPreview() {
-    PagePreviewBackdrop(darkTheme = true) {
-        NotchControlsPage(
-            state = DeskUiState(),
-            onTriggerNotchControl = { _, _ -> },
-            onPushShelfItem = { _, _, _ -> }
-        )
-    }
-}
-
-@Preview(name = "Stay Awake Dark OLED", showBackground = true, widthDp = 412, heightDp = 915)
-@Composable
-fun StayAwakeDarkPreview() {
-    PagePreviewBackdrop(darkTheme = true) {
-        StayAwakePage(
-            state = DeskUiState(),
-            onSetDurationMinutes = {},
-            onToggleStayAwake = {}
-        )
-    }
-}
-
-@Preview(name = "Stay Awake Light Ivory", showBackground = true, widthDp = 412, heightDp = 915)
-@Composable
-fun StayAwakeLightPreview() {
-    PagePreviewBackdrop(darkTheme = false) {
-        StayAwakePage(
-            state = DeskUiState(),
-            onSetDurationMinutes = {},
-            onToggleStayAwake = {}
-        )
-    }
-}
-
-@Preview(name = "Notes Dark OLED", showBackground = true, widthDp = 412, heightDp = 915)
-@Composable
-fun NotesDarkPreview() {
-    PagePreviewBackdrop(darkTheme = true) {
-        NotesSyncPage(
-            state = DeskUiState(),
-            onUpsertNote = { _, _, _, _ -> },
-            onTogglePin = {},
-            onDeleteNote = {}
-        )
-    }
-}
-
-@Preview(name = "Notes Light Ivory", showBackground = true, widthDp = 412, heightDp = 915)
-@Composable
-fun NotesLightPreview() {
-    PagePreviewBackdrop(darkTheme = false) {
-        NotesSyncPage(
-            state = DeskUiState(),
-            onUpsertNote = { _, _, _, _ -> },
-            onTogglePin = {},
-            onDeleteNote = {}
-        )
     }
 }

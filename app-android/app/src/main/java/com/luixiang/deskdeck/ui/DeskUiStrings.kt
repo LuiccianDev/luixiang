@@ -5,7 +5,6 @@ import androidx.annotation.StringRes
 import com.luixiang.deskdeck.R
 import com.luixiang.deskdeck.data.model.AppLanguage
 import com.luixiang.deskdeck.data.model.AppSplashStyle
-import com.luixiang.deskdeck.data.model.AppThemeMode
 import com.luixiang.deskdeck.data.model.ConnectionMode
 import com.luixiang.deskdeck.data.model.DeskPageId
 import com.luixiang.deskdeck.data.model.MacroAccent
@@ -48,13 +47,6 @@ fun DeskPageId.subtitleRes(): Int = when (this) {
     DeskPageId.STAY_AWAKE -> R.string.page_stay_awake_subtitle
     DeskPageId.NOTES -> R.string.page_notes_subtitle
     DeskPageId.PRODUCTIVITY -> R.string.page_productivity_subtitle
-}
-
-@StringRes
-fun AppThemeMode.labelRes(): Int = when (this) {
-    AppThemeMode.SYSTEM -> R.string.theme_system
-    AppThemeMode.LIGHT -> R.string.theme_light
-    AppThemeMode.DARK -> R.string.theme_dark
 }
 
 @StringRes

@@ -67,7 +67,7 @@ class ControlDeckGridRobolectricTest {
         )
 
         composeRule.setContent {
-            DeskDeckTheme(darkTheme = true) {
+            DeskDeckTheme {
                 Box(modifier = Modifier.size(width = 360.dp, height = 740.dp)) {
                     ControlDeckDashboard(
                         state = state,
@@ -106,7 +106,7 @@ class ControlDeckGridRobolectricTest {
         var activeProfile = MacroProfileId.WORK
 
         composeRule.setContent {
-            DeskDeckTheme(darkTheme = false) {
+            DeskDeckTheme {
                 Box(modifier = Modifier.size(width = 840.dp, height = 520.dp)) {
                     ControlDeckDashboard(
                         state = DeskUiState(
@@ -162,7 +162,7 @@ class ControlDeckGridRobolectricTest {
     @Config(sdk = [36], qualifiers = "w840dp-h360dp-land")
     fun controlDeckGrid_shortLandscapeShowsGaugesAndToggleCardsImmediately() {
         composeRule.setContent {
-            DeskDeckTheme(darkTheme = true) {
+            DeskDeckTheme {
                 androidx.compose.runtime.CompositionLocalProvider(
                     com.luixiang.deskdeck.ui.theme.LocalDeskSpacing provides com.luixiang.deskdeck.ui.theme.AiryLandscapeDeskSpacing
                 ) {
@@ -200,7 +200,7 @@ class ControlDeckGridRobolectricTest {
         var activePowerProfile by mutableStateOf(PowerProfilePreset.PERFORMANCE)
 
         composeRule.setContent {
-            DeskDeckTheme(darkTheme = true) {
+            DeskDeckTheme {
                 Box(modifier = Modifier.size(width = 390.dp, height = 780.dp)) {
                     ControlDeckDashboard(
                         state = DeskUiState(activePowerProfile = activePowerProfile),

@@ -6,136 +6,80 @@ import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.ui.graphics.Color
 
-// --- OLED Obsidian & Ambient Duotone Mesh Palette (Dark Mode) ---
-val DarkDeskBg = Color(0xFF000000)
-val DarkDeskSurface = Color(0xFF0C0D12)
-val DarkDeskSurfaceTinted = Color(0xFF12141B)
-val DarkDeskSurfaceElevated = Color(0xFF161922)
-val DarkDeskSurfacePill = Color(0xFF202430)
-val DarkDeskBorder = Color(0x24FFFFFF)
-val DarkDeskBorderBright = Color(0x3DFFFFFF)
-val DarkDeskTextPrimary = Color(0xFFF7F8FC)
-val DarkDeskTextSecondary = Color(0xFFA2A6B8)
-val DarkDeskTextMuted = Color(0xFF6B7082)
-val DarkDeskOnAccent = Color(0xFF140D18)
-val DarkDeskOnDanger = Color(0xFFFFFFFF)
-
-// Signature OLED Editorial Luminous Blush-Rose Pearl Lobes (Dark — Bright Almost-Rosy Ivory fading into #000000)
-val OledAmbientViolet = Color(0xFFFDF0F3)
-val OledAmbientVioletDeep = Color(0xFFE6C2CC)
-val OledAmbientMidBlend = Color(0xFFF9E0E7)
-val OledAmbientPeach = Color(0xFFF4D5DE)
-val OledAmbientPeachDeep = Color(0xFFCFA5B2)
-
-// Raw Dark Control & 3-Tier Glassmorphism Constants (Refined Smoked Glass + Crisp Hairline)
-val DarkOledGlassSurfaceHero = Color(0xD811121A)
-val DarkOledGlassSurface = Color(0xCC0D0E16)
-val DarkOledGlassSurfaceSubtle = Color(0xB0090A10)
-val DarkOledGlassBorder = Color(0x1EFFFFFF)
-val DarkOledGlassBorderTopHero = Color(0x2CFFFFFF)
-val DarkOledGlassBorderTopStandard = Color(0x1EFFFFFF)
-val DarkOledGlassBorderTopSubtle = Color(0x14FFFFFF)
-val DarkOledGlassSpecularHero = Color(0x10FFFFFF)
-val DarkOledGlassSpecularStandard = Color(0x06FFFFFF)
-val DarkOledGlassSpecularSubtle = Color(0x00FFFFFF)
-val DarkOledGlassShadowTint = Color.Transparent
-val DarkOledGlassControl = Color(0x1AFFFFFF)
-val DarkOledCtaWhite = Color(0xFFF7F6FC)
-val DarkOledOnCtaWhite = Color(0xFF12101A)
-val DarkOledActiveLime = Color(0xFFF3D9E6)
-val DarkOledOnActiveLime = Color(0xFF1B1019)
-val DarkOledTelemetryPlatinum = Color(0xFFF7F7FC)
-val DarkOledTelemetryLavender = Color(0xFFFF9EC7)
-val DarkOledTelemetryOrchid = Color(0xFFB5A4FF)
-val DarkOledTelemetryChampagne = Color(0xFF86E2FF)
-val DarkActionPillFill = Color(0xA80C0C12)
-val DarkActionPillBorder = Color(0x2EFFFFFF)
-val DarkActionPillContent = Color(0xFFFAFAFF)
-
-// Harmonized Dark Semantic Accents — Pearlescent Blush Primary, Botanical Mint Strictly for OK, Red Strictly for Alerts
-val DarkAccentCyan = Color(0xFF9BE6FF)
-val DarkAccentLime = DarkOledActiveLime
-val DarkAccentGreen = Color(0xFF7BE3C1)
-val DarkAccentEmerald = Color(0xFF5DD1AE)
-val DarkAccentViolet = DarkOledTelemetryOrchid
-val DarkAccentMagenta = Color(0xFFFFA3CB)
-val DarkAccentAmber = Color(0xFFF2C17A)
-val DarkAccentOrange = Color(0xFFFFA686)
-val DarkAccentTerracotta = Color(0xFFEA9C8B)
-val DarkAccentCoral = Color(0xFFEF4444)
-val DarkAccentRedSoft = Color(0xFFF87171)
-val DarkAccentBlue = Color(0xFFDCE4F5)
-val DarkAccentSky = Color(0xFF9CD9FF)
-val DarkAccentTeal = Color(0xFF70D6F0)
-val DarkAccentGold = Color(0xFFEED3B5)
-
-// --- Crisp Editorial Ivory Glass & Luminous Silk Mesh Palette (Light Mode) ---
-val LightDeskBg = Color(0xFFF4F2EE)
-val LightDeskSurface = Color(0xFFF6F4F0)
-val LightDeskSurfaceTinted = Color(0xFFEFEDE8)
-val LightDeskSurfaceElevated = Color(0xFFF0EDE8)
-val LightDeskSurfacePill = Color(0xFFE6E3DD)
-val LightDeskBorder = Color(0x1A141219)
-val LightDeskBorderBright = Color(0x2E141219)
-val LightDeskTextPrimary = Color(0xFF141219)
-val LightDeskTextSecondary = Color(0xFF524D59)
-val LightDeskTextMuted = Color(0xFF7B7583)
+// --- Authentic iOS / iPhone Light Grouped Palette (Light-Only — Crisp Porcelain + Vivid Jewel Rose) ---
+val LightDeskBg = Color(0xFFF5F5F7)
+val LightDeskSurface = Color(0xFFFFFFFF)
+val LightDeskSurfaceTinted = Color(0xFFF7F7FA)
+val LightDeskSurfaceElevated = Color(0xFFEBEBF0)
+val LightDeskSurfacePill = Color(0xFFE5E5EA)
+val LightDeskBorder = Color(0xFFE6E6EC)
+val LightDeskBorderBright = Color(0xFFDCDCE4)
+val LightDeskTextPrimary = Color(0xFF111113)
+val LightDeskTextSecondary = Color(0xFF6C6C70)
+val LightDeskTextMuted = Color(0xFF8E8E93)
 val LightDeskOnAccent = Color(0xFFFFFFFF)
 val LightDeskOnDanger = Color(0xFFFFFFFF)
 
-// Signature Editorial Light Icon-Matched Mesh Lobes (Light — Blush Rose #CF5C69, Petal Hair Pink & Sage-Emerald Iris #87A863)
-val LightAmbientViolet = Color(0xFFE86A7F)
-val LightAmbientVioletSoft = Color(0xFFF6C2CE)
-val LightAmbientMidBlend = Color(0xFFF796B3)
-val LightAmbientPeach = Color(0xFF8CC370)
-val LightAmbientPeachSoft = Color(0xFFCDE6BE)
+// Neutral Pearl Top Sheen (zero green, zero heavy rose wash for crisp iOS depth)
+val LightAmbientViolet = Color(0xFFFBFBFD)
+val LightAmbientVioletSoft = Color(0xFFF5F5F8)
+val LightAmbientMidBlend = Color(0xFFFFFFFF)
+val LightAmbientPeach = Color(0xFFF5F5F7)
+val LightAmbientPeachSoft = Color(0xFFF5F5F8)
 
-// Raw Light Control & 3-Tier Glassmorphism Constants (Crisp Frosted White + Uniform Hairline)
-val LightGlassSurfaceHero = Color(0xFAFFFFFF)
-val LightGlassSurface = Color(0xF2FFFFFF)
-val LightGlassSurfaceSubtle = Color(0xE0F6F4F0)
-val LightGlassBorder = Color(0x16141219)
-val LightGlassBorderTopHero = Color(0x22141219)
-val LightGlassBorderTopStandard = Color(0x18141219)
-val LightGlassBorderTopSubtle = Color(0x10141219)
-val LightGlassSpecularHero = Color(0x45FFFFFF)
-val LightGlassSpecularStandard = Color(0x28FFFFFF)
+// Raw Light Control & 3-Tier iOS Surface Constants (Pure White Depth + Crisp Hairline)
+val LightGlassSurfaceHero = Color(0xFFFFFFFF)
+val LightGlassSurface = Color(0xFFFFFFFF)
+val LightGlassSurfaceSubtle = Color(0xFFEFEFF4)
+val LightGlassBorder = Color(0xFFE6E6EC)
+val LightGlassBorderTopHero = Color(0xFFE2E2EA)
+val LightGlassBorderTopStandard = Color(0xFFE6E6EC)
+val LightGlassBorderTopSubtle = Color(0xFFEAEAF0)
+val LightGlassSpecularHero = Color(0x28FFFFFF)
+val LightGlassSpecularStandard = Color(0x14FFFFFF)
 val LightGlassSpecularSubtle = Color(0x00FFFFFF)
-val LightGlassShadowTint = Color(0x16141219)
-val LightGlassControl = Color(0x10141219)
-val LightCtaCarbon = Color(0xFF16131C)
+val LightGlassShadowTint = Color(0x14111113)
+val LightGlassControl = Color(0x0F111113)
+val LightCtaCarbon = Color(0xFF111113)
 val LightOnCtaCarbon = Color(0xFFFFFFFF)
-val LightActiveLime = Color(0xFFC63B6E)
+val LightActiveLime = Color(0xFFD6336C)
 val LightOnActiveLime = Color(0xFFFFFFFF)
-val LightActiveLimeInk = Color(0xFF9E2452)
-val LightTelemetryPlatinum = Color(0xFF1A1722)
-val LightTelemetryLavender = Color(0xFFC63B6E)
-val LightTelemetryOrchid = Color(0xFF5E4AE3)
-val LightTelemetryChampagne = Color(0xFF0F7EA3)
-val LightActionPillFill = Color(0xDC16131C)
-val LightActionPillBorder = Color(0x28141219)
-val LightActionPillContent = Color(0xFFFFFFFF)
+val LightActiveLimeInk = Color(0xFFB82558)
+val LightActiveSoftTint = Color(0xFFFDECF2)
+val LightTelemetryPlatinum = Color(0xFF111113)
+val LightTelemetryLavender = Color(0xFFD6336C)
+val LightTelemetryOrchid = Color(0xFF6E6E73)
+val LightTelemetryChampagne = Color(0xFF48484A)
+val LightActionPillFill = Color(0xFAFFFFFF)
+val LightActionPillBorder = Color(0xFFE2E2EA)
+val LightActionPillContent = Color(0xFF111113)
 
-// Harmonized Light Semantic Accents — Vivid Rose-Berry Primary, Iris & Sky Contrast, Emerald OK, Crimson Alert
-val LightAccentCyan = LightTelemetryChampagne
+// Floating Frosted Porcelain Dock & Left Rail Tokens (Light-Only — NO heavy dark bar)
+val LightFloatingDockSurface = Color(0xFAFFFFFF)
+val LightFloatingDockBorder = Color(0xFFE2E2EA)
+val LightFloatingDockActiveBubble = Color(0xFFFDECF2)
+val LightFloatingDockActiveIcon = Color(0xFFD6336C)
+val LightFloatingDockInactiveIcon = Color(0xFF6C6C70)
+
+// Restrained iOS Light Semantic Accents — Single Editorial Rose Brand Accent, Neutral Slates, OK Green Only for Dots/Checks
+val LightAccentCyan = Color(0xFF48484A)
 val LightAccentLime = LightActiveLimeInk
-val LightAccentGreen = Color(0xFF1F7558)
-val LightAccentEmerald = Color(0xFF19614B)
-val LightAccentViolet = LightTelemetryOrchid
+val LightAccentGreen = Color(0xFF1E7037)
+val LightAccentEmerald = Color(0xFF185A2C)
+val LightAccentViolet = Color(0xFF6E6E73)
 val LightAccentMagenta = LightActiveLime
-val LightAccentAmber = Color(0xFFB56A14)
-val LightAccentOrange = Color(0xFFC95A31)
-val LightAccentTerracotta = Color(0xFFB45340)
-val LightAccentCoral = Color(0xFFC92C40)
-val LightAccentRedSoft = Color(0xFFC92C40)
-val LightAccentBlue = Color(0xFF2855A8)
-val LightAccentSky = Color(0xFF0F7EA3)
-val LightAccentTeal = Color(0xFF0F7EA3)
-val LightAccentGold = Color(0xFF9E6B24)
+val LightAccentAmber = Color(0xFFB25E09)
+val LightAccentOrange = Color(0xFFB85C2A)
+val LightAccentTerracotta = Color(0xFF8E555B)
+val LightAccentCoral = Color(0xFFD92D20)
+val LightAccentRedSoft = Color(0xFFD92D20)
+val LightAccentBlue = Color(0xFF3A3A3C)
+val LightAccentSky = Color(0xFF636366)
+val LightAccentTeal = Color(0xFF48484A)
+val LightAccentGold = Color(0xFF8E6D3F)
 
 @Immutable
 data class DeskColorPalette(
-    val isDark: Boolean,
     val background: Color,
     val surface: Color,
     val surfaceElevated: Color,
@@ -163,6 +107,12 @@ data class DeskColorPalette(
     val activeLime: Color,
     val onActiveLime: Color,
     val activeLimeInk: Color,
+    val activeSoftTint: Color,
+    val floatingDockSurface: Color,
+    val floatingDockBorder: Color,
+    val floatingDockActiveBubble: Color,
+    val floatingDockActiveIcon: Color,
+    val floatingDockInactiveIcon: Color,
     val telemetryPlatinum: Color,
     val telemetryLavender: Color,
     val telemetryOrchid: Color,
@@ -187,61 +137,7 @@ data class DeskColorPalette(
     val accentGold: Color
 )
 
-val FallbackDarkDeskPalette = DeskColorPalette(
-    isDark = true,
-    background = DarkDeskBg,
-    surface = DarkDeskSurface,
-    surfaceElevated = DarkDeskSurfaceElevated,
-    surfacePill = DarkDeskSurfacePill,
-    border = DarkDeskBorder,
-    textPrimary = DarkDeskTextPrimary,
-    textSecondary = DarkDeskTextSecondary,
-    textMuted = DarkDeskTextMuted,
-    onAccent = DarkDeskOnAccent,
-    onDanger = DarkDeskOnDanger,
-    glassSurfaceHero = DarkOledGlassSurfaceHero,
-    glassSurface = DarkOledGlassSurface,
-    glassSurfaceSubtle = DarkOledGlassSurfaceSubtle,
-    glassBorder = DarkOledGlassBorder,
-    glassBorderTopHero = DarkOledGlassBorderTopHero,
-    glassBorderTopStandard = DarkOledGlassBorderTopStandard,
-    glassBorderTopSubtle = DarkOledGlassBorderTopSubtle,
-    glassSpecularHero = DarkOledGlassSpecularHero,
-    glassSpecularStandard = DarkOledGlassSpecularStandard,
-    glassSpecularSubtle = DarkOledGlassSpecularSubtle,
-    glassShadowTint = DarkOledGlassShadowTint,
-    glassControl = DarkOledGlassControl,
-    ctaBackground = DarkOledCtaWhite,
-    onCtaBackground = DarkOledOnCtaWhite,
-    activeLime = DarkOledActiveLime,
-    onActiveLime = DarkOledOnActiveLime,
-    activeLimeInk = DarkOledActiveLime,
-    telemetryPlatinum = DarkOledTelemetryPlatinum,
-    telemetryLavender = DarkOledTelemetryLavender,
-    telemetryOrchid = DarkOledTelemetryOrchid,
-    telemetryChampagne = DarkOledTelemetryChampagne,
-    actionPillFill = DarkActionPillFill,
-    actionPillBorder = DarkActionPillBorder,
-    actionPillContent = DarkActionPillContent,
-    accentCyan = DarkAccentCyan,
-    accentLime = DarkAccentLime,
-    accentGreen = DarkAccentGreen,
-    accentEmerald = DarkAccentEmerald,
-    accentViolet = DarkAccentViolet,
-    accentMagenta = DarkAccentMagenta,
-    accentAmber = DarkAccentAmber,
-    accentOrange = DarkAccentOrange,
-    accentTerracotta = DarkAccentTerracotta,
-    accentCoral = DarkAccentCoral,
-    accentRedSoft = DarkAccentRedSoft,
-    accentBlue = DarkAccentBlue,
-    accentSky = DarkAccentSky,
-    accentTeal = DarkAccentTeal,
-    accentGold = DarkAccentGold
-)
-
 val FallbackLightDeskPalette = DeskColorPalette(
-    isDark = false,
     background = LightDeskBg,
     surface = LightDeskSurface,
     surfaceElevated = LightDeskSurfaceElevated,
@@ -269,6 +165,12 @@ val FallbackLightDeskPalette = DeskColorPalette(
     activeLime = LightActiveLime,
     onActiveLime = LightOnActiveLime,
     activeLimeInk = LightActiveLimeInk,
+    activeSoftTint = LightActiveSoftTint,
+    floatingDockSurface = LightFloatingDockSurface,
+    floatingDockBorder = LightFloatingDockBorder,
+    floatingDockActiveBubble = LightFloatingDockActiveBubble,
+    floatingDockActiveIcon = LightFloatingDockActiveIcon,
+    floatingDockInactiveIcon = LightFloatingDockInactiveIcon,
     telemetryPlatinum = LightTelemetryPlatinum,
     telemetryLavender = LightTelemetryLavender,
     telemetryOrchid = LightTelemetryOrchid,
@@ -293,10 +195,7 @@ val FallbackLightDeskPalette = DeskColorPalette(
     accentGold = LightAccentGold
 )
 
-val LocalDeskColors = compositionLocalOf { FallbackDarkDeskPalette }
-
-val IsDeskDarkTheme: Boolean
-    @Composable @ReadOnlyComposable get() = LocalDeskColors.current.isDark
+val LocalDeskColors = compositionLocalOf { FallbackLightDeskPalette }
 
 val DeskBackground: Color
     @Composable @ReadOnlyComposable get() = LocalDeskColors.current.background
@@ -328,7 +227,6 @@ val DeskOnAccent: Color
 val DeskOnDanger: Color
     @Composable @ReadOnlyComposable get() = LocalDeskColors.current.onDanger
 
-// Adaptive Reactive 3-Tier Glass, CTA, Active Lime & Telemetry Series Tokens
 val OledGlassSurfaceHero: Color
     @Composable @ReadOnlyComposable get() = LocalDeskColors.current.glassSurfaceHero
 
@@ -379,6 +277,24 @@ val OledOnActiveLime: Color
 
 val OledActiveLimeInk: Color
     @Composable @ReadOnlyComposable get() = LocalDeskColors.current.activeLimeInk
+
+val OledActiveSoftTint: Color
+    @Composable @ReadOnlyComposable get() = LocalDeskColors.current.activeSoftTint
+
+val FloatingDockSurface: Color
+    @Composable @ReadOnlyComposable get() = LocalDeskColors.current.floatingDockSurface
+
+val FloatingDockBorder: Color
+    @Composable @ReadOnlyComposable get() = LocalDeskColors.current.floatingDockBorder
+
+val FloatingDockActiveBubble: Color
+    @Composable @ReadOnlyComposable get() = LocalDeskColors.current.floatingDockActiveBubble
+
+val FloatingDockActiveIcon: Color
+    @Composable @ReadOnlyComposable get() = LocalDeskColors.current.floatingDockActiveIcon
+
+val FloatingDockInactiveIcon: Color
+    @Composable @ReadOnlyComposable get() = LocalDeskColors.current.floatingDockInactiveIcon
 
 val OledTelemetryPlatinum: Color
     @Composable @ReadOnlyComposable get() = LocalDeskColors.current.telemetryPlatinum

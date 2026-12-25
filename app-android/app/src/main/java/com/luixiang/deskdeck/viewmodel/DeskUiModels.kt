@@ -9,7 +9,6 @@ import com.luixiang.deskdeck.data.model.AgentPromptItem
 import com.luixiang.deskdeck.data.model.AgentSession
 import com.luixiang.deskdeck.data.model.AppLanguage
 import com.luixiang.deskdeck.data.model.AppSplashStyle
-import com.luixiang.deskdeck.data.model.AppThemeMode
 import com.luixiang.deskdeck.data.model.AutomationRule
 import com.luixiang.deskdeck.data.model.BridgeCapabilities
 import com.luixiang.deskdeck.data.model.BridgeConfig
@@ -40,7 +39,6 @@ import com.luixiang.deskdeck.data.model.WeatherInfo
 
 @Immutable
 data class AppearanceUiState(
-    val themeMode: AppThemeMode = AppThemeMode.DARK,
     val splashStyle: AppSplashStyle = AppSplashStyle.EDITORIAL_FULL_BLEED,
     val language: AppLanguage = AppLanguage.SYSTEM,
     val keepScreenOn: Boolean = true,

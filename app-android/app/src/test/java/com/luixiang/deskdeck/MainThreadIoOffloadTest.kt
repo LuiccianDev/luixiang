@@ -87,7 +87,7 @@ class MainThreadIoOffloadTest {
         val ranOnMainThread = AtomicBoolean(true)
 
         composeRule.setContent {
-            DeskDeckTheme(darkTheme = true) {
+            DeskDeckTheme {
                 BridgeConnectionTabContent(
                     bridgeState = BridgeSettingsUiState(),
                     mode = ConnectionMode.BLUETOOTH_RFCOMM,
@@ -150,7 +150,7 @@ class MainThreadIoOffloadTest {
             assertEquals(iconFile.canonicalPath, (resolvedAsync as File).canonicalPath)
 
             composeRule.setContent {
-                DeskDeckTheme(darkTheme = true) {
+                DeskDeckTheme {
                     DynamicControlCardIcon(
                         iconKey = "rocket",
                         customImageUri = "${CustomIconStorage.LOCAL_ICON_PREFIX}test_async_icon.png",

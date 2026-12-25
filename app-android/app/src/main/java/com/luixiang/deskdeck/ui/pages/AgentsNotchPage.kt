@@ -80,6 +80,7 @@ import com.luixiang.deskdeck.ui.theme.DeskTextSecondary
 import com.luixiang.deskdeck.ui.theme.JetBrainsMono
 import com.luixiang.deskdeck.ui.theme.OledActiveLime
 import com.luixiang.deskdeck.ui.theme.OledActiveLimeInk
+import com.luixiang.deskdeck.ui.theme.OledActiveSoftTint
 import com.luixiang.deskdeck.ui.theme.OledCtaWhite
 import com.luixiang.deskdeck.ui.theme.OledGlassBorder
 import com.luixiang.deskdeck.ui.theme.OledGlassControl
@@ -366,7 +367,7 @@ private fun AgentPromptCard(
                 }
 
                 Surface(
-                    color = if (prompt.signerVerified) OledActiveLimeInk.copy(alpha = 0.14f) else AccentCoral.copy(alpha = 0.14f),
+                    color = if (prompt.signerVerified) OledActiveSoftTint else AccentCoral.copy(alpha = 0.14f),
                     shape = CircleShape
                 ) {
                     Row(

@@ -3,12 +3,15 @@ package com.luixiang.deskdeck
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.dp
 import com.luixiang.deskdeck.data.model.ConnectionStatus
 import com.luixiang.deskdeck.data.model.DefaultDeskData
@@ -95,7 +98,7 @@ class Phase1To3MusicSliderDeckTest {
     fun musicFocusOverlay_rendersTrackAndHandlesBackAndNoLyricsState() {
         var closed = false
         composeRule.setContent {
-            DeskDeckTheme(darkTheme = true) {
+            DeskDeckTheme {
                 Box(modifier = Modifier.size(width = 412.dp, height = 860.dp)) {
                     MusicFocusOverlay(
                         media = MediaState(
@@ -121,7 +124,9 @@ class Phase1To3MusicSliderDeckTest {
 
         composeRule.onNode(hasTestTag("music_focus_overlay")).assertIsDisplayed()
         composeRule.onNodeWithText("Midnight Circuit").assertIsDisplayed()
-        composeRule.onNode(hasTestTag("music_focus_no_lyrics")).performScrollTo().assertIsDisplayed()
+        composeRule.onNode(hasTestTag("music_focus_lyrics_toggle_btn")).performClick()
+        composeRule.waitForIdle()
+        composeRule.onNode(hasTestTag("music_focus_no_lyrics")).assertIsDisplayed()
         composeRule.onNode(hasTestTag("music_focus_back_btn")).assertDoesNotExist()
         assertFalse(closed)
     }
@@ -129,7 +134,7 @@ class Phase1To3MusicSliderDeckTest {
     @Test
     fun musicFocusOverlay_rendersLiveLyricsWhenPresent() {
         composeRule.setContent {
-            DeskDeckTheme(darkTheme = true) {
+            DeskDeckTheme {
                 Box(modifier = Modifier.size(width = 412.dp, height = 860.dp)) {
                     MusicFocusOverlay(
                         media = MediaState(
@@ -159,7 +164,53 @@ class Phase1To3MusicSliderDeckTest {
         }
         composeRule.waitForIdle()
 
-        composeRule.onNode(hasTestTag("music_focus_lyrics_list")).performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithText("Second active line glowing").performScrollTo().assertIsDisplayed()
+        composeRule.onNode(hasTestTag("music_focus_lyrics_toggle_btn")).performClick()
+        composeRule.waitForIdle()
+        composeRule.onNode(hasTestTag("music_focus_lyrics_list")).assertIsDisplayed()
+        composeRule.onNodeWithText("Second active line glowing").assertIsDisplayed()
+    }
+
+    @Test
+    fun musicFocusOverlay_exposesInlineVolumeSliderAndMuteToggle() {
+        var lastVolume = -1
+        var muteToggled = false
+        composeRule.setContent {
+            DeskDeckTheme {
+                Box(modifier = Modifier.size(width = 412.dp, height = 860.dp)) {
+                    MusicFocusOverlay(
+                        media = MediaState(
+                            title = "Midnight Circuit",
+                            artist = "Neon Harbor",
+                            source = "Spotify",
+                            volume = 42,
+                            isMuted = false,
+                            outputDevice = "Windows Studio Speakers",
+                            availableOutputDevices = listOf("Windows Studio Speakers", "Headphones")
+                        ),
+                        showLyricsSupport = true,
+                        onPlayPause = {},
+                        onNext = {},
+                        onPrevious = {},
+                        onSeek = {},
+                        onVolumeChange = { lastVolume = it },
+                        onToggleMute = { muteToggled = true },
+                        onSelectOutputDevice = {},
+                        onClose = {}
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNode(hasTestTag("music_focus_volume_slider")).assertIsDisplayed()
+        composeRule.onNode(hasTestTag("music_focus_mute_btn")).assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+        assertTrue(muteToggled)
+
+        composeRule.onNode(hasTestTag("music_focus_volume_slider")).performTouchInput {
+            click(Offset(width * 0.75f, height * 0.5f))
+        }
+        composeRule.waitForIdle()
+        assertTrue("Expected updated volume >= 60, got $lastVolume", lastVolume >= 60)
     }
 }

@@ -27,7 +27,6 @@ import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
 import com.luixiang.deskdeck.data.model.AppLanguage
-import com.luixiang.deskdeck.data.model.AppThemeMode
 import com.luixiang.deskdeck.data.model.BridgeConfig
 import com.luixiang.deskdeck.data.model.ConnectionMode
 import com.luixiang.deskdeck.data.model.DeskPageId
@@ -51,7 +50,6 @@ import com.luixiang.deskdeck.ui.theme.AiryDeskSpacing
 import com.luixiang.deskdeck.ui.theme.AiryLandscapeDeskSpacing
 import com.luixiang.deskdeck.ui.theme.DeskDeckTheme
 import com.luixiang.deskdeck.ui.theme.LocaleContextHelper
-import com.luixiang.deskdeck.ui.theme.FallbackDarkDeskPalette
 import com.luixiang.deskdeck.ui.theme.FallbackLightDeskPalette
 import com.luixiang.deskdeck.ui.theme.LocalDeskColors
 import com.luixiang.deskdeck.ui.theme.LocalDeskSpacing
@@ -136,56 +134,43 @@ class PerformanceAndAnrOptimizationTest {
     }
 
     @Test
-    fun deskDeckTheme_locksOledDarkPaletteWithoutUnnecessaryRecompositions() {
-        var darkTheme by mutableStateOf(true)
+    fun deskDeckTheme_locksLightPorcelainPaletteWithoutUnnecessaryRecompositions() {
         var unrelatedTick by mutableIntStateOf(0)
-        var observedIsDark = true
         var observedBackground = androidx.compose.ui.graphics.Color.Unspecified
 
         composeRule.setContent {
-            DeskDeckTheme(darkTheme = darkTheme) {
-                observedIsDark = LocalDeskColors.current.isDark
+            DeskDeckTheme {
                 observedBackground = LocalDeskColors.current.background
                 Text(
-                    text = "tick=$unrelatedTick dark=$observedIsDark",
+                    text = "tick=$unrelatedTick",
                     modifier = Modifier.testTag("theme_probe")
                 )
             }
         }
         composeRule.waitForIdle()
-        assertTrue(observedIsDark)
-        assertEquals(com.luixiang.deskdeck.ui.theme.DarkDeskBg, observedBackground)
+        assertEquals(com.luixiang.deskdeck.ui.theme.LightDeskBg, observedBackground)
 
-        // Advancing an unrelated 1s tick keeps OLED dark palette intact
         unrelatedTick = 1
         composeRule.waitForIdle()
-        assertTrue(observedIsDark)
-        composeRule.onNode(hasTestTag("theme_probe")).assertTextContains("tick=1 dark=true")
-
-        // Switching darkTheme=false transitions cleanly to Ivory Light Mode
-        darkTheme = false
-        composeRule.waitForIdle()
-        org.junit.Assert.assertFalse(observedIsDark)
         assertEquals(com.luixiang.deskdeck.ui.theme.LightDeskBg, observedBackground)
-        composeRule.onNode(hasTestTag("theme_probe")).assertTextContains("dark=false", substring = true)
+        composeRule.onNode(hasTestTag("theme_probe")).assertTextContains("tick=1")
     }
 
     @Test
-    fun bridgeSettingsDialog_preservesUnsavedEditsAcrossThemeSwitchAndTabSwitches() {
+    fun bridgeSettingsDialog_preservesUnsavedEditsAcrossModuleSwitches() {
         var bridgeState by mutableStateOf(
             BridgeSettingsUiState(
                 config = BridgeConfig(
                     mode = ConnectionMode.WIFI_LAN,
                     host = "192.168.1.42",
-                    authToken = "initial-token",
-                    themeMode = AppThemeMode.DARK
+                    authToken = "initial-token"
                 )
             )
         )
         var savedConfig: BridgeConfig? = null
 
         composeRule.setContent {
-            DeskDeckTheme(darkTheme = bridgeState.config.themeMode != AppThemeMode.LIGHT) {
+            DeskDeckTheme {
                 BridgeSettingsDialog(
                     bridgeState = bridgeState,
                     hostSettings = HostMonitorSettingsState(),
@@ -196,37 +181,30 @@ class PerformanceAndAnrOptimizationTest {
                     onResetMacros = {},
                     onAddMacroClick = {},
                     onToggleMonitorService = {},
-                    onUpdateThresholds = {},
-                    onSetThemeMode = { mode ->
-                        bridgeState = bridgeState.copy(config = bridgeState.config.copy(themeMode = mode))
-                    }
+                    onUpdateThresholds = {}
                 )
             }
         }
         composeRule.waitForIdle()
 
-        // Theme badge is shown in header
-        composeRule.onNode(hasTestTag("settings_oled_mode_badge")).assertIsDisplayed()
+        composeRule.onNode(hasTestTag("settings_oled_mode_badge")).assertDoesNotExist()
 
-        // Edit host and token without saving yet
         composeRule.onNode(hasTestTag("bridge_host_input")).performTextClearance()
         composeRule.onNode(hasTestTag("bridge_host_input")).performTextInput("192.168.1.88")
         composeRule.onNode(hasTestTag("bridge_token_input")).performScrollTo().performTextClearance()
         composeRule.onNode(hasTestTag("bridge_token_input")).performTextInput("unsaved-live-token")
         composeRule.waitForIdle()
 
-        // Switch to Preferences tab, toggle Light Mode live, and return to Connection tab
+        // Switch through Workspace and Preferences tabs and return to Connection
         composeRule.onNode(hasTestTag("settings_tab_1")).performClick()
         composeRule.waitForIdle()
-        composeRule.onNode(hasTestTag("settings_appearance_section")).performScrollTo().assertIsDisplayed()
-        composeRule.onNode(hasTestTag("theme_mode_LIGHT")).performClick()
+        composeRule.onNode(hasTestTag("settings_tab_2")).performClick()
         composeRule.waitForIdle()
+        composeRule.onNode(hasTestTag("settings_appearance_section")).performScrollTo().assertIsDisplayed()
         composeRule.onNode(hasTestTag("settings_tab_0")).performClick()
         composeRule.waitForIdle()
 
-        // Verify unsaved edits were NOT wiped by live Light Mode switch or tab navigation
         composeRule.onNode(hasTestTag("bridge_host_input")).assertTextContains("192.168.1.88")
-        // SEC-M12: Token field is masked by default; reveal toggle exposes the preserved unsaved edit.
         composeRule.onNode(androidx.compose.ui.test.hasContentDescription("Show token"))
             .performScrollTo()
             .performClick()
@@ -239,7 +217,6 @@ class PerformanceAndAnrOptimizationTest {
 
         assertEquals("192.168.1.88", savedConfig?.host)
         assertEquals("unsaved-live-token", savedConfig?.authToken)
-        assertEquals(AppThemeMode.LIGHT, savedConfig?.themeMode)
     }
 
     @Test
@@ -254,7 +231,7 @@ class PerformanceAndAnrOptimizationTest {
         )
 
         composeRule.setContent {
-            DeskDeckTheme(darkTheme = true) {
+            DeskDeckTheme {
                 CompositionLocalProvider(LocalDeskSpacing provides deskSpacingForHeight(820.dp)) {
                     Box(modifier = Modifier.size(width = 412.dp, height = 820.dp)) {
                         HomeOverviewPage(
@@ -275,7 +252,7 @@ class PerformanceAndAnrOptimizationTest {
         composeRule.onNode(hasTestTag("status_bridge_strip")).assertIsDisplayed()
         composeRule.onNode(hasTestTag("media_play_pause_button")).performScrollTo().assertIsDisplayed()
         composeRule.onNode(hasTestTag("media_volume_slider")).assertDoesNotExist()
-        composeRule.onNode(hasTestTag("media_lyrics_panel")).performScrollTo().assertIsDisplayed()
+        composeRule.onNode(hasTestTag("media_lyrics_panel")).assertDoesNotExist()
         assertEquals(DeskPageId.entries.size - 1, state.activePages.size)
         assertFalse(state.activePages.contains(DeskPageId.PRODUCTIVITY))
     }
@@ -441,7 +418,7 @@ class PerformanceAndAnrOptimizationTest {
     fun slimProgressBar_andUtilizationArcGauge_renderInDrawPhaseWithoutErrors() {
         var barProgress by mutableStateOf(0.45f)
         composeRule.setContent {
-            DeskDeckTheme(darkTheme = true) {
+            DeskDeckTheme {
                 Box(modifier = Modifier.size(width = 220.dp, height = 140.dp)) {
                     SlimProgressBar(
                         progress = barProgress,
@@ -483,7 +460,7 @@ class PerformanceAndAnrOptimizationTest {
     }
 
     @Test
-    fun editorialVioletPalette_harmonizesLightAndDarkModesWithWcagContrastAndDistinctTelemetry() {
+    fun porcelainRoseLightPalette_maintainsWcagContrastAndDistinctTelemetry() {
         fun contrastRatio(a: Color, b: Color): Float {
             val l1 = maxOf(a.luminance(), b.luminance())
             val l2 = minOf(a.luminance(), b.luminance())
@@ -491,34 +468,28 @@ class PerformanceAndAnrOptimizationTest {
         }
 
         val light = FallbackLightDeskPalette
-        val dark = FallbackDarkDeskPalette
 
-        // Primary active accents are Violet/Lavender (blue-dominant, never acid lime / olive green)
-        assertTrue("Light active accent should be violet-dominant", light.activeLime.blue > light.activeLime.green)
-        assertTrue("Light ink accent should be violet-dominant", light.activeLimeInk.blue > light.activeLimeInk.green)
-        assertTrue("Dark active accent should be lavender-dominant", dark.activeLime.blue > dark.activeLime.green)
+        // Jewel Rose brand accent (red-dominant, never acid lime / olive green)
+        assertTrue("Light active accent should be rose-dominant", light.activeLime.red > light.activeLime.green)
+        assertTrue("Light ink accent should be rose-dominant", light.activeLimeInk.red > light.activeLimeInk.green)
 
-        // WCAG AA+ contrast on active pills, switches, and primary accent buttons in both modes
+        // WCAG AA+ contrast on active pills, primary buttons, and rose ink on white surface
         assertTrue("Light active pill contrast >= 4.5", contrastRatio(light.activeLime, light.onActiveLime) >= 4.5f)
         assertTrue("Light accent button contrast >= 4.5", contrastRatio(light.accentCyan, light.onAccent) >= 4.5f)
         assertTrue("Light ink on white surface >= 4.5", contrastRatio(light.activeLimeInk, light.surface) >= 4.5f)
-        assertTrue("Dark active pill contrast >= 7.0", contrastRatio(dark.activeLime, dark.onActiveLime) >= 7.0f)
-        assertTrue("Dark ink on smoked glass >= 7.0", contrastRatio(dark.activeLimeInk, dark.surface) >= 7.0f)
 
-        // CPU (Platinum), RAM (Lavender), GPU (Orchid), and Alert (Coral) are all visually distinct
+        // CPU (Charcoal), RAM (Rose), GPU (Slate), and Alert (Coral) are all visually distinct
         assertEquals(
             4,
             setOf(light.telemetryPlatinum, light.telemetryLavender, light.telemetryOrchid, light.accentCoral).size
         )
-        assertEquals(
-            4,
-            setOf(dark.telemetryPlatinum, dark.telemetryLavender, dark.telemetryOrchid, dark.accentCoral).size
-        )
 
-        // Subtle cool mint for OK status (never yellow-olive where red exceeds blue)
-        assertTrue("Light OK mint should be cool sage/jade, not olive", light.accentGreen.blue >= light.accentGreen.red)
-        assertTrue("Dark OK mint should be cool soft mint, not yellow-lime", dark.accentGreen.blue >= dark.accentGreen.red)
-        assertTrue("Light OK mint contrast on white >= 4.5", contrastRatio(light.accentGreen, light.surface) >= 4.5f)
+        // Cool green for OK status dots/checks
+        assertTrue("Light OK green should not be yellow-olive", light.accentGreen.green > light.accentGreen.red)
+        assertTrue("Light OK green contrast on white >= 4.5", contrastRatio(light.accentGreen, light.surface) >= 4.5f)
+
+        // Frosted Porcelain floating dock is bright light surface, not dark charcoal
+        assertTrue("Floating dock surface must stay light porcelain", light.floatingDockSurface.luminance() > 0.9f)
     }
 
     @Test
@@ -538,7 +509,7 @@ class PerformanceAndAnrOptimizationTest {
                 LocalContext provides localizedContext,
                 LocalConfiguration provides localizedConfig
             ) {
-                DeskDeckTheme(darkTheme = true) {
+                DeskDeckTheme {
                     Text(
                         text = stringResource(R.string.language_mode_label),
                         modifier = Modifier.testTag("language_label_probe")

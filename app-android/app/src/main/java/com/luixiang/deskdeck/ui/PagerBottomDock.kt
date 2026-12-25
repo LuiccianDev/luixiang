@@ -1,6 +1,8 @@
 package com.luixiang.deskdeck.ui
 
-import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -8,16 +10,17 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.GridView
-import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -26,24 +29,52 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.composables.icons.lucide.R as LucideR
 import com.luixiang.deskdeck.R
 import com.luixiang.deskdeck.data.model.DeskPageId
-import com.luixiang.deskdeck.ui.components.DeskPageMotionDefaults
 import com.luixiang.deskdeck.ui.theme.DeskTextPrimary
-import com.luixiang.deskdeck.ui.theme.DeskTextSecondary
+import com.luixiang.deskdeck.ui.theme.FloatingDockActiveBubble
+import com.luixiang.deskdeck.ui.theme.FloatingDockActiveIcon
+import com.luixiang.deskdeck.ui.theme.FloatingDockBorder
+import com.luixiang.deskdeck.ui.theme.FloatingDockInactiveIcon
+import com.luixiang.deskdeck.ui.theme.FloatingDockSurface
 import com.luixiang.deskdeck.ui.theme.JetBrainsMono
-import com.luixiang.deskdeck.ui.theme.OledActiveLimeInk
-import com.luixiang.deskdeck.ui.theme.OledCtaWhite
-import com.luixiang.deskdeck.ui.theme.OledGlassBorder
-import com.luixiang.deskdeck.ui.theme.OledGlassSurfaceSubtle
+import com.luixiang.deskdeck.ui.theme.OledActiveLime
 
+private data class DockShortcut(
+    val pageId: DeskPageId,
+    val drawableRes: Int,
+    val contentDescriptionRes: Int
+)
+
+private val PrimaryDockShortcuts = listOf(
+    DockShortcut(DeskPageId.HOME, LucideR.drawable.lucide_ic_house, R.string.cd_dock_home),
+    DockShortcut(DeskPageId.MUSIC, LucideR.drawable.lucide_ic_music, R.string.cd_dock_music),
+    DockShortcut(
+        DeskPageId.TELEMETRY_DASHBOARD,
+        LucideR.drawable.lucide_ic_chart_no_axes_column_increasing,
+        R.string.cd_dock_charts
+    ),
+    DockShortcut(DeskPageId.DECK_GAUGES, LucideR.drawable.lucide_ic_zap, R.string.cd_dock_deck)
+)
+
+/**
+ * Floating Frosted Porcelain Light navigation dock with 6 unique Lucide slots:
+ * Home · Music · Live Charts · Control Deck | Pages · Settings.
+ *
+ * - Portrait (`isVerticalRail = false`): centered bottom pill (`48.dp` height).
+ * - Landscape (`isVerticalRail = true`): left vertical rail (`52.dp` width) freeing 100% vertical space.
+ */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun PagerBottomDock(
     pages: List<DeskPageId>,
@@ -54,133 +85,329 @@ internal fun PagerBottomDock(
     verticalPadding: Dp,
     onOpenQuickHub: () -> Unit,
     onOpenSettings: () -> Unit,
-    onJumpToPageIndex: (Int) -> Unit
+    onJumpToPageIndex: (Int) -> Unit,
+    isVerticalRail: Boolean = false,
+    isSettingsOpen: Boolean = false,
+    modifier: Modifier = Modifier
 ) {
     val currentPageIndex = currentPageIndexProvider()
     val currentPage = pages.getOrNull(currentPageIndex)
-    val showWideLabels = availableWidth >= 560.dp
-    val dotGap = if (availableWidth < 420.dp && showQuickControls) 4.dp else 6.dp
+    val isCompact = !isVerticalRail && (availableWidth < 360.dp || verticalPadding <= 4.dp)
+    val capsuleHeight = if (isCompact) 44.dp else 48.dp
+    val slotSize = when {
+        isVerticalRail -> 38.dp
+        isCompact -> 34.dp
+        else -> 38.dp
+    }
+    val iconSize = if (isCompact) 16.dp else 18.dp
+    val innerPad = if (isCompact) 3.dp else 4.dp
+    val slotGap = if (isCompact) 2.dp else 3.dp
 
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = horizontalPadding, vertical = verticalPadding),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween
-    ) {
-        if (showQuickControls) {
-            Row(
-                modifier = Modifier
-                    .height(30.dp)
-                    .clip(CircleShape)
-                    .background(OledGlassSurfaceSubtle)
-                    .border(0.6.dp, OledGlassBorder, CircleShape)
-                    .clickable(onClick = onOpenQuickHub)
-                    .padding(horizontal = 10.dp)
-                    .testTag("quick_pages_launcher"),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(5.dp)
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.GridView,
-                    contentDescription = stringResource(R.string.cd_open_quick_hub),
-                    tint = OledActiveLimeInk,
-                    modifier = Modifier.size(13.dp)
-                )
-                Text(
-                    text = if (showWideLabels && currentPage != null) {
-                        "${currentPageIndex + 1}/${pages.size} · ${currentPage.title}"
-                    } else {
-                        "${currentPageIndex + 1}/${pages.size}"
-                    },
-                    style = MaterialTheme.typography.labelSmall.copy(
-                        fontFamily = JetBrainsMono,
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.Medium
-                    ),
-                    color = DeskTextPrimary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-        }
+    val dockSurface = FloatingDockSurface
+    val dockBorder = FloatingDockBorder
+    val activeBubble = FloatingDockActiveBubble
+    val activeIconColor = FloatingDockActiveIcon
+    val inactiveIconColor = FloatingDockInactiveIcon
 
-        @OptIn(ExperimentalFoundationApi::class)
+    val capsuleModifier = Modifier
+        .shadow(
+            elevation = if (isVerticalRail) 8.dp else 10.dp,
+            shape = CircleShape,
+            clip = false,
+            ambientColor = Color(0x14111113),
+            spotColor = Color(0x14111113)
+        )
+        .clip(CircleShape)
+        .background(dockSurface)
+        .border(width = 1.dp, color = dockBorder, shape = CircleShape)
+
+    val activeShortcutIndex = PrimaryDockShortcuts.indexOfFirst { it.pageId == currentPage }
+    val isSecondaryPageActive = !isSettingsOpen && currentPage != null && activeShortcutIndex < 0
+
+    if (isVerticalRail) {
         Box(
-            modifier = Modifier
-                .weight(1f)
-                .combinedClickable(
-                    onClick = { if (!showQuickControls) onOpenQuickHub() },
-                    onLongClick = onOpenQuickHub
-                ),
+            modifier = modifier
+                .fillMaxHeight()
+                .padding(start = 10.dp, top = 8.dp, bottom = 8.dp),
             contentAlignment = Alignment.Center
         ) {
-            Row(
-                modifier = Modifier
-                    .padding(horizontal = 6.dp, vertical = 4.dp)
-                    .testTag("pager_floating_dock"),
-                horizontalArrangement = Arrangement.spacedBy(dotGap, Alignment.CenterHorizontally),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                pages.forEachIndexed { idx, page ->
-                    val selected = currentPageIndex == idx
-                    val dotWidth by animateDpAsState(
-                        targetValue = if (selected) 16.dp else 4.dp,
-                        animationSpec = DeskPageMotionDefaults.silkyDpSpringSpec(),
-                        label = "pager_dot_width"
+            if (!showQuickControls) {
+                Column(
+                    modifier = Modifier
+                        .width(46.dp)
+                        .then(capsuleModifier)
+                        .combinedClickable(
+                            onClick = onOpenQuickHub,
+                            onLongClick = onOpenSettings
+                        )
+                        .padding(vertical = 12.dp)
+                        .testTag("pager_floating_dock"),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(
+                        painter = painterResource(LucideR.drawable.lucide_ic_layout_grid),
+                        contentDescription = stringResource(R.string.cd_open_quick_hub),
+                        tint = DeskTextPrimary,
+                        modifier = Modifier.size(16.dp)
                     )
-                    Box(
-                        modifier = Modifier
-                            .height(4.dp)
-                            .width(dotWidth)
-                            .clip(CircleShape)
-                            .background(
-                                if (selected) OledCtaWhite else DeskTextPrimary.copy(alpha = 0.22f)
+                    Text(
+                        text = "${currentPageIndex + 1}/${pages.size.coerceAtLeast(1)}",
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontFamily = JetBrainsMono,
+                            fontSize = 9.5.sp,
+                            fontWeight = FontWeight.SemiBold
+                        ),
+                        color = DeskTextPrimary
+                    )
+                }
+            } else {
+                Column(
+                    modifier = Modifier
+                        .width(52.dp)
+                        .fillMaxHeight()
+                        .then(capsuleModifier)
+                        .padding(vertical = 6.dp)
+                        .testTag("pager_floating_dock"),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        PrimaryDockShortcuts.forEach { shortcut ->
+                            val targetIdx = pages.indexOf(shortcut.pageId)
+                            val isSelected = !isSettingsOpen && currentPage == shortcut.pageId
+                            DockIconSlot(
+                                drawableRes = shortcut.drawableRes,
+                                contentDescription = stringResource(shortcut.contentDescriptionRes),
+                                selected = isSelected,
+                                enabled = targetIdx >= 0,
+                                showSecondaryDot = false,
+                                size = slotSize,
+                                iconSize = iconSize,
+                                activeBubble = activeBubble,
+                                activeIconColor = activeIconColor,
+                                inactiveIconColor = inactiveIconColor,
+                                onClick = {
+                                    if (targetIdx >= 0) onJumpToPageIndex(targetIdx) else onOpenQuickHub()
+                                },
+                                modifier = Modifier.testTag("dock_nav_${shortcut.pageId.name}")
                             )
-                            .clickable {
-                                if (selected) {
-                                    onOpenQuickHub()
-                                } else {
-                                    onJumpToPageIndex(idx)
-                                }
-                            }
-                            .testTag("page_dot_${page.name}")
-                    )
+                        }
+
+                        DockIconSlot(
+                            drawableRes = LucideR.drawable.lucide_ic_layout_grid,
+                            contentDescription = stringResource(R.string.cd_open_quick_hub),
+                            selected = isSecondaryPageActive,
+                            enabled = true,
+                            showSecondaryDot = isSecondaryPageActive,
+                            size = slotSize,
+                            iconSize = iconSize,
+                            activeBubble = activeBubble,
+                            activeIconColor = activeIconColor,
+                            inactiveIconColor = inactiveIconColor,
+                            onClick = onOpenQuickHub,
+                            modifier = Modifier.testTag("quick_pages_launcher")
+                        )
+                    }
+
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .width(22.dp)
+                                .height(1.dp)
+                                .background(dockBorder)
+                        )
+                        DockIconSlot(
+                            drawableRes = LucideR.drawable.lucide_ic_settings,
+                            contentDescription = stringResource(R.string.cd_dock_settings),
+                            selected = isSettingsOpen,
+                            enabled = true,
+                            showSecondaryDot = false,
+                            size = slotSize,
+                            iconSize = iconSize,
+                            activeBubble = activeBubble,
+                            activeIconColor = activeIconColor,
+                            inactiveIconColor = inactiveIconColor,
+                            onClick = onOpenSettings,
+                            modifier = Modifier.testTag("dock_open_settings")
+                        )
+                    }
                 }
             }
         }
+        return
+    }
 
-        if (showQuickControls) {
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = horizontalPadding, vertical = verticalPadding),
+        contentAlignment = Alignment.Center
+    ) {
+        if (!showQuickControls) {
             Row(
                 modifier = Modifier
-                    .height(30.dp)
-                    .clip(CircleShape)
-                    .background(OledGlassSurfaceSubtle)
-                    .border(0.6.dp, OledGlassBorder, CircleShape)
-                    .clickable(onClick = onOpenSettings)
-                    .padding(horizontal = if (showWideLabels) 10.dp else 9.dp)
-                    .testTag("quick_settings_launcher"),
+                    .height(40.dp)
+                    .then(capsuleModifier)
+                    .combinedClickable(
+                        onClick = onOpenQuickHub,
+                        onLongClick = onOpenSettings
+                    )
+                    .padding(horizontal = 14.dp)
+                    .testTag("pager_floating_dock"),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Icon(
-                    imageVector = Icons.Rounded.Tune,
-                    contentDescription = stringResource(R.string.cd_open_bridge_settings),
-                    tint = DeskTextSecondary,
-                    modifier = Modifier.size(13.dp)
+                    painter = painterResource(LucideR.drawable.lucide_ic_layout_grid),
+                    contentDescription = stringResource(R.string.cd_open_quick_hub),
+                    tint = DeskTextPrimary,
+                    modifier = Modifier.size(16.dp)
                 )
-                if (showWideLabels) {
-                    Text(
-                        text = stringResource(R.string.desk_tab_bridge_short),
-                        style = MaterialTheme.typography.labelSmall.copy(
-                            fontSize = 10.5.sp,
-                            fontWeight = FontWeight.Medium
-                        ),
-                        color = DeskTextPrimary,
-                        maxLines = 1
+                Text(
+                    text = "${currentPageIndex + 1}/${pages.size.coerceAtLeast(1)}",
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontFamily = JetBrainsMono,
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.SemiBold
+                    ),
+                    color = DeskTextPrimary
+                )
+            }
+        } else {
+            Row(
+                modifier = Modifier
+                    .height(capsuleHeight)
+                    .then(capsuleModifier)
+                    .padding(innerPad)
+                    .testTag("pager_floating_dock"),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(slotGap)
+            ) {
+                PrimaryDockShortcuts.forEach { shortcut ->
+                    val targetIdx = pages.indexOf(shortcut.pageId)
+                    val isSelected = !isSettingsOpen && currentPage == shortcut.pageId
+                    DockIconSlot(
+                        drawableRes = shortcut.drawableRes,
+                        contentDescription = stringResource(shortcut.contentDescriptionRes),
+                        selected = isSelected,
+                        enabled = targetIdx >= 0,
+                        showSecondaryDot = false,
+                        size = slotSize,
+                        iconSize = iconSize,
+                        activeBubble = activeBubble,
+                        activeIconColor = activeIconColor,
+                        inactiveIconColor = inactiveIconColor,
+                        onClick = {
+                            if (targetIdx >= 0) onJumpToPageIndex(targetIdx) else onOpenQuickHub()
+                        },
+                        modifier = Modifier.testTag("dock_nav_${shortcut.pageId.name}")
                     )
                 }
+
+                Spacer(
+                    modifier = Modifier
+                        .width(1.dp)
+                        .height(20.dp)
+                        .background(dockBorder)
+                )
+
+                DockIconSlot(
+                    drawableRes = LucideR.drawable.lucide_ic_layout_grid,
+                    contentDescription = stringResource(R.string.cd_open_quick_hub),
+                    selected = isSecondaryPageActive,
+                    enabled = true,
+                    showSecondaryDot = isSecondaryPageActive,
+                    size = slotSize,
+                    iconSize = iconSize,
+                    activeBubble = activeBubble,
+                    activeIconColor = activeIconColor,
+                    inactiveIconColor = inactiveIconColor,
+                    onClick = onOpenQuickHub,
+                    modifier = Modifier.testTag("quick_pages_launcher")
+                )
+
+                DockIconSlot(
+                    drawableRes = LucideR.drawable.lucide_ic_settings,
+                    contentDescription = stringResource(R.string.cd_dock_settings),
+                    selected = isSettingsOpen,
+                    enabled = true,
+                    showSecondaryDot = false,
+                    size = slotSize,
+                    iconSize = iconSize,
+                    activeBubble = activeBubble,
+                    activeIconColor = activeIconColor,
+                    inactiveIconColor = inactiveIconColor,
+                    onClick = onOpenSettings,
+                    modifier = Modifier.testTag("dock_open_settings")
+                )
             }
+        }
+    }
+}
+
+@Composable
+private fun DockIconSlot(
+    drawableRes: Int,
+    contentDescription: String,
+    selected: Boolean,
+    enabled: Boolean,
+    showSecondaryDot: Boolean,
+    size: Dp,
+    iconSize: Dp,
+    activeBubble: Color,
+    activeIconColor: Color,
+    inactiveIconColor: Color,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val containerColor by animateColorAsState(
+        targetValue = if (selected) activeBubble else Color.Transparent,
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioNoBouncy,
+            stiffness = Spring.StiffnessMediumLow
+        ),
+        label = "dock_slot_bg"
+    )
+    val iconTint by animateColorAsState(
+        targetValue = when {
+            selected -> activeIconColor
+            !enabled -> inactiveIconColor.copy(alpha = 0.35f)
+            else -> inactiveIconColor
+        },
+        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+        label = "dock_slot_tint"
+    )
+
+    Box(
+        modifier = modifier
+            .size(size)
+            .clip(CircleShape)
+            .background(containerColor)
+            .clickable(enabled = enabled, onClick = onClick),
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(
+            painter = painterResource(drawableRes),
+            contentDescription = contentDescription,
+            tint = iconTint,
+            modifier = Modifier.size(iconSize)
+        )
+        if (showSecondaryDot) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .offset(x = (-7).dp, y = 7.dp)
+                    .size(5.dp)
+                    .clip(CircleShape)
+                    .background(OledActiveLime)
+            )
         }
     }
 }

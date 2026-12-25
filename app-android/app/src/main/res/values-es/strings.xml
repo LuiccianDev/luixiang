@@ -570,4 +570,16 @@
     <string name="music_focus_expand">Abrir vista completa de música</string>
     <string name="music_focus_no_lyrics_title">Sin letras en vivo</string>
     <string name="music_focus_no_lyrics_subtitle">Las letras sincronizadas aparecerán aquí cuando la pista actual las tenga disponibles.</string>
+
+    <!-- Barra inferior flotante y Panel de control -->
+    <string name="cd_dock_home">Inicio</string>
+    <string name="cd_dock_music">Música en reproducción</string>
+    <string name="cd_dock_charts">Gráficas en vivo</string>
+    <string name="cd_dock_deck">Panel de control</string>
+    <string name="cd_dock_settings">Abrir ajustes</string>
+    <string name="settings_tab_workspace">Espacio</string>
+    <string name="settings_tab_preferences">Preferencias</string>
+    <string name="pages_sheet_title">Páginas</string>
+    <string name="bridge_info_footer">Bridge v1.2 · Local</string>
+    <string name="control_deck_workspace_power_title">Perfil y energía</string>
 </resources>

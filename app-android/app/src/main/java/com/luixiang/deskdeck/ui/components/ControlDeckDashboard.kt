@@ -116,18 +116,16 @@ private fun LazyGridScope.controlDeckInteractiveItems(
     onCommandTrigger: (DeskCommandTrigger) -> Unit,
     onMacroLongPress: (MacroButton) -> Unit
 ) {
-    // Full-span Macro Profile Switcher + Power Profile Strip + Category Filter Bar
+    // Clean top title + filter strip (zero stacked profile/power wall at top)
     item(
         key = "header_profile_and_filters",
         contentType = "profile_filters",
         span = { GridItemSpan(maxLineSpan) }
     ) {
-        ControlDeckProfileAndFilterBar(
+        ControlDeckTopFilterBar(
             activeProfile = activeProfile,
             activePowerProfile = activePowerProfile,
             activeFilter = activeFilter,
-            onSelectProfile = onSelectProfile,
-            onSelectPowerProfile = onSelectPowerProfile,
             onSelectFilter = onSelectFilter
         )
     }
@@ -170,5 +168,19 @@ private fun LazyGridScope.controlDeckInteractiveItems(
                 )
             }
         }
+    }
+
+    // Calm grouped Workspace & Power card tucked cleanly below the action grid
+    item(
+        key = "footer_workspace_power",
+        contentType = "workspace_power_card",
+        span = { GridItemSpan(maxLineSpan) }
+    ) {
+        ControlDeckWorkspacePowerCard(
+            activeProfile = activeProfile,
+            activePowerProfile = activePowerProfile,
+            onSelectProfile = onSelectProfile,
+            onSelectPowerProfile = onSelectPowerProfile
+        )
     }
 }

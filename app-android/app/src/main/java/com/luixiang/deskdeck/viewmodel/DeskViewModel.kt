@@ -15,7 +15,6 @@ import com.luixiang.deskdeck.data.bridge.DeskDeckClient
 import com.luixiang.deskdeck.data.model.AgentPromptDecision
 import com.luixiang.deskdeck.data.model.AgentSession
 import com.luixiang.deskdeck.data.model.AppLanguage
-import com.luixiang.deskdeck.data.model.AppThemeMode
 import com.luixiang.deskdeck.data.model.BridgeCapabilities
 import com.luixiang.deskdeck.data.model.BridgeConfig
 import com.luixiang.deskdeck.data.model.ConnectionMode
@@ -150,7 +149,6 @@ class DeskViewModel(application: Application) : AndroidViewModel(application) {
     val appearanceState: StateFlow<AppearanceUiState> = _uiState
         .map { state ->
             AppearanceUiState(
-                themeMode = state.config.themeMode,
                 splashStyle = state.config.splashStyle,
                 language = state.config.language,
                 keepScreenOn = state.config.keepScreenOn,
@@ -510,14 +508,6 @@ class DeskViewModel(application: Application) : AndroidViewModel(application) {
             if (connectNow) {
                 bridgeClient.connect(config)
             }
-        }
-    }
-
-    fun setThemeMode(themeMode: AppThemeMode) {
-        val updated = _uiState.value.config.copy(themeMode = themeMode)
-        _uiState.update { it.copy(config = updated) }
-        viewModelScope.launch {
-            prefsRepo.saveBridgeDisplayPrefs(updated)
         }
     }
 
