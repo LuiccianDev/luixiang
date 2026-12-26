@@ -40,6 +40,9 @@ class DynamicControlCardIconTest {
     fun materialIconCatalog_filtersByKeywordAndCategoryAndPreservesLegacyAliases() {
         val searchResults = MaterialIconCatalog.filter(query = "vscode")
         assertTrue(searchResults.any { it.key == "code" })
+        assertTrue(MaterialIconCatalog.filter(query = "warp").any { it.key == "warp" })
+        assertTrue(MaterialIconCatalog.filter(query = "antigravity").any { it.key == "antigravity" })
+        assertTrue(MaterialIconCatalog.filter(query = "whatsapp").any { it.key == "whatsapp" })
 
         val studioResults = MaterialIconCatalog.filter(
             query = "",
@@ -119,7 +122,7 @@ class DynamicControlCardIconTest {
     @Test
     fun dynamicControlCardIcon_rendersMaterialAndCustomImageBadges() {
         composeRule.setContent {
-            DeskDeckTheme(darkTheme = true) {
+            DeskDeckTheme {
                 DynamicControlCardIcon(
                     iconKey = "rocket",
                     customImageUri = null,
@@ -136,7 +139,7 @@ class DynamicControlCardIconTest {
     @Test
     fun dynamicControlCardIcon_rendersRoundedBadgeForValidCustomImageUrl() {
         composeRule.setContent {
-            DeskDeckTheme(darkTheme = true) {
+            DeskDeckTheme {
                 DynamicControlCardIcon(
                     iconKey = "video",
                     customImageUri = "https://example.com/stream.png",
@@ -155,7 +158,7 @@ class DynamicControlCardIconTest {
         var savedMacro: MacroButton? = null
 
         composeRule.setContent {
-            DeskDeckTheme(darkTheme = true) {
+            DeskDeckTheme {
                 MacroEditorDialog(
                     initialMacro = null,
                     onDismiss = {},

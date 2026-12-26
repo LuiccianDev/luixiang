@@ -44,20 +44,17 @@ import kotlinx.coroutines.delay
 
 internal val EditorialSplashPaperColor = Color(0xFFDFDEDA)
 internal val EditorialSplashInkColor = Color(0xFF181614)
-private val EditorialSplashOledColor = Color(0xFF0A0A0C)
-private val EditorialSplashOledInkColor = Color(0xFFF2EFEA)
 
 /**
  * Editorial startup splash overlay supporting four configurable styles:
  * - [AppSplashStyle.EDITORIAL_FULL_BLEED] (default Propuesta A — exact FillWidth bottom-anchored cover)
  * - [AppSplashStyle.GALLERY_FRAME] (Propuesta B — framed editorial card)
- * - [AppSplashStyle.MINIMAL_TYPOGRAPHY] (theme-adaptive pure wordmark)
+ * - [AppSplashStyle.MINIMAL_TYPOGRAPHY] (pure editorial light wordmark)
  * - [AppSplashStyle.INSTANT] (skip Compose overlay after native OS wordmark splash)
  */
 @Composable
 fun EditorialSplashOverlay(
     style: AppSplashStyle,
-    isDarkTheme: Boolean,
     isPreview: Boolean = false,
     animationsEnabled: Boolean = true,
     onFinished: () -> Unit
@@ -88,9 +85,8 @@ fun EditorialSplashOverlay(
     }
 
     val effectiveStyle = if (style == AppSplashStyle.INSTANT) AppSplashStyle.MINIMAL_TYPOGRAPHY else style
-    val isMinimalDark = effectiveStyle == AppSplashStyle.MINIMAL_TYPOGRAPHY && isDarkTheme
-    val bgColor = if (isMinimalDark) EditorialSplashOledColor else EditorialSplashPaperColor
-    val inkColor = if (isMinimalDark) EditorialSplashOledInkColor else EditorialSplashInkColor
+    val bgColor = EditorialSplashPaperColor
+    val inkColor = EditorialSplashInkColor
     val mutedInk = inkColor.copy(alpha = 0.56f)
 
     Box(

@@ -2472,6 +2472,8 @@ export default function App() {
           );
         } else if (payload.action === 'start_dictation') {
           toggleDictationRef.current();
+        } else if (payload.action === 'toggle_clipboard') {
+          setClipboardOpen((open) => !open);
         }
       }),
       listenNativeEvent<BridgeAudioOutputSelectedEvent>(

@@ -70,6 +70,7 @@ import com.luixiang.deskdeck.data.model.DeskNote
 import com.luixiang.deskdeck.ui.components.CardHeaderRow
 import com.luixiang.deskdeck.ui.components.CircularRingGauge
 import com.luixiang.deskdeck.ui.components.DeskCard
+import com.luixiang.deskdeck.ui.components.IosToggleSwitch
 import com.luixiang.deskdeck.ui.components.formatDuration
 import androidx.compose.foundation.BorderStroke
 import com.luixiang.deskdeck.ui.theme.AccentCoral
@@ -178,7 +179,7 @@ private fun StayAwakeDialCard(
     val stayAwake = state.stayAwake
     val totalSec = (stayAwake.durationMinutes * 60).coerceAtLeast(1)
     val progress = (stayAwake.remainingSeconds.toFloat() / totalSec.toFloat()).coerceIn(0f, 1f)
-    val accent = if (stayAwake.enabled) OledActiveLime else OledTelemetryPlatinum
+    val accent = if (stayAwake.enabled) OledActiveLime else OledActiveLime.copy(alpha = 0.85f)
 
     DeskCard(modifier = modifier, cornerRadius = space.cardCornerRadius) {
         val colModifier = if (scrollable) {
@@ -209,7 +210,7 @@ private fun StayAwakeDialCard(
                 modifier = Modifier
                     .padding(vertical = 2.dp)
                     .size(if (compactHeight) 114.dp else 136.dp),
-                strokeWidth = if (compactHeight) 8.dp else 9.dp
+                strokeWidth = if (compactHeight) 5.5.dp else 6.dp
             ) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     Icon(
@@ -805,13 +806,9 @@ private fun NoteEditorDialog(
                         style = MaterialTheme.typography.bodyLarge,
                         color = DeskTextPrimary
                     )
-                    Switch(
+                    IosToggleSwitch(
                         checked = pinned,
                         onCheckedChange = { pinned = it },
-                        colors = SwitchDefaults.colors(
-                            checkedThumbColor = OledOnActiveLime,
-                            checkedTrackColor = OledActiveLime
-                        ),
                         modifier = Modifier.testTag("note_editor_pin")
                     )
                 }

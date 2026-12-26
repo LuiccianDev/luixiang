@@ -6,6 +6,7 @@ import android.view.WindowManager
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutLinearInEasing
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -23,39 +24,17 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.BrightnessAuto
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.ContentCopy
-import androidx.compose.material.icons.rounded.ContentPaste
-import androidx.compose.material.icons.rounded.DarkMode
-import androidx.compose.material.icons.rounded.Lan
-import androidx.compose.material.icons.rounded.LightMode
-import androidx.compose.material.icons.rounded.QrCodeScanner
-import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material.icons.rounded.Usb
-import androidx.compose.material.icons.rounded.VerifiedUser
-import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextField
-import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
@@ -71,67 +50,57 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.DialogWindowProvider
+import com.composables.icons.lucide.R as LucideR
 import com.luixiang.deskdeck.R
 import com.luixiang.deskdeck.data.bridge.BridgeEndpointValidator
 import com.luixiang.deskdeck.data.model.AlertThresholds
 import com.luixiang.deskdeck.data.model.AppLanguage
 import com.luixiang.deskdeck.data.model.AppSplashStyle
-import com.luixiang.deskdeck.data.model.AppThemeMode
 import com.luixiang.deskdeck.data.model.BridgeConfig
 import com.luixiang.deskdeck.data.model.ConnectionMode
 import com.luixiang.deskdeck.data.model.ConnectionStatus
+import com.luixiang.deskdeck.data.model.CustomDeckProfile
+import com.luixiang.deskdeck.data.model.DeckProfilePreset
 import com.luixiang.deskdeck.data.model.DeskPageId
-import androidx.compose.foundation.BorderStroke
+import com.luixiang.deskdeck.data.model.MacroButton
+import com.luixiang.deskdeck.data.model.MacroProfileId
 import com.luixiang.deskdeck.ui.components.DeskModalMotionDefaults
 import com.luixiang.deskdeck.ui.components.EditorialSplashOverlay
+import com.luixiang.deskdeck.ui.components.IosSegmentedControl
 import com.luixiang.deskdeck.ui.components.computeModalEntranceTransform
-import com.luixiang.deskdeck.ui.components.deskGlassSurface
-import kotlinx.coroutines.launch
 import com.luixiang.deskdeck.ui.theme.AccentAmber
 import com.luixiang.deskdeck.ui.theme.AccentCoral
-import com.luixiang.deskdeck.ui.theme.AccentCyan
 import com.luixiang.deskdeck.ui.theme.AccentGreen
-import com.luixiang.deskdeck.ui.theme.AccentOrange
-import com.luixiang.deskdeck.ui.theme.AccentViolet
-import com.luixiang.deskdeck.ui.theme.DeskBorder
-import com.luixiang.deskdeck.ui.theme.DeskOnAccent
+import com.luixiang.deskdeck.ui.theme.DeskBackground
 import com.luixiang.deskdeck.ui.theme.DeskSurface
-import com.luixiang.deskdeck.ui.theme.DeskSurfaceElevated
-import com.luixiang.deskdeck.ui.theme.DeskSurfacePill
+import com.luixiang.deskdeck.ui.theme.DeskTextMuted
 import com.luixiang.deskdeck.ui.theme.DeskTextPrimary
 import com.luixiang.deskdeck.ui.theme.DeskTextSecondary
-import com.luixiang.deskdeck.ui.theme.IsDeskDarkTheme
 import com.luixiang.deskdeck.ui.theme.JetBrainsMono
 import com.luixiang.deskdeck.ui.theme.OledActiveLime
 import com.luixiang.deskdeck.ui.theme.OledActiveLimeInk
-import com.luixiang.deskdeck.ui.theme.OledCtaWhite
+import com.luixiang.deskdeck.ui.theme.OledActiveSoftTint
 import com.luixiang.deskdeck.ui.theme.OledGlassBorder
 import com.luixiang.deskdeck.ui.theme.OledGlassControl
 import com.luixiang.deskdeck.ui.theme.OledOnActiveLime
-import com.luixiang.deskdeck.ui.theme.OledOnCtaWhite
 import com.luixiang.deskdeck.viewmodel.BridgeSettingsUiState
 import com.luixiang.deskdeck.viewmodel.DeskUiState
 import com.luixiang.deskdeck.viewmodel.HostMonitorSettingsState
 import com.luixiang.deskdeck.viewmodel.HostTelemetryUiState
+import kotlinx.coroutines.launch
 
-/**
- * Backward-compatible overload accepting full [DeskUiState] and [HostTelemetryUiState]
- * for callers and UI tests. Delegates to the isolated [BridgeSettingsUiState] overload.
- */
 @Composable
 fun BridgeSettingsDialog(
     state: DeskUiState,
@@ -144,12 +113,15 @@ fun BridgeSettingsDialog(
     onAddMacroClick: () -> Unit,
     onToggleMonitorService: () -> Unit,
     onUpdateThresholds: (AlertThresholds) -> Unit,
-    onSetThemeMode: (AppThemeMode) -> Unit,
     onSetSplashStyle: (AppSplashStyle) -> Unit = {},
     onSetAppLanguage: (AppLanguage) -> Unit = {},
     onSetAmbientMotionEnabled: (Boolean) -> Unit = {},
     onSetShowBottomQuickControls: (Boolean) -> Unit = {},
-    onRetryReconnect: () -> Unit = {}
+    onRetryReconnect: () -> Unit = {},
+    onSelectMacroProfile: (MacroProfileId) -> Unit = {},
+    onSelectCustomProfile: (String) -> Unit = {},
+    onCreateCustomProfile: (String, DeckProfilePreset, List<MacroButton>) -> Unit = { _, _, _ -> },
+    onDeleteCustomProfile: (String) -> Unit = {}
 ) {
     val bridgeState = remember(
         state.config,
@@ -191,21 +163,30 @@ fun BridgeSettingsDialog(
         onAddMacroClick = onAddMacroClick,
         onToggleMonitorService = onToggleMonitorService,
         onUpdateThresholds = onUpdateThresholds,
-        onSetThemeMode = onSetThemeMode,
         onSetSplashStyle = onSetSplashStyle,
         onSetAppLanguage = onSetAppLanguage,
         onSetAmbientMotionEnabled = onSetAmbientMotionEnabled,
         onSetShowBottomQuickControls = onSetShowBottomQuickControls,
-        onRetryReconnect = onRetryReconnect
+        onRetryReconnect = onRetryReconnect,
+        activeMacroProfile = state.activeMacroProfile,
+        activeCustomProfileId = state.activeCustomProfileId,
+        customDeckProfiles = state.customDeckProfiles,
+        macroProfiles = state.macroProfiles,
+        onSelectMacroProfile = onSelectMacroProfile,
+        onSelectCustomProfile = onSelectCustomProfile,
+        onCreateCustomProfile = onCreateCustomProfile,
+        onDeleteCustomProfile = onDeleteCustomProfile
     )
 }
 
 /**
- * Primary high-performance Bridge Settings dialog driven exclusively by slow-changing
- * [BridgeSettingsUiState] and [HostMonitorSettingsState].
+ * Light-Only Modular Settings dialog with 3 clean domains:
+ * 0. Connection (USB / Wi-Fi TLS 1.3 / Bluetooth, QR, Host/Port, Token, Test & Connect)
+ * 1. Workspace (Deck profiles, monitor service, alert thresholds, visible pages, macros)
+ * 2. Preferences (Language, startup cover, screen behavior, city, dock visibility, protocol v1.2)
  *
- * Local form state is initialized once per dialog opening so toggling Dark/Light theme or
- * Dynamic Color never wipes unsaved text edits.
+ * Uses a single-column segmented layout in portrait (< 600.dp) and a 2-column master-detail
+ * layout in landscape (>= 600.dp).
  */
 @Composable
 fun BridgeSettingsDialog(
@@ -219,16 +200,22 @@ fun BridgeSettingsDialog(
     onAddMacroClick: () -> Unit,
     onToggleMonitorService: () -> Unit,
     onUpdateThresholds: (AlertThresholds) -> Unit,
-    onSetThemeMode: (AppThemeMode) -> Unit,
     onSetSplashStyle: (AppSplashStyle) -> Unit = {},
     onSetAppLanguage: (AppLanguage) -> Unit = {},
     onSetAmbientMotionEnabled: (Boolean) -> Unit = {},
     onSetShowBottomQuickControls: (Boolean) -> Unit = {},
-    onRetryReconnect: () -> Unit = {}
+    onRetryReconnect: () -> Unit = {},
+    activeMacroProfile: MacroProfileId = MacroProfileId.WORK,
+    activeCustomProfileId: String? = null,
+    customDeckProfiles: List<CustomDeckProfile> = emptyList(),
+    macroProfiles: Map<MacroProfileId, List<MacroButton>> = emptyMap(),
+    onSelectMacroProfile: (MacroProfileId) -> Unit = {},
+    onSelectCustomProfile: (String) -> Unit = {},
+    onCreateCustomProfile: (String, DeckProfilePreset, List<MacroButton>) -> Unit = { _, _, _ -> },
+    onDeleteCustomProfile: (String) -> Unit = {}
 ) {
     var selectedTab by remember { mutableIntStateOf(0) }
     var previewSplashStyle by remember { mutableStateOf<AppSplashStyle?>(null) }
-    // Keep editable form fields unkeyed on bridgeState.config so instant theme toggles preserve unsaved edits.
     var host by remember { mutableStateOf(bridgeState.config.host) }
     var portText by remember { mutableStateOf(bridgeState.config.port.toString()) }
     var pcName by remember { mutableStateOf(bridgeState.config.pcName) }
@@ -251,8 +238,6 @@ fun BridgeSettingsDialog(
     var cpuTempLimit by remember { mutableIntStateOf(hostSettings.thresholds.cpuTempThresholdC) }
     var gpuTempLimit by remember { mutableIntStateOf(hostSettings.thresholds.gpuTempThresholdC) }
 
-    val clipboard = LocalClipboardManager.current
-
     fun currentEditedConfig(): BridgeConfig = bridgeState.config.copy(
         host = host.trim().ifEmpty { "192.168.1.42" },
         port = portText.toIntOrNull()?.coerceIn(1, 65535) ?: 8765,
@@ -267,8 +252,7 @@ fun BridgeSettingsDialog(
         keepScreenOn = keepScreenOn,
         landscapeLock = landscapeLock,
         cityName = cityName.trim().ifEmpty { "Tallinn" },
-        enabledPages = enabledPages.ifEmpty { listOf(DeskPageId.HOME.name) },
-        themeMode = bridgeState.config.themeMode
+        enabledPages = enabledPages.ifEmpty { listOf(DeskPageId.HOME.name) }
     )
 
     val endpointCheck by remember {
@@ -336,327 +320,472 @@ fun BridgeSettingsDialog(
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
         com.luixiang.deskdeck.ui.theme.ProvideAppLocale(language = bridgeState.config.language) {
-        val dialogWindowProvider = LocalView.current.parent as? DialogWindowProvider
-        SideEffect {
-            dialogWindowProvider?.window?.let { win ->
-                runCatching {
-                    // SEC-M12: Prevent screenshots/Recents snapshots from capturing the decrypted Bearer token.
-                    win.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
-                    win.setDimAmount(0.38f)
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                        win.addFlags(WindowManager.LayoutParams.FLAG_BLUR_BEHIND)
-                        win.attributes = win.attributes.apply {
-                            blurBehindRadius = 24
+            val dialogWindowProvider = LocalView.current.parent as? DialogWindowProvider
+            SideEffect {
+                dialogWindowProvider?.window?.let { win ->
+                    runCatching {
+                        win.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+                        win.setDimAmount(0.32f)
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                            win.addFlags(WindowManager.LayoutParams.FLAG_BLUR_BEHIND)
+                            win.attributes = win.attributes.apply {
+                                blurBehindRadius = 24
+                            }
                         }
                     }
                 }
             }
-        }
 
-        Surface(
-            color = DeskSurface,
-            shape = RoundedCornerShape(26.dp),
-            border = BorderStroke(0.75.dp, OledGlassBorder),
-            modifier = Modifier
-                .fillMaxWidth(0.94f)
-                .widthIn(max = 680.dp)
-                .fillMaxHeight(0.90f)
-                .graphicsLayer {
-                    val t = computeModalEntranceTransform(
-                        progress = modalProgress.value,
-                        motionEnabled = systemAnimationsEnabled
-                    )
-                    scaleX = t.scale
-                    scaleY = t.scale
-                    alpha = t.alpha
-                    translationY = t.translationYOffsetDp * density
-                }
-                .testTag("bridge_settings_dialog")
-        ) {
-            BoxWithConstraints {
+            BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+                val isWide = maxWidth >= 600.dp
                 val isCompactHeight = maxHeight < 480.dp
-                val outerHPadding = if (isCompactHeight) 16.dp else 18.dp
-                val outerVPadding = if (isCompactHeight) 12.dp else 16.dp
-                val sectionGap = if (isCompactHeight) 10.dp else 12.dp
-                val itemGap = if (isCompactHeight) 10.dp else 12.dp
-                val controlHeight = if (isCompactHeight) 36.dp else 38.dp
-                val tabHeight = if (isCompactHeight) 32.dp else 34.dp
 
-                Column(
-                    modifier = Modifier.padding(horizontal = outerHPadding, vertical = outerVPadding)
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Column(
-                            modifier = Modifier.weight(1f),
-                            verticalArrangement = Arrangement.spacedBy(2.dp)
-                        ) {
-                            Text(
-                                text = stringResource(R.string.bridge_dialog_title),
-                                style = (if (isCompactHeight) MaterialTheme.typography.titleMedium else MaterialTheme.typography.titleLarge)
-                                    .copy(fontWeight = FontWeight.SemiBold),
-                                color = DeskTextPrimary
+                Surface(
+                    color = if (isWide) DeskBackground else DeskSurface,
+                    shape = RoundedCornerShape(26.dp),
+                    border = BorderStroke(1.dp, OledGlassBorder),
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .fillMaxWidth(0.95f)
+                        .widthIn(max = if (isWide) 840.dp else 640.dp)
+                        .fillMaxHeight(if (isWide) 0.92f else 0.90f)
+                        .graphicsLayer {
+                            val t = computeModalEntranceTransform(
+                                progress = modalProgress.value,
+                                motionEnabled = systemAnimationsEnabled
                             )
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                val dot = when (bridgeState.connectionStatus) {
-                                    ConnectionStatus.CONNECTED -> AccentGreen
-                                    ConnectionStatus.CONNECTING -> AccentAmber
-                                    ConnectionStatus.PREVIEW -> AccentCyan
-                                    ConnectionStatus.ERROR -> AccentCoral
-                                }
-                                Box(
-                                    modifier = Modifier
-                                        .size(6.dp)
-                                        .clip(CircleShape)
-                                        .background(dot)
-                                )
-                                Text(
-                                    text = bridgeState.connectionMessage,
-                                    style = MaterialTheme.typography.bodyMedium.copy(
-                                        fontSize = if (isCompactHeight) 10.5.sp else 11.5.sp
-                                    ),
-                                    color = DeskTextSecondary,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
+                            scaleX = t.scale
+                            scaleY = t.scale
+                            alpha = t.alpha
+                            translationY = t.translationYOffsetDp * density
                         }
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            val isDark = IsDeskDarkTheme
-                            val badgeIcon = when (bridgeState.config.themeMode) {
-                                AppThemeMode.SYSTEM -> Icons.Rounded.BrightnessAuto
-                                AppThemeMode.LIGHT -> Icons.Rounded.LightMode
-                                AppThemeMode.DARK -> Icons.Rounded.DarkMode
-                            }
-                            val badgeLabel = when (bridgeState.config.themeMode) {
-                                AppThemeMode.SYSTEM -> if (isDark) stringResource(R.string.bridge_badge_auto_dark) else stringResource(R.string.bridge_badge_auto_light)
-                                AppThemeMode.LIGHT -> stringResource(R.string.bridge_badge_ivory_light)
-                                AppThemeMode.DARK -> stringResource(R.string.bridge_badge_oled_dark)
-                            }
-                            Surface(
-                                color = OledGlassControl,
-                                border = BorderStroke(0.65.dp, OledGlassBorder),
-                                shape = CircleShape,
-                                modifier = Modifier.testTag("settings_oled_mode_badge")
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = badgeIcon,
-                                        contentDescription = null,
-                                        tint = OledActiveLimeInk,
-                                        modifier = Modifier.size(12.dp)
-                                    )
-                                    Text(
-                                        text = badgeLabel,
-                                        style = MaterialTheme.typography.labelSmall.copy(
-                                            fontFamily = JetBrainsMono,
-                                            fontSize = 9.sp,
-                                            fontWeight = FontWeight.SemiBold
-                                        ),
-                                        color = DeskTextPrimary
-                                    )
-                                }
-                            }
-                            Surface(
-                                onClick = requestDismiss,
-                                shape = CircleShape,
-                                color = OledGlassControl,
-                                border = BorderStroke(0.65.dp, OledGlassBorder),
-                                modifier = Modifier
-                                    .size(if (isCompactHeight) 30.dp else 32.dp)
-                                    .testTag("close_settings_btn")
-                            ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Icon(
-                                        Icons.Rounded.Close,
-                                        contentDescription = stringResource(R.string.cd_close),
-                                        tint = DeskTextSecondary,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                }
-                            }
-                        }
+                        .testTag("bridge_settings_dialog")
+                ) {
+                    val settingsTabLabels = listOf(
+                        stringResource(R.string.bridge_tab_connection),
+                        stringResource(R.string.settings_tab_workspace),
+                        stringResource(R.string.settings_tab_preferences)
+                    )
+                    val settingsTabIcons = listOf(
+                        LucideR.drawable.lucide_ic_wifi,
+                        LucideR.drawable.lucide_ic_layers,
+                        LucideR.drawable.lucide_ic_sliders_horizontal
+                    )
+                    val statusDot = when (bridgeState.connectionStatus) {
+                        ConnectionStatus.CONNECTED -> AccentGreen
+                        ConnectionStatus.CONNECTING -> AccentAmber
+                        ConnectionStatus.PREVIEW -> AccentAmber
+                        ConnectionStatus.ERROR -> AccentCoral
                     }
-
-                    Spacer(modifier = Modifier.height(sectionGap))
-
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(CircleShape)
-                            .background(DeskSurfaceElevated)
-                            .padding(3.dp),
-                        horizontalArrangement = Arrangement.spacedBy(3.dp)
-                    ) {
-                        listOf(
-                            stringResource(R.string.bridge_tab_connection),
-                            stringResource(R.string.bridge_tab_deck_display),
-                            stringResource(R.string.bridge_tab_protocol_spec)
-                        ).forEachIndexed { idx, label ->
-                            val active = selectedTab == idx
-                            Box(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .height(tabHeight)
-                                    .clip(CircleShape)
-                                    .background(if (active) OledActiveLime else Color.Transparent)
-                                    .clickable { selectedTab = idx }
-                                    .padding(horizontal = 8.dp)
-                                    .testTag("settings_tab_$idx"),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text(
-                                    text = label,
-                                    style = MaterialTheme.typography.labelLarge.copy(
-                                        fontSize = 12.sp,
-                                        fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium
-                                    ),
-                                    color = if (active) OledOnActiveLime else DeskTextSecondary,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                        }
-                    }
-
-                    Spacer(modifier = Modifier.height(sectionGap))
-
+                    val itemGap = if (isCompactHeight) 10.dp else 12.dp
+                    val controlHeight = if (isCompactHeight) 36.dp else 38.dp
                     val listState = rememberLazyListState()
                     LaunchedEffect(selectedTab) {
                         listState.scrollToItem(0)
                     }
 
-                    LazyColumn(
-                        state = listState,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(itemGap)
-                    ) {
-                        when (selectedTab) {
-                            0 -> {
-                                item(key = "connection_tab_form", contentType = "connection_form") {
-                                    BridgeConnectionTabContent(
-                                        bridgeState = bridgeState,
-                                        mode = mode,
-                                        onModeChange = { mode = it },
-                                        pcName = pcName,
-                                        onPcNameChange = { pcName = it },
-                                        portText = portText,
-                                        onPortTextChange = { portText = it },
-                                        host = host,
-                                        onHostChange = { host = it },
-                                        certSha256 = certSha256,
-                                        onCertSha256Change = { certSha256 = it },
-                                        btAddress = btAddress,
-                                        onBtAddressChange = { btAddress = it },
-                                        btDeviceName = btDeviceName,
-                                        onBtDeviceSelected = { name, addr ->
-                                            btDeviceName = name
-                                            btAddress = addr
-                                            pcName = name
-                                        },
-                                        token = token,
-                                        onTokenChange = { token = it },
-                                        autoReconnect = autoReconnect,
-                                        onAutoReconnectChange = { autoReconnect = it },
-                                        endpointCheck = endpointCheck,
-                                        onOpenQrTab = { qrDialogInitialTab = it },
-                                        onTestHealth = { onTestHealth(currentEditedConfig()) },
-                                        onSaveAndConnect = { onSaveConfig(currentEditedConfig(), true) },
-                                        onDisconnect = onDisconnect,
-                                        onRetryReconnect = onRetryReconnect,
-                                        itemGap = itemGap,
+                    val moduleList: @Composable (Modifier) -> Unit = { listMod ->
+                        LazyColumn(
+                            state = listState,
+                            modifier = listMod,
+                            verticalArrangement = Arrangement.spacedBy(itemGap)
+                        ) {
+                            when (selectedTab) {
+                                0 -> {
+                                    item(key = "connection_tab_form", contentType = "connection_form") {
+                                        BridgeConnectionTabContent(
+                                            bridgeState = bridgeState,
+                                            mode = mode,
+                                            onModeChange = { mode = it },
+                                            pcName = pcName,
+                                            onPcNameChange = { pcName = it },
+                                            portText = portText,
+                                            onPortTextChange = { portText = it },
+                                            host = host,
+                                            onHostChange = { host = it },
+                                            certSha256 = certSha256,
+                                            onCertSha256Change = { certSha256 = it },
+                                            btAddress = btAddress,
+                                            onBtAddressChange = { btAddress = it },
+                                            btDeviceName = btDeviceName,
+                                            onBtDeviceSelected = { name, addr ->
+                                                btDeviceName = name
+                                                btAddress = addr
+                                                pcName = name
+                                            },
+                                            token = token,
+                                            onTokenChange = { token = it },
+                                            autoReconnect = autoReconnect,
+                                            onAutoReconnectChange = { autoReconnect = it },
+                                            endpointCheck = endpointCheck,
+                                            onOpenQrTab = { qrDialogInitialTab = it },
+                                            onTestHealth = { onTestHealth(currentEditedConfig()) },
+                                            onSaveAndConnect = { onSaveConfig(currentEditedConfig(), true) },
+                                            onDisconnect = onDisconnect,
+                                            onRetryReconnect = onRetryReconnect,
+                                            itemGap = itemGap,
+                                            controlHeight = controlHeight
+                                        )
+                                    }
+                                }
+                                1 -> {
+                                    bridgeWorkspaceAlertsTabItems(
+                                        hostSettings = hostSettings,
+                                        alertsEnabled = alertsEnabled,
+                                        onAlertsEnabledChange = { alertsEnabled = it },
+                                        cpuLimit = cpuLimit,
+                                        onCpuLimitChange = { cpuLimit = it },
+                                        ramLimit = ramLimit,
+                                        onRamLimitChange = { ramLimit = it },
+                                        diskLimit = diskLimit,
+                                        onDiskLimitChange = { diskLimit = it },
+                                        cpuTempLimit = cpuTempLimit,
+                                        onCpuTempLimitChange = { cpuTempLimit = it },
+                                        gpuTempLimit = gpuTempLimit,
+                                        onGpuTempLimitChange = { gpuTempLimit = it },
+                                        enabledPages = enabledPages,
+                                        onEnabledPagesChange = { enabledPages = it },
+                                        onToggleMonitorService = onToggleMonitorService,
+                                        onUpdateThresholds = onUpdateThresholds,
+                                        onAddMacroClick = onAddMacroClick,
+                                        onResetMacros = onResetMacros,
+                                        activeMacroProfile = activeMacroProfile,
+                                        activeCustomProfileId = activeCustomProfileId,
+                                        customDeckProfiles = customDeckProfiles,
+                                        macroProfiles = macroProfiles,
+                                        onSelectMacroProfile = onSelectMacroProfile,
+                                        onSelectCustomProfile = onSelectCustomProfile,
+                                        onCreateCustomProfile = onCreateCustomProfile,
+                                        onDeleteCustomProfile = onDeleteCustomProfile,
                                         controlHeight = controlHeight
                                     )
                                 }
-                            }
-                            1 -> {
-                                bridgeDeckDisplayTabItems(
-                                    bridgeState = bridgeState,
-                                    hostSettings = hostSettings,
-                                    alertsEnabled = alertsEnabled,
-                                    onAlertsEnabledChange = { alertsEnabled = it },
-                                    cpuLimit = cpuLimit,
-                                    onCpuLimitChange = { cpuLimit = it },
-                                    ramLimit = ramLimit,
-                                    onRamLimitChange = { ramLimit = it },
-                                    diskLimit = diskLimit,
-                                    onDiskLimitChange = { diskLimit = it },
-                                    cpuTempLimit = cpuTempLimit,
-                                    onCpuTempLimitChange = { cpuTempLimit = it },
-                                    gpuTempLimit = gpuTempLimit,
-                                    onGpuTempLimitChange = { gpuTempLimit = it },
-                                    cityName = cityName,
-                                    onCityNameChange = { cityName = it },
-                                    keepScreenOn = keepScreenOn,
-                                    onKeepScreenOnChange = { keepScreenOn = it },
-                                    landscapeLock = landscapeLock,
-                                    onLandscapeLockChange = { landscapeLock = it },
-                                    enabledPages = enabledPages,
-                                    onEnabledPagesChange = { enabledPages = it },
-                                    onToggleMonitorService = onToggleMonitorService,
-                                    onUpdateThresholds = onUpdateThresholds,
-                                    onAddMacroClick = onAddMacroClick,
-                                    onResetMacros = onResetMacros,
-                                    onSetThemeMode = onSetThemeMode,
-                                    onSetSplashStyle = onSetSplashStyle,
-                                    onPreviewSplashStyle = { previewSplashStyle = it },
-                                    onSetAppLanguage = onSetAppLanguage,
-                                    onSetAmbientMotionEnabled = onSetAmbientMotionEnabled,
-                                    onSetShowBottomQuickControls = onSetShowBottomQuickControls,
-                                    controlHeight = controlHeight
-                                )
-                            }
-                            2 -> {
-                                item(key = "protocol_spec_card", contentType = "protocol_spec") {
-                                    BridgeProtocolSpecCard()
+                                else -> {
+                                    bridgePreferencesTabItems(
+                                        bridgeState = bridgeState,
+                                        cityName = cityName,
+                                        onCityNameChange = { cityName = it },
+                                        keepScreenOn = keepScreenOn,
+                                        onKeepScreenOnChange = { keepScreenOn = it },
+                                        landscapeLock = landscapeLock,
+                                        onLandscapeLockChange = { landscapeLock = it },
+                                        onSetSplashStyle = onSetSplashStyle,
+                                        onPreviewSplashStyle = { previewSplashStyle = it },
+                                        onSetAppLanguage = onSetAppLanguage,
+                                        onSetAmbientMotionEnabled = onSetAmbientMotionEnabled,
+                                        onSetShowBottomQuickControls = onSetShowBottomQuickControls
+                                    )
                                 }
                             }
                         }
                     }
 
-                Spacer(modifier = Modifier.height(sectionGap))
+                    if (isWide) {
+                        // Landscape 2-column Master-Detail layout
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .fillMaxHeight()
+                                .padding(14.dp),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Surface(
+                                color = DeskSurface,
+                                shape = RoundedCornerShape(20.dp),
+                                border = BorderStroke(1.dp, OledGlassBorder),
+                                modifier = Modifier
+                                    .width(210.dp)
+                                    .fillMaxHeight()
+                            ) {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxHeight()
+                                        .padding(14.dp),
+                                    verticalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                        Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                            Text(
+                                                text = stringResource(R.string.bridge_dialog_title),
+                                                style = MaterialTheme.typography.titleLarge.copy(
+                                                    fontSize = 18.sp,
+                                                    fontWeight = FontWeight.Bold
+                                                ),
+                                                color = DeskTextPrimary
+                                            )
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                            ) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .size(6.dp)
+                                                        .clip(CircleShape)
+                                                        .background(statusDot)
+                                                )
+                                                Text(
+                                                    text = bridgeState.config.pcName,
+                                                    style = MaterialTheme.typography.labelSmall.copy(
+                                                        fontFamily = JetBrainsMono,
+                                                        fontSize = 9.5.sp
+                                                    ),
+                                                    color = DeskTextSecondary,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
+                                        }
 
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.End
-                ) {
-                    Button(
-                        onClick = {
-                            onSaveConfig(currentEditedConfig(), false)
-                            requestDismiss()
-                        },
-                        shape = CircleShape,
-                        contentPadding = PaddingValues(horizontal = 18.dp, vertical = 0.dp),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = OledActiveLime,
-                            contentColor = OledOnActiveLime
-                        ),
-                        modifier = Modifier
-                            .height(controlHeight)
-                            .testTag("save_preferences_btn")
-                    ) {
-                        Text(stringResource(R.string.bridge_save_preferences_btn), fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
+                                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                            settingsTabLabels.forEachIndexed { idx, label ->
+                                                val selected = selectedTab == idx
+                                                Row(
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .clip(RoundedCornerShape(12.dp))
+                                                        .background(if (selected) OledActiveSoftTint else Color.Transparent)
+                                                        .clickable { selectedTab = idx }
+                                                        .padding(horizontal = 11.dp, vertical = 9.dp)
+                                                        .testTag("settings_tab_$idx"),
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(9.dp)
+                                                ) {
+                                                    Icon(
+                                                        painter = painterResource(settingsTabIcons[idx]),
+                                                        contentDescription = null,
+                                                        tint = if (selected) OledActiveLimeInk else DeskTextSecondary,
+                                                        modifier = Modifier.size(16.dp)
+                                                    )
+                                                    Text(
+                                                        text = label,
+                                                        style = MaterialTheme.typography.labelLarge.copy(
+                                                            fontSize = 12.5.sp,
+                                                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
+                                                        ),
+                                                        color = if (selected) OledActiveLimeInk else DeskTextPrimary,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                        modifier = Modifier.padding(horizontal = 4.dp)
+                                    ) {
+                                        Icon(
+                                            painter = painterResource(LucideR.drawable.lucide_ic_lock),
+                                            contentDescription = null,
+                                            tint = AccentGreen,
+                                            modifier = Modifier.size(12.dp)
+                                        )
+                                        Text(
+                                            text = stringResource(R.string.bridge_info_footer),
+                                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                                            color = DeskTextMuted,
+                                            maxLines = 1
+                                        )
+                                    }
+                                }
+                            }
+
+                            Surface(
+                                color = DeskSurface,
+                                shape = RoundedCornerShape(20.dp),
+                                border = BorderStroke(1.dp, OledGlassBorder),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .fillMaxHeight()
+                            ) {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxHeight()
+                                        .padding(14.dp)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Text(
+                                            text = settingsTabLabels[selectedTab],
+                                            style = MaterialTheme.typography.titleMedium.copy(
+                                                fontSize = 16.sp,
+                                                fontWeight = FontWeight.SemiBold
+                                            ),
+                                            color = DeskTextPrimary
+                                        )
+                                        Surface(
+                                            onClick = requestDismiss,
+                                            shape = CircleShape,
+                                            color = OledGlassControl,
+                                            border = BorderStroke(0.75.dp, OledGlassBorder),
+                                            modifier = Modifier
+                                                .size(30.dp)
+                                                .testTag("close_settings_btn")
+                                        ) {
+                                            Box(contentAlignment = Alignment.Center) {
+                                                Icon(
+                                                    Icons.Rounded.Close,
+                                                    contentDescription = stringResource(R.string.cd_close),
+                                                    tint = DeskTextSecondary,
+                                                    modifier = Modifier.size(16.dp)
+                                                )
+                                            }
+                                        }
+                                    }
+
+                                    Spacer(modifier = Modifier.height(10.dp))
+
+                                    moduleList(
+                                        Modifier
+                                            .fillMaxWidth()
+                                            .weight(1f)
+                                    )
+
+                                    Spacer(modifier = Modifier.height(10.dp))
+
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.End
+                                    ) {
+                                        Button(
+                                            onClick = {
+                                                onSaveConfig(currentEditedConfig(), false)
+                                                requestDismiss()
+                                            },
+                                            shape = CircleShape,
+                                            contentPadding = PaddingValues(horizontal = 18.dp, vertical = 0.dp),
+                                            colors = ButtonDefaults.buttonColors(
+                                                containerColor = OledActiveLime,
+                                                contentColor = OledOnActiveLime
+                                            ),
+                                            modifier = Modifier
+                                                .height(controlHeight)
+                                                .testTag("save_preferences_btn")
+                                        ) {
+                                            Text(
+                                                stringResource(R.string.bridge_save_preferences_btn),
+                                                fontWeight = FontWeight.SemiBold,
+                                                fontSize = 12.sp
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    } else {
+                        // Portrait single-column segmented layout
+                        Column(
+                            modifier = Modifier.padding(horizontal = 18.dp, vertical = 16.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                                ) {
+                                    Text(
+                                        text = stringResource(R.string.bridge_dialog_title),
+                                        style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.SemiBold),
+                                        color = DeskTextPrimary
+                                    )
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(6.dp)
+                                                .clip(CircleShape)
+                                                .background(statusDot)
+                                        )
+                                        Text(
+                                            text = bridgeState.connectionMessage,
+                                            style = MaterialTheme.typography.bodyMedium.copy(fontSize = 11.5.sp),
+                                            color = DeskTextSecondary,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Surface(
+                                    onClick = requestDismiss,
+                                    shape = CircleShape,
+                                    color = OledGlassControl,
+                                    border = BorderStroke(0.75.dp, OledGlassBorder),
+                                    modifier = Modifier
+                                        .size(32.dp)
+                                        .testTag("close_settings_btn")
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            Icons.Rounded.Close,
+                                            contentDescription = stringResource(R.string.cd_close),
+                                            tint = DeskTextSecondary,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    }
+                                }
+                            }
+
+                            Spacer(modifier = Modifier.height(12.dp))
+
+                            IosSegmentedControl(
+                                options = settingsTabLabels,
+                                selectedIndex = selectedTab,
+                                onSelect = { selectedTab = it },
+                                itemTestTags = listOf("settings_tab_0", "settings_tab_1", "settings_tab_2"),
+                                height = 34.dp
+                            )
+
+                            Spacer(modifier = Modifier.height(12.dp))
+
+                            moduleList(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .weight(1f)
+                            )
+
+                            Spacer(modifier = Modifier.height(12.dp))
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.End
+                            ) {
+                                Button(
+                                    onClick = {
+                                        onSaveConfig(currentEditedConfig(), false)
+                                        requestDismiss()
+                                    },
+                                    shape = CircleShape,
+                                    contentPadding = PaddingValues(horizontal = 18.dp, vertical = 0.dp),
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = OledActiveLime,
+                                        contentColor = OledOnActiveLime
+                                    ),
+                                    modifier = Modifier
+                                        .height(controlHeight)
+                                        .testTag("save_preferences_btn")
+                                ) {
+                                    Text(
+                                        stringResource(R.string.bridge_save_preferences_btn),
+                                        fontWeight = FontWeight.SemiBold,
+                                        fontSize = 12.sp
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
             }
-            }
-        }
         }
     }
 
@@ -676,7 +805,6 @@ fun BridgeSettingsDialog(
     }
 
     previewSplashStyle?.let { style ->
-        val isDark = IsDeskDarkTheme
         Dialog(
             onDismissRequest = { previewSplashStyle = null },
             properties = DialogProperties(
@@ -686,11 +814,9 @@ fun BridgeSettingsDialog(
         ) {
             EditorialSplashOverlay(
                 style = style,
-                isDarkTheme = isDark,
                 isPreview = true,
                 onFinished = { previewSplashStyle = null }
             )
         }
     }
 }
-

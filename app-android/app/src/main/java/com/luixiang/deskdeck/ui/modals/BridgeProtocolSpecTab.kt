@@ -38,7 +38,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import com.composables.icons.lucide.R as LucideR
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -87,27 +89,27 @@ internal fun BridgeProtocolSpecCard() {
 
         SettingsGroupedCard {
             InfoSummaryRow(
-                icon = Icons.Rounded.Hub,
+                drawableRes = LucideR.drawable.lucide_ic_layers,
                 label = stringResource(R.string.info_protocol_label),
                 value = "Bridge v1.2",
                 badge = true
             )
             HorizontalDivider(thickness = 0.6.dp, color = OledGlassBorder)
             InfoSummaryRow(
-                icon = Icons.Rounded.Tune,
+                drawableRes = LucideR.drawable.lucide_ic_hash,
                 label = stringResource(R.string.info_port_label),
                 value = "8765",
                 mono = true
             )
             HorizontalDivider(thickness = 0.6.dp, color = OledGlassBorder)
             InfoSummaryRow(
-                icon = Icons.Rounded.Lan,
+                drawableRes = LucideR.drawable.lucide_ic_cable,
                 label = stringResource(R.string.info_transports_label),
                 value = stringResource(R.string.info_transports_value)
             )
             HorizontalDivider(thickness = 0.6.dp, color = OledGlassBorder)
             InfoSummaryRow(
-                icon = Icons.Rounded.Lock,
+                drawableRes = LucideR.drawable.lucide_ic_shield_check,
                 label = stringResource(R.string.info_security_label),
                 value = stringResource(R.string.info_security_value),
                 accentTint = AccentGreen
@@ -204,32 +206,32 @@ internal fun BridgeProtocolSpecCard() {
 
 @Composable
 private fun InfoSummaryRow(
-    icon: ImageVector,
+    drawableRes: Int,
     label: String,
     value: String,
     mono: Boolean = false,
     badge: Boolean = false,
-    accentTint: androidx.compose.ui.graphics.Color = OledActiveLimeInk
+    accentTint: androidx.compose.ui.graphics.Color = DeskTextPrimary
 ) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .padding(vertical = 2.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp)
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         Box(
             modifier = Modifier
-                .size(28.dp)
+                .size(32.dp)
                 .clip(CircleShape)
-                .background(accentTint.copy(alpha = 0.13f)),
+                .background(DeskSurfaceElevated),
             contentAlignment = Alignment.Center
         ) {
             Icon(
-                imageVector = icon,
+                painter = painterResource(drawableRes),
                 contentDescription = null,
                 tint = accentTint,
-                modifier = Modifier.size(15.dp)
+                modifier = Modifier.size(16.dp)
             )
         }
         Column(
@@ -244,7 +246,7 @@ private fun InfoSummaryRow(
             if (badge) {
                 Surface(
                     shape = CircleShape,
-                    color = accentTint.copy(alpha = 0.14f)
+                    color = DeskSurfaceElevated
                 ) {
                     Text(
                         text = value,
@@ -253,7 +255,7 @@ private fun InfoSummaryRow(
                             fontSize = 11.sp,
                             fontWeight = FontWeight.SemiBold
                         ),
-                        color = accentTint,
+                        color = DeskTextPrimary,
                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
                     )
                 }

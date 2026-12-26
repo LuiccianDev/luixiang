@@ -83,12 +83,11 @@ class AmbientShaderAndStateSliceTest {
 
         composeRule.mainClock.autoAdvance = false
         composeRule.setContent {
-            DeskDeckTheme(darkTheme = true) {
+            DeskDeckTheme {
                 Box(
                     modifier = Modifier
                         .size(width = 360.dp, height = 640.dp)
                         .livingAmbientDuotoneBackground(
-                            isDark = true,
                             motionEnabled = true,
                             isPaused = isPaused,
                             onFrameEmitted = { t ->
@@ -154,7 +153,7 @@ class AmbientShaderAndStateSliceTest {
 
         composeRule.mainClock.autoAdvance = false
         composeRule.setContent {
-            DeskDeckTheme(darkTheme = true) {
+            DeskDeckTheme {
                 DeskDeckApp(
                     viewModel = deskVm,
                     hostTelemetryViewModel = telemetryVm
@@ -182,7 +181,7 @@ class AmbientShaderAndStateSliceTest {
         val telemetryLeafRecompositions = AtomicInteger(0)
 
         composeRule.setContent {
-            DeskDeckTheme(darkTheme = true) {
+            DeskDeckTheme {
                 CompositionLocalProvider(LocalDeskSpacing provides deskSpacingForHeight(820.dp)) {
                     Box(modifier = Modifier.size(width = 412.dp, height = 820.dp)) {
                         SideEffect { containerRecompositions.incrementAndGet() }
@@ -257,7 +256,7 @@ class AmbientShaderAndStateSliceTest {
         val shellRecompositions = AtomicInteger(0)
 
         composeRule.setContent {
-            DeskDeckTheme(darkTheme = true) {
+            DeskDeckTheme {
                 CompositionLocalProvider(LocalDeskSpacing provides deskSpacingForHeight(820.dp)) {
                     Box(modifier = Modifier.size(width = 880.dp, height = 520.dp)) {
                         SideEffect { shellRecompositions.incrementAndGet() }
@@ -272,7 +271,7 @@ class AmbientShaderAndStateSliceTest {
         composeRule.waitForIdle()
         val initialShellCount = shellRecompositions.get()
         composeRule.onNode(hasTestTag("cpu_realtime_chart")).assertIsDisplayed()
-        composeRule.onNodeWithText("32%").assertIsDisplayed()
+        composeRule.onAllNodesWithText("32%").onFirst().assertIsDisplayed()
 
         // Publish a 1 Hz telemetry update changing CPU to 57%
         HostTelemetryRepository.publishSample(

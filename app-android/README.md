@@ -7,9 +7,9 @@
 [![Kotlin](https://img.shields.io/badge/Kotlin-2.4.21-7F52FF?style=flat-square&logo=kotlin&logoColor=white)](https://kotlinlang.org)
 [![Jetpack Compose](https://img.shields.io/badge/Jetpack%20Compose-Material%203-6D4CD4?style=flat-square&logo=jetpackcompose&logoColor=white)](https://developer.android.com/compose)
 [![Android SDK](https://img.shields.io/badge/Android-SDK%2024%E2%80%9336-1F7A68?style=flat-square&logo=android&logoColor=white)](https://developer.android.com)
-[![Protocol](https://img.shields.io/badge/Puente-Protocolo%20v1.2-6D4CD4?style=flat-square)](docs/BRIDGE_PROTOCOL.md)
+[![Protocol](https://img.shields.io/badge/Bridge-Protocol%20v1.2-6D4CD4?style=flat-square)](docs/BRIDGE_PROTOCOL.md)
 
-[Home](../README.md) &middot; [Pages](#synchronized-pages) &middot; [Architecture](#architecture) &middot; [Transports](#transports-and-windows-pairing) &middot; [Security](#android-security) &middot; [Build](#build-and-tests) &middot; [Documentation](#documentation)
+[Home](../README.md) &middot; [Preview](#interface-preview) &middot; [Pages](#synchronized-pages) &middot; [Architecture](#architecture) &middot; [Transports](#transports-and-windows-pairing) &middot; [Security](#android-security) &middot; [Build](#build-and-tests) &middot; [Documentation](#documentation)
 
 </div>
 
@@ -18,6 +18,59 @@
 **Luixiang Android** (DeskDeck) is the Android companion app for the [**Luixiang**](../README.md) project, built with **Kotlin `2.4.21`**, **AGP `9.1.1`**, **Jetpack Compose (Material 3)**, and **Ktor `3.1.2`**, under package ID `com.luixiang.deskdeck`.
 
 When no PC is connected, it runs in local standby mode (clock, local notes, timers, and stopwatch with zero idle wakeups); once paired with Windows (`../rust-windows/`), it synchronizes live 1 s telemetry, WASAPI audio, lyrics, Notch controls, and AI agent approvals over the **v1.2** protocol.
+
+---
+
+## Interface Preview
+
+<table>
+  <tr>
+    <td align="center" width="25%">
+      <img src="../docs/assets/screenshots/android-home-portrait.png" alt="DeskDeck Home portrait" width="100%" /><br />
+      <sub><strong>Home</strong> &middot; Clock, media, and health</sub>
+    </td>
+    <td align="center" width="25%">
+      <img src="../docs/assets/screenshots/android-music-portrait.png" alt="DeskDeck Music Focus portrait" width="100%" /><br />
+      <sub><strong>Music Focus</strong> &middot; Waveform and output</sub>
+    </td>
+    <td align="center" width="25%">
+      <img src="../docs/assets/screenshots/android-deck-portrait.png" alt="DeskDeck Control Deck portrait" width="100%" /><br />
+      <sub><strong>Control Deck</strong> &middot; Macros and launchers</sub>
+    </td>
+    <td align="center" width="25%">
+      <img src="../docs/assets/screenshots/android-notch-portrait.png" alt="DeskDeck Notch Controls portrait" width="100%" /><br />
+      <sub><strong>Notch &amp; Shelf</strong> &middot; Remote views</sub>
+    </td>
+  </tr>
+</table>
+
+<details>
+<summary><strong>Landscape Rail Views &amp; Modular Settings</strong></summary>
+
+<table>
+  <tr>
+    <td align="center" width="50%">
+      <img src="../docs/assets/screenshots/android-home-landscape.png" alt="DeskDeck Home landscape" width="100%" /><br />
+      <sub><strong>Landscape Home</strong> &middot; Vertical rail, player, and synced lyrics</sub>
+    </td>
+    <td align="center" width="50%">
+      <img src="../docs/assets/screenshots/android-music-landscape.png" alt="DeskDeck Music Focus landscape" width="100%" /><br />
+      <sub><strong>Landscape Music</strong> &middot; Wide waveform and output controls</sub>
+    </td>
+  </tr>
+  <tr>
+    <td align="center" width="50%">
+      <img src="../docs/assets/screenshots/android-notch-landscape.png" alt="DeskDeck Notch Controls landscape" width="100%" /><br />
+      <sub><strong>Landscape Notch &amp; Shelf</strong> &middot; Quick actions and clipboard paste</sub>
+    </td>
+    <td align="center" width="50%">
+      <img src="../docs/assets/screenshots/android-settings-workspace.png" alt="DeskDeck Settings Workspace" width="100%" /><br />
+      <sub><strong>Settings &rsaquo; Workspace</strong> &middot; Custom Deck profiles and alerts</sub>
+    </td>
+  </tr>
+</table>
+
+</details>
 
 ---
 
@@ -30,14 +83,14 @@ When no PC is connected, it runs in local standby mode (clock, local notes, time
 | 1 | `HOME` | **Desk Overview** | Digital clock, compact media player, and quick hardware health summary. |
 | 2 | `MUSIC` | **Now Playing** | Album art, playback controls, output device picker, and live synced lyrics (`media_lyrics`). |
 | 3 | `TELEMETRY_DASHBOARD` | **Live Charts** | 60 fps **240°** arc gauges (CPU, RAM, GPU) with >85 % threshold ticks, history charts, and alerts (`system_stats`). |
-| 4 | `DECK_GAUGES` | **Control Deck** | Macro profiles (*Work*, *Gaming*, *Streaming*) and correlated `ack` receipts (`action`). |
+| 4 | `DECK_GAUGES` | **Control Deck** | Configurable macro profiles (*Work*, *Gaming*, and custom profiles created in *Settings &rsaquo; Workspace*), app launchers (*Warp*, *Antigravity*, *WhatsApp*, *VS Code*, and more), and correlated `ack` receipts (`action`). |
 | 5 | `PC_CONTROLS` | **PC Controls & Audio** | Per-app WASAPI mixer, mic level/mute (`audio_mixer`), brightness, and power actions. |
 | 6 | `AGENTS_NOTCH` | **Agents** | Live cards to approve/deny MCP tools and the active sessions list (`agents_mirror`). |
 | 7 | `NOTCH_CONTROLS` | **Notch & Shelf** | Quick Notch actions (`notch_controls`) and direct send / **Share (`ACTION_SEND`)** → Shelf. |
 | 8 | `STAY_AWAKE` | **Stay Awake** | Synchronized Keep-Awake dial and Pomodoro timer (`stay_awake_pomodoro`). |
 | 9 | `NOTES` | **Notes** | Pinned quick notes synchronized bidirectionally with SQLite on Windows (`notes_sync`). |
 
-It includes a dual theme (**Ivory Light** and **OLED Obsidian**) with an AGSL ambient backdrop and live language switching (**System / English / Spanish**) without recreating `MainActivity`.
+Built with the **Porcelain Light** design system, featuring a 6-icon floating dock in portrait mode (sliding active pill), a left vertical rail in landscape mode, 3-module Settings (*Connection*, *Workspace*, *Preferences*), and live language switching (**System / English / Spanish**) without recreating `MainActivity`.
 
 ---
 
@@ -84,13 +137,14 @@ Automatically negotiates **7 v1.2 capabilities** during `hello` / `hello_ack` ac
 **Requirements:** JDK 11+ (tested with JDK 21), Android SDK 36 (`minSdk 24`, `targetSdk 36`, `compileSdk 36.1`), and Gradle Wrapper `9.3.1`.
 
 ```powershell
-# Desde la raíz del proyecto (auto-detecta ANDROID_HOME y adb)
-npm run android:test          # Pruebas unitarias y Robolectric en JVM (sin emulador)
-npm run android:build         # Compila APK debug (requiere debug.keystore local o Android Studio)
-npm run android:reinstall     # Reinstala limpio (recomendado tras cambio de firma o applicationId)
-npm run android:adb-reverse   # Crea túnel USB adb reverse tcp:8765 tcp:8765
+# From the repository root (auto-detects ANDROID_HOME and adb)
+npm run android:test                   # JVM unit and Robolectric tests (no emulator required)
+npm run android:build                  # Build debug APK (requires local debug.keystore or Android Studio)
+npm run android:install-local-release  # Build and install R8-optimized localRelease APK
+npm run android:reinstall              # Clean reinstall (recommended after signing or applicationId changes)
+npm run android:adb-reverse            # Create USB tunnel: adb reverse tcp:8765 tcp:8765
 
-# Directamente dentro de app-android/
+# Directly inside app-android/
 .\gradlew.bat :app:testDebugUnitTest   # Windows PowerShell / CMD
 ./gradlew :app:testDebugUnitTest       # POSIX / macOS / Linux
 ```

@@ -82,7 +82,7 @@ class NetworkTelemetryGraphWidgetTest {
         )
 
         composeRule.setContent {
-            DeskDeckTheme(darkTheme = true) {
+            DeskDeckTheme {
                 Box(modifier = Modifier.size(width = 412.dp, height = 220.dp)) {
                     NetworkTelemetryGraphCard(
                         telemetry = telemetry,
@@ -142,7 +142,7 @@ class NetworkTelemetryGraphWidgetTest {
         )
 
         composeRule.setContent {
-            DeskDeckTheme(darkTheme = false) {
+            DeskDeckTheme {
                 Box(modifier = Modifier.size(width = 412.dp, height = 900.dp)) {
                     DashboardScreenContent(
                         hostState = HostTelemetryUiState(telemetry = telemetry),
@@ -153,6 +153,11 @@ class NetworkTelemetryGraphWidgetTest {
                 }
             }
         }
+        composeRule.waitForIdle()
+
+        composeRule.onNode(hasTestTag("dashboard_metric_NET"))
+            .performScrollTo()
+            .performClick()
         composeRule.waitForIdle()
 
         composeRule.onNode(hasTestTag("network_realtime_chart"))

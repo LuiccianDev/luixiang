@@ -7,31 +7,19 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.AutoAwesome
-import androidx.compose.material.icons.rounded.BrightnessAuto
-import androidx.compose.material.icons.rounded.DarkMode
-import androidx.compose.material.icons.rounded.Language
-import androidx.compose.material.icons.rounded.LightMode
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
-import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
@@ -45,6 +33,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -53,29 +42,27 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.composables.icons.lucide.R as LucideR
 import com.luixiang.deskdeck.R
 import com.luixiang.deskdeck.data.model.AppLanguage
 import com.luixiang.deskdeck.data.model.AppSplashStyle
-import com.luixiang.deskdeck.data.model.AppThemeMode
 import com.luixiang.deskdeck.ui.components.DeskCardElevation
+import com.luixiang.deskdeck.ui.components.IosSegmentedControl
+import com.luixiang.deskdeck.ui.components.IosSlider
+import com.luixiang.deskdeck.ui.components.IosToggleSwitch
 import com.luixiang.deskdeck.ui.components.deskGlassSurface
 import com.luixiang.deskdeck.ui.labelRes
 import com.luixiang.deskdeck.ui.theme.AccentCyan
-import com.luixiang.deskdeck.ui.theme.DeskBorder
 import com.luixiang.deskdeck.ui.theme.DeskSurfaceElevated
 import com.luixiang.deskdeck.ui.theme.DeskTextMuted
 import com.luixiang.deskdeck.ui.theme.DeskTextPrimary
 import com.luixiang.deskdeck.ui.theme.DeskTextSecondary
-import com.luixiang.deskdeck.ui.theme.IsDeskDarkTheme
 import com.luixiang.deskdeck.ui.theme.JetBrainsMono
-import com.luixiang.deskdeck.ui.theme.OledActiveLime
 import com.luixiang.deskdeck.ui.theme.OledActiveLimeInk
 import com.luixiang.deskdeck.ui.theme.OledGlassBorder
-import com.luixiang.deskdeck.ui.theme.OledOnActiveLime
 
 /**
- * Clean grouped card surface used across Settings tabs so related rows sit together
- * with subtle hairline dividers in both Editorial Ivory (Light) and OLED Obsidian (Dark).
+ * Clean grouped Porcelain Light card surface used across Settings modules.
  */
 @Composable
 internal fun SettingsGroupedCard(
@@ -87,7 +74,7 @@ internal fun SettingsGroupedCard(
             .fillMaxWidth()
             .deskGlassSurface(
                 shape = RoundedCornerShape(18.dp),
-                elevation = DeskCardElevation.HERO
+                elevation = DeskCardElevation.STANDARD
             )
     ) {
         Column(
@@ -170,115 +157,62 @@ internal fun DeskTextField(
     )
 }
 
+/**
+ * Light-Only Preferences card (language, startup cover, ambient glow, bottom bar/rail controls).
+ * Dark Mode switcher is permanently removed.
+ */
 @Composable
-internal fun ThemeAppearanceSection(
-    themeMode: AppThemeMode,
+internal fun PreferencesAppearanceSection(
     splashStyle: AppSplashStyle,
     language: AppLanguage,
     ambientMotionEnabled: Boolean,
     showBottomQuickControls: Boolean,
-    onSetThemeMode: (AppThemeMode) -> Unit,
     onSetSplashStyle: (AppSplashStyle) -> Unit,
     onPreviewSplashStyle: (AppSplashStyle) -> Unit,
     onSetAppLanguage: (AppLanguage) -> Unit,
     onSetAmbientMotionEnabled: (Boolean) -> Unit,
     onSetShowBottomQuickControls: (Boolean) -> Unit
 ) {
-    val isDark = IsDeskDarkTheme
-    val subtitleText = when (themeMode) {
-        AppThemeMode.SYSTEM -> stringResource(R.string.theme_subtitle_system)
-        AppThemeMode.LIGHT -> stringResource(R.string.theme_subtitle_light)
-        AppThemeMode.DARK -> stringResource(R.string.theme_subtitle_dark)
-    }
-
     SettingsGroupedCard(modifier = Modifier.testTag("settings_appearance_section")) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(32.dp)
-                    .clip(CircleShape)
-                    .background(OledActiveLimeInk.copy(alpha = 0.14f)),
-                contentAlignment = Alignment.Center
+        Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(7.dp)
             ) {
                 Icon(
-                    imageVector = if (isDark) Icons.Rounded.DarkMode else Icons.Rounded.LightMode,
+                    painter = painterResource(LucideR.drawable.lucide_ic_languages),
                     contentDescription = null,
-                    tint = OledActiveLimeInk,
-                    modifier = Modifier.size(16.dp)
+                    tint = DeskTextSecondary,
+                    modifier = Modifier.size(15.dp)
                 )
-            }
-            Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
                 Text(
-                    text = if (isDark) stringResource(R.string.theme_obsidian_title) else stringResource(R.string.theme_ivory_title),
+                    text = stringResource(R.string.language_mode_label),
                     style = MaterialTheme.typography.bodyMedium.copy(
-                        fontSize = 13.5.sp,
-                        fontWeight = FontWeight.SemiBold
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Medium
                     ),
                     color = DeskTextPrimary
                 )
-                Text(
-                    text = subtitleText,
-                    style = MaterialTheme.typography.bodyMedium.copy(fontSize = 11.sp),
-                    color = DeskTextSecondary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
             }
-        }
-
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(CircleShape)
-                .background(DeskSurfaceElevated)
-                .padding(3.dp)
-                .testTag("settings_theme_switcher"),
-            horizontalArrangement = Arrangement.spacedBy(3.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            AppThemeMode.entries.forEach { mode ->
-                val selected = themeMode == mode
-                val modeIcon = when (mode) {
-                    AppThemeMode.SYSTEM -> Icons.Rounded.BrightnessAuto
-                    AppThemeMode.LIGHT -> Icons.Rounded.LightMode
-                    AppThemeMode.DARK -> Icons.Rounded.DarkMode
-                }
-                Row(
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(31.dp)
-                        .clip(CircleShape)
-                        .background(if (selected) OledActiveLime else Color.Transparent)
-                        .clickable { onSetThemeMode(mode) }
-                        .padding(horizontal = 6.dp)
-                        .testTag("theme_mode_${mode.name}"),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.Center
-                ) {
-                    Icon(
-                        imageVector = modeIcon,
-                        contentDescription = null,
-                        tint = if (selected) OledOnActiveLime else DeskTextSecondary,
-                        modifier = Modifier.size(13.5.dp)
-                    )
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text(
-                        text = stringResource(mode.labelRes()),
-                        style = MaterialTheme.typography.labelMedium.copy(
-                            fontSize = 11.sp,
-                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
-                        ),
-                        color = if (selected) OledOnActiveLime else DeskTextSecondary,
-                        maxLines = 1
-                    )
+            val langs = AppLanguage.entries
+            val langLabels = langs.map { lang ->
+                when (lang) {
+                    AppLanguage.SYSTEM -> stringResource(R.string.language_system)
+                    AppLanguage.ENGLISH -> stringResource(R.string.language_english)
+                    AppLanguage.SPANISH -> stringResource(R.string.language_spanish)
                 }
             }
+            IosSegmentedControl(
+                options = langLabels,
+                selectedIndex = langs.indexOf(language).coerceAtLeast(0),
+                onSelect = { idx -> onSetAppLanguage(langs[idx]) },
+                itemTestTags = langs.map { "language_mode_${it.name}" },
+                height = 32.dp,
+                modifier = Modifier.testTag("settings_language_switcher")
+            )
         }
 
-        HorizontalDivider(thickness = 0.6.dp, color = OledGlassBorder)
+        HorizontalDivider(thickness = 0.75.dp, color = OledGlassBorder)
 
         Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
             Row(
@@ -292,9 +226,9 @@ internal fun ThemeAppearanceSection(
                     modifier = Modifier.weight(1f)
                 ) {
                     Icon(
-                        imageVector = Icons.Rounded.AutoAwesome,
+                        painter = painterResource(LucideR.drawable.lucide_ic_sparkles),
                         contentDescription = null,
-                        tint = OledActiveLimeInk,
+                        tint = DeskTextSecondary,
                         modifier = Modifier.size(15.dp)
                     )
                     Text(
@@ -311,68 +245,40 @@ internal fun ThemeAppearanceSection(
                         .clip(CircleShape)
                         .background(DeskSurfaceElevated)
                         .clickable { onPreviewSplashStyle(splashStyle) }
-                        .padding(horizontal = 10.dp, vertical = 4.dp)
+                        .padding(horizontal = 10.dp, vertical = 5.dp)
                         .testTag("splash_style_preview_btn"),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     Icon(
-                        imageVector = Icons.Rounded.Visibility,
+                        painter = painterResource(LucideR.drawable.lucide_ic_eye),
                         contentDescription = null,
-                        tint = OledActiveLimeInk,
-                        modifier = Modifier.size(12.5.dp)
+                        tint = DeskTextSecondary,
+                        modifier = Modifier.size(13.dp)
                     )
                     Text(
                         text = stringResource(R.string.splash_style_preview),
                         style = MaterialTheme.typography.labelSmall.copy(
                             fontSize = 11.sp,
-                            fontWeight = FontWeight.SemiBold
+                            fontWeight = FontWeight.Medium
                         ),
-                        color = OledActiveLimeInk,
+                        color = DeskTextPrimary,
                         maxLines = 1
                     )
                 }
             }
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(CircleShape)
-                    .background(DeskSurfaceElevated)
-                    .padding(3.dp)
-                    .testTag("settings_splash_style_switcher"),
-                horizontalArrangement = Arrangement.spacedBy(3.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                AppSplashStyle.entries.forEach { style ->
-                    val selected = splashStyle == style
-                    Row(
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(29.dp)
-                            .clip(CircleShape)
-                            .background(if (selected) OledActiveLime else Color.Transparent)
-                            .clickable { onSetSplashStyle(style) }
-                            .padding(horizontal = 4.dp)
-                            .testTag("splash_style_${style.name}"),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.Center
-                    ) {
-                        Text(
-                            text = stringResource(style.labelRes()),
-                            style = MaterialTheme.typography.labelMedium.copy(
-                                fontSize = 10.5.sp,
-                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
-                            ),
-                            color = if (selected) OledOnActiveLime else DeskTextSecondary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                }
-            }
+            val splashStyles = AppSplashStyle.entries
+            IosSegmentedControl(
+                options = splashStyles.map { stringResource(it.labelRes()) },
+                selectedIndex = splashStyles.indexOf(splashStyle).coerceAtLeast(0),
+                onSelect = { idx -> onSetSplashStyle(splashStyles[idx]) },
+                itemTestTags = splashStyles.map { "splash_style_${it.name}" },
+                height = 32.dp,
+                modifier = Modifier.testTag("settings_splash_style_switcher")
+            )
         }
 
-        HorizontalDivider(thickness = 0.6.dp, color = OledGlassBorder)
+        HorizontalDivider(thickness = 0.75.dp, color = OledGlassBorder)
         CompactSwitchRow(
             title = stringResource(R.string.ambient_motion_title),
             checked = ambientMotionEnabled,
@@ -380,77 +286,13 @@ internal fun ThemeAppearanceSection(
             switchTestTag = "settings_ambient_motion_switch"
         )
 
-        HorizontalDivider(thickness = 0.6.dp, color = OledGlassBorder)
+        HorizontalDivider(thickness = 0.75.dp, color = OledGlassBorder)
         CompactSwitchRow(
             title = stringResource(R.string.quick_controls_title),
             checked = showBottomQuickControls,
             onCheckedChange = onSetShowBottomQuickControls,
             switchTestTag = "settings_quick_controls_switch"
         )
-
-        HorizontalDivider(thickness = 0.6.dp, color = OledGlassBorder)
-        Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(7.dp)
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.Language,
-                    contentDescription = null,
-                    tint = OledActiveLimeInk,
-                    modifier = Modifier.size(15.dp)
-                )
-                Text(
-                    text = stringResource(R.string.language_mode_label),
-                    style = MaterialTheme.typography.bodyMedium.copy(
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.Medium
-                    ),
-                    color = DeskTextPrimary
-                )
-            }
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(CircleShape)
-                    .background(DeskSurfaceElevated)
-                    .padding(3.dp)
-                    .testTag("settings_language_switcher"),
-                horizontalArrangement = Arrangement.spacedBy(3.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                AppLanguage.entries.forEach { lang ->
-                    val selected = language == lang
-                    val label = when (lang) {
-                        AppLanguage.SYSTEM -> stringResource(R.string.language_system)
-                        AppLanguage.ENGLISH -> stringResource(R.string.language_english)
-                        AppLanguage.SPANISH -> stringResource(R.string.language_spanish)
-                    }
-                    Row(
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(29.dp)
-                            .clip(CircleShape)
-                            .background(if (selected) OledActiveLime else Color.Transparent)
-                            .clickable { onSetAppLanguage(lang) }
-                            .padding(horizontal = 6.dp)
-                            .testTag("language_mode_${lang.name}"),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.Center
-                    ) {
-                        Text(
-                            text = label,
-                            style = MaterialTheme.typography.labelMedium.copy(
-                                fontSize = 11.sp,
-                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
-                            ),
-                            color = if (selected) OledOnActiveLime else DeskTextSecondary,
-                            maxLines = 1
-                        )
-                    }
-                }
-            }
-        }
     }
 }
 
@@ -497,14 +339,9 @@ internal fun CompactSwitchRow(
                 )
             }
         }
-        Switch(
+        IosToggleSwitch(
             checked = checked,
             onCheckedChange = onCheckedChange,
-            colors = SwitchDefaults.colors(
-                checkedTrackColor = OledActiveLime,
-                checkedThumbColor = OledOnActiveLime,
-                uncheckedBorderColor = OledGlassBorder
-            ),
             modifier = if (switchTestTag != null) Modifier.testTag(switchTestTag) else Modifier
         )
     }
@@ -552,18 +389,14 @@ internal fun ThresholdSliderRow(
                 color = accentColor
             )
         }
-        Slider(
+        IosSlider(
             value = value.toFloat(),
             onValueChange = { onValueChange(it.toInt()) },
             valueRange = valueRange,
-            colors = SliderDefaults.colors(
-                thumbColor = accentColor,
-                activeTrackColor = accentColor,
-                inactiveTrackColor = DeskBorder
-            ),
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(26.dp)
+            activeColor = accentColor,
+            thumbSize = 18.dp,
+            trackHeight = 3.5.dp,
+            modifier = Modifier.fillMaxWidth()
         )
     }
 }

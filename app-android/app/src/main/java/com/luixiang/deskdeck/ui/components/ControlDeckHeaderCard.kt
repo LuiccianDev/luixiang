@@ -60,8 +60,11 @@ import com.luixiang.deskdeck.R
 import com.luixiang.deskdeck.data.bridge.BridgeCommandAck
 import com.luixiang.deskdeck.data.bridge.ReconnectState
 import com.luixiang.deskdeck.data.model.ConnectionStatus
+import com.luixiang.deskdeck.data.model.CustomDeckProfile
 import com.luixiang.deskdeck.data.model.MacroProfileId
 import com.luixiang.deskdeck.data.model.PowerProfilePreset
+import com.luixiang.deskdeck.ui.theme.OledActiveLimeInk
+import com.luixiang.deskdeck.ui.theme.OledActiveSoftTint
 import com.luixiang.deskdeck.ui.theme.AccentAmber
 import com.luixiang.deskdeck.ui.theme.AccentCoral
 import com.luixiang.deskdeck.ui.theme.AccentGreen
@@ -72,10 +75,12 @@ import com.luixiang.deskdeck.ui.theme.DeskTextPrimary
 import com.luixiang.deskdeck.ui.theme.DeskTextSecondary
 import com.luixiang.deskdeck.ui.theme.JetBrainsMono
 import com.luixiang.deskdeck.ui.theme.OledActiveLime
+import com.luixiang.deskdeck.ui.theme.OledCtaWhite
 import com.luixiang.deskdeck.ui.theme.OledGlassBorder
 import com.luixiang.deskdeck.ui.theme.OledGlassControl
 import com.luixiang.deskdeck.ui.theme.OledGlassSurface
 import com.luixiang.deskdeck.ui.theme.OledOnActiveLime
+import com.luixiang.deskdeck.ui.theme.OledOnCtaWhite
 import com.luixiang.deskdeck.ui.theme.OledTelemetryPlatinum
 import java.util.Locale
 
@@ -294,170 +299,64 @@ internal fun ControlDeckStatusHeaderCard(
     }
 }
 
+/**
+ * Clean, minimal Control Deck header: title + compact active workspace/power pill + filter chips.
+ * Workspace & Power switchers live cleanly below the card grid in [ControlDeckWorkspacePowerCard].
+ */
 @Composable
-internal fun ControlDeckProfileAndFilterBar(
-    activeProfile: MacroProfileId,
+internal fun ControlDeckTopFilterBar(
+    activeProfileLabel: String,
     activePowerProfile: PowerProfilePreset,
     activeFilter: ControlCardCategory,
-    onSelectProfile: (MacroProfileId) -> Unit,
-    onSelectPowerProfile: (PowerProfilePreset) -> Unit,
     onSelectFilter: (ControlCardCategory) -> Unit
 ) {
     val space = DeskSpace
-    val haptic = LocalHapticFeedback.current
-    val profilePillHeight = if (space.isCompactHeight) 32.dp else 36.dp
-    val powerPillHeight = if (space.isCompactHeight) 30.dp else 34.dp
     val filterChipHeight = if (space.isCompactHeight) 28.dp else 32.dp
+    val powerLabel = when (activePowerProfile) {
+        PowerProfilePreset.GAMING -> stringResource(R.string.power_profile_gaming)
+        PowerProfilePreset.SILENT -> stringResource(R.string.power_profile_silent)
+        PowerProfilePreset.PERFORMANCE -> stringResource(R.string.power_profile_performance)
+    }
 
     Column(
         modifier = Modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(if (space.isCompactHeight) 6.dp else 8.dp)
+        verticalArrangement = Arrangement.spacedBy(if (space.isCompactHeight) 6.dp else 10.dp)
     ) {
-        // Sleek segmented profile pill switcher (single Soft Acid Lime active highlight)
-        DeskCard(
-            modifier = Modifier
-                .fillMaxWidth()
-                .testTag("macro_profile_switcher"),
-            cornerRadius = 20.dp,
-            elevation = DeskCardElevation.SUBTLE
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            Row(
+            Text(
+                text = stringResource(R.string.control_deck_title),
+                style = MaterialTheme.typography.titleLarge.copy(
+                    fontSize = if (space.isCompactHeight) 17.sp else 20.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    letterSpacing = (-0.3).sp
+                ),
+                color = DeskTextPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Box(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(3.dp),
-                horizontalArrangement = Arrangement.spacedBy(3.dp),
-                verticalAlignment = Alignment.CenterVertically
+                    .clip(CircleShape)
+                    .background(Color(0xFFEBEBF0))
+                    .padding(horizontal = 11.dp, vertical = 5.dp)
+                    .testTag("control_deck_active_profile_pill")
             ) {
-                MacroProfileId.entries
-                    .filter { it != MacroProfileId.STREAMING }
-                    .forEach { profile ->
-                    val selected = profile == activeProfile
-                    val icon = when (profile) {
-                        MacroProfileId.WORK -> Icons.Rounded.Work
-                        MacroProfileId.GAMING -> Icons.Rounded.SportsEsports
-                        MacroProfileId.STREAMING -> Icons.Rounded.Podcasts
-                    }
-                    Row(
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(profilePillHeight)
-                            .clip(CircleShape)
-                            .background(if (selected) OledActiveLime else Color.Transparent)
-                            .clickable { onSelectProfile(profile) }
-                            .padding(horizontal = 8.dp)
-                            .testTag("macro_profile_${profile.name}"),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.Center
-                    ) {
-                        Icon(
-                            imageVector = icon,
-                            contentDescription = null,
-                            tint = if (selected) OledOnActiveLime else DeskTextSecondary,
-                            modifier = Modifier.size(14.dp)
-                        )
-                        Spacer(modifier = Modifier.width(5.dp))
-                        Text(
-                            text = profile.label,
-                            style = MaterialTheme.typography.labelMedium.copy(
-                                fontSize = 11.5.sp,
-                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
-                            ),
-                            color = if (selected) OledOnActiveLime else DeskTextSecondary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                }
+                Text(
+                    text = "$activeProfileLabel · $powerLabel",
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Medium
+                    ),
+                    color = DeskTextPrimary,
+                    maxLines = 1
+                )
             }
         }
 
-        // One-tap Power Profile segmented preset strip (Gaming · Silent · Performance)
-        DeskCard(
-            modifier = Modifier
-                .fillMaxWidth()
-                .testTag("power_profile_selector"),
-            cornerRadius = 20.dp,
-            elevation = DeskCardElevation.SUBTLE
-        ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(3.dp),
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                PowerProfilePreset.entries.forEach { preset ->
-                    val isSelected = preset == activePowerProfile
-                    val semanticAccent = when (preset) {
-                        PowerProfilePreset.GAMING -> AccentCoral
-                        PowerProfilePreset.SILENT -> AccentTeal
-                        PowerProfilePreset.PERFORMANCE -> AccentAmber
-                    }
-                    val icon = when (preset) {
-                        PowerProfilePreset.GAMING -> Icons.Rounded.Bolt
-                        PowerProfilePreset.SILENT -> Icons.Rounded.NightsStay
-                        PowerProfilePreset.PERFORMANCE -> Icons.Rounded.Speed
-                    }
-                    val label = when (preset) {
-                        PowerProfilePreset.GAMING -> stringResource(R.string.power_profile_gaming)
-                        PowerProfilePreset.SILENT -> stringResource(R.string.power_profile_silent)
-                        PowerProfilePreset.PERFORMANCE -> stringResource(R.string.power_profile_performance)
-                    }
-                    val cdText = stringResource(R.string.cd_select_power_profile, label)
-                    val pillFill by animateColorAsState(
-                        targetValue = if (isSelected) semanticAccent.copy(alpha = 0.18f) else Color.Transparent,
-                        animationSpec = tween(durationMillis = 220),
-                        label = "power_profile_fill_${preset.name}"
-                    )
-                    val rimColor by animateColorAsState(
-                        targetValue = if (isSelected) semanticAccent.copy(alpha = 0.56f) else Color.Transparent,
-                        animationSpec = tween(durationMillis = 220),
-                        label = "power_profile_rim_${preset.name}"
-                    )
-
-                    Row(
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(powerPillHeight)
-                            .clip(CircleShape)
-                            .background(pillFill)
-                            .border(width = 0.9.dp, color = rimColor, shape = CircleShape)
-                            .semantics(mergeDescendants = true) {
-                                selected = isSelected
-                                contentDescription = cdText
-                            }
-                            .clickable {
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                onSelectPowerProfile(preset)
-                            }
-                            .padding(horizontal = 8.dp)
-                            .testTag("power_profile_${preset.name}"),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.Center
-                    ) {
-                        Icon(
-                            imageVector = icon,
-                            contentDescription = null,
-                            tint = if (isSelected) semanticAccent else DeskTextMuted,
-                            modifier = Modifier.size(13.5.dp)
-                        )
-                        Spacer(modifier = Modifier.width(5.dp))
-                        Text(
-                            text = label,
-                            style = MaterialTheme.typography.labelMedium.copy(
-                                fontSize = 11.sp,
-                                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium
-                            ),
-                            color = if (isSelected) DeskTextPrimary else DeskTextSecondary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                }
-            }
-        }
-
-        // Sleek Category Filter Chips
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -472,17 +371,19 @@ internal fun ControlDeckProfileAndFilterBar(
             )
             filters.forEach { (category, label) ->
                 val selected = category == activeFilter
+                val activeBg = OledCtaWhite
+                val activeFg = OledOnCtaWhite
                 Box(
                     modifier = Modifier
                         .height(filterChipHeight)
                         .clip(CircleShape)
-                        .background(if (selected) OledActiveLime else OledGlassSurface)
+                        .background(if (selected) activeBg else OledGlassSurface)
                         .then(
                             if (selected) Modifier
-                            else Modifier.border(0.75.dp, OledGlassBorder, CircleShape)
+                            else Modifier.border(1.dp, OledGlassBorder, CircleShape)
                         )
                         .clickable { onSelectFilter(category) }
-                        .padding(horizontal = 13.dp)
+                        .padding(horizontal = 14.dp)
                         .testTag("control_filter_${category.name}"),
                     contentAlignment = Alignment.Center
                 ) {
@@ -492,10 +393,183 @@ internal fun ControlDeckProfileAndFilterBar(
                             fontSize = 11.5.sp,
                             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
                         ),
-                        color = if (selected) OledOnActiveLime else DeskTextSecondary,
+                        color = if (selected) activeFg else DeskTextSecondary,
                         maxLines = 1
                     )
                 }
+            }
+        }
+    }
+}
+
+/**
+ * Calm grouped card tucked neatly below the Control Deck action grid, holding the
+ * Work/Gaming profile switcher and Gaming/Silent/Performance power profile pills.
+ */
+@Composable
+internal fun ControlDeckWorkspacePowerCard(
+    activeProfile: MacroProfileId,
+    activeCustomProfileId: String?,
+    customProfiles: List<CustomDeckProfile>,
+    activePowerProfile: PowerProfilePreset,
+    onSelectProfile: (MacroProfileId) -> Unit,
+    onSelectCustomProfile: (String) -> Unit,
+    onSelectPowerProfile: (PowerProfilePreset) -> Unit
+) {
+    val space = DeskSpace
+    val haptic = LocalHapticFeedback.current
+    val visibleProfiles = MacroProfileId.entries.filter { it != MacroProfileId.STREAMING }
+    val allLabels = buildList {
+        visibleProfiles.forEach { add(it.label) }
+        customProfiles.forEach { add(it.name) }
+    }
+    val allTags = buildList {
+        visibleProfiles.forEach { add("macro_profile_${it.name}") }
+        customProfiles.forEach { add("macro_profile_${it.id}") }
+    }
+    val selectedProfileIdx = if (activeCustomProfileId != null) {
+        val customIdx = customProfiles.indexOfFirst { it.id == activeCustomProfileId }
+        if (customIdx >= 0) visibleProfiles.size + customIdx else 0
+    } else {
+        visibleProfiles.indexOf(activeProfile).coerceAtLeast(0)
+    }
+    val selectByIndex: (Int) -> Unit = { idx ->
+        if (idx < visibleProfiles.size) {
+            onSelectProfile(visibleProfiles[idx])
+        } else {
+            customProfiles.getOrNull(idx - visibleProfiles.size)?.let { onSelectCustomProfile(it.id) }
+        }
+    }
+    val powerProfiles = PowerProfilePreset.entries
+    val selectedPowerIdx = powerProfiles.indexOf(activePowerProfile).coerceAtLeast(0)
+    val powerLabels = powerProfiles.map { preset ->
+        when (preset) {
+            PowerProfilePreset.GAMING -> stringResource(R.string.power_profile_gaming)
+            PowerProfilePreset.SILENT -> stringResource(R.string.power_profile_silent)
+            PowerProfilePreset.PERFORMANCE -> stringResource(R.string.power_profile_performance)
+        }
+    }
+    val powerCds = powerLabels.map { label -> stringResource(R.string.cd_select_power_profile, label) }
+
+    val profileSelector: @Composable (Modifier, androidx.compose.ui.unit.Dp) -> Unit = { selMod, h ->
+        if (allLabels.size <= 3) {
+            IosSegmentedControl(
+                options = allLabels,
+                selectedIndex = selectedProfileIdx,
+                onSelect = selectByIndex,
+                itemTestTags = allTags,
+                modifier = selMod.testTag("macro_profile_switcher"),
+                height = h
+            )
+        } else {
+            Row(
+                modifier = selMod
+                    .horizontalScroll(rememberScrollState())
+                    .testTag("macro_profile_switcher"),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                allLabels.forEachIndexed { idx, label ->
+                    val selected = idx == selectedProfileIdx
+                    Box(
+                        modifier = Modifier
+                            .height(h)
+                            .clip(CircleShape)
+                            .background(if (selected) OledActiveSoftTint else Color(0xFFEBEBF0))
+                            .border(
+                                width = 1.dp,
+                                color = if (selected) Color(0xFFF6C9DA) else OledGlassBorder,
+                                shape = CircleShape
+                            )
+                            .clickable { selectByIndex(idx) }
+                            .padding(horizontal = 13.dp)
+                            .testTag(allTags[idx]),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = label,
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontSize = 11.5.sp,
+                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
+                            ),
+                            color = if (selected) OledActiveLimeInk else DeskTextPrimary,
+                            maxLines = 1
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    IosGroupedCard(
+        modifier = Modifier.fillMaxWidth(),
+        cornerRadius = space.cardCornerRadius
+    ) {
+        if (space.isCompactHeight) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Text(
+                    text = stringResource(R.string.control_deck_workspace_power_title).uppercase(),
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        letterSpacing = 0.7.sp
+                    ),
+                    color = DeskTextMuted
+                )
+                profileSelector(Modifier.weight(0.9f), 32.dp)
+                IosSegmentedControl(
+                    options = powerLabels,
+                    selectedIndex = selectedPowerIdx,
+                    onSelect = { idx ->
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onSelectPowerProfile(powerProfiles[idx])
+                    },
+                    itemTestTags = powerProfiles.map { "power_profile_${it.name}" },
+                    itemContentDescriptions = powerCds,
+                    modifier = Modifier
+                        .weight(1.1f)
+                        .testTag("power_profile_selector"),
+                    height = 32.dp
+                )
+            }
+        } else {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(
+                    text = stringResource(R.string.control_deck_workspace_power_title).uppercase(),
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontSize = 10.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        letterSpacing = 0.8.sp
+                    ),
+                    color = DeskTextMuted,
+                    modifier = Modifier.padding(horizontal = 2.dp)
+                )
+
+                profileSelector(Modifier.fillMaxWidth(), 36.dp)
+
+                IosSegmentedControl(
+                    options = powerLabels,
+                    selectedIndex = selectedPowerIdx,
+                    onSelect = { idx ->
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onSelectPowerProfile(powerProfiles[idx])
+                    },
+                    itemTestTags = powerProfiles.map { "power_profile_${it.name}" },
+                    itemContentDescriptions = powerCds,
+                    modifier = Modifier.testTag("power_profile_selector"),
+                    height = 34.dp
+                )
             }
         }
     }

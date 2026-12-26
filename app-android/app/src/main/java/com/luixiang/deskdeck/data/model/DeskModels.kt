@@ -52,12 +52,6 @@ object BridgeCapabilities {
     )
 }
 
-enum class AppThemeMode(val label: String) {
-    SYSTEM("System"),
-    LIGHT("Light"),
-    DARK("Dark")
-}
-
 enum class AppSplashStyle {
     EDITORIAL_FULL_BLEED,
     GALLERY_FRAME,
@@ -76,6 +70,22 @@ enum class MacroProfileId(val label: String, val iconKey: String) {
     GAMING("Gaming", "bolt"),
     STREAMING("Streaming", "video")
 }
+
+enum class DeckProfilePreset(val wireValue: String) {
+    WORK("work"),
+    GAMING("gaming"),
+    CUSTOM("custom")
+}
+
+@Immutable
+@JsonClass(generateAdapter = true)
+data class CustomDeckProfile(
+    val id: String,
+    val name: String,
+    val preset: DeckProfilePreset = DeckProfilePreset.CUSTOM,
+    val iconKey: String = "spark",
+    val macros: List<MacroButton> = emptyList()
+)
 
 enum class PowerProfilePreset(val label: String, val wireValue: String) {
     GAMING("Gaming", "gaming"),
@@ -110,7 +120,6 @@ data class BridgeConfig(
     val landscapeLock: Boolean = false,
     val cityName: String = "Tallinn",
     val enabledPages: List<String> = DeskPageId.entries.map { it.name },
-    val themeMode: AppThemeMode = AppThemeMode.DARK,
     val splashStyle: AppSplashStyle = AppSplashStyle.EDITORIAL_FULL_BLEED,
     val language: AppLanguage = AppLanguage.SYSTEM,
     val ambientMotionEnabled: Boolean = true,
@@ -565,23 +574,50 @@ enum class NotchControlAction(val wireValue: String, val label: String) {
     OPEN_VIEW("open_view", "Open View"),
     COLLAPSE("collapse", "Collapse Notch"),
     TOGGLE_SHELL_STYLE("toggle_shell_style", "Toggle Shell Style"),
-    START_DICTATION("start_dictation", "Start Dictation")
+    START_DICTATION("start_dictation", "Start Dictation"),
+    TOGGLE_CLIPBOARD("toggle_clipboard", "Clipboard")
+}
+
+enum class NotchViewTarget(val wireId: String, val iconKey: String) {
+    HOME("home", "home"),
+    MUSIC("music", "music"),
+    ASK_AI("ai", "spark"),
+    CAMERA("camera", "camera"),
+    POMODORO("pomodoro", "timer"),
+    TODO("todo", "check"),
+    SHELF("shelf", "files"),
+    AUDIO("audio", "equalizer"),
+    TELEMETRY("telemetry", "cpu"),
+    WATER("water", "water")
 }
 
 object DefaultDeskData {
+    val coreAppLauncherMacros: List<MacroButton> = listOf(
+        MacroButton("m_warp", "Warp", "warp", MacroAccent.SLATE, MacroActionType.APP_LAUNCH, "warp"),
+        MacroButton("m_antigravity", "Antigravity", "antigravity", MacroAccent.VIOLET, MacroActionType.APP_LAUNCH, "antigravity"),
+        MacroButton("m_whatsapp", "WhatsApp", "whatsapp", MacroAccent.GREEN, MacroActionType.APP_LAUNCH, "whatsapp")
+    )
+
     val defaultMacros: List<MacroButton> = listOf(
         MacroButton("m1", "Terminal", "terminal", MacroAccent.SLATE, MacroActionType.APP_LAUNCH, "wt.exe"),
+        MacroButton("m_warp", "Warp", "warp", MacroAccent.SLATE, MacroActionType.APP_LAUNCH, "warp"),
+        MacroButton("m_antigravity", "Antigravity", "antigravity", MacroAccent.VIOLET, MacroActionType.APP_LAUNCH, "antigravity"),
         MacroButton("m2", "VS Code", "code", MacroAccent.BLUE, MacroActionType.APP_LAUNCH, "code"),
         MacroButton("m3", "Browser", "browser", MacroAccent.SKY, MacroActionType.APP_LAUNCH, "browser"),
         MacroButton("m4", "Files", "files", MacroAccent.AMBER, MacroActionType.APP_LAUNCH, "explorer"),
         MacroButton("m5", "Spotify", "spotify", MacroAccent.GREEN, MacroActionType.APP_LAUNCH, "spotify"),
         MacroButton("m6", "Discord", "discord", MacroAccent.VIOLET, MacroActionType.APP_LAUNCH, "discord"),
+        MacroButton("m_whatsapp", "WhatsApp", "whatsapp", MacroAccent.GREEN, MacroActionType.APP_LAUNCH, "whatsapp"),
         MacroButton("m7", "Snip", "snip", MacroAccent.TEAL, MacroActionType.HOTKEY, "WIN+SHIFT+S"),
         MacroButton("m8", "Task Manager", "task_mgr", MacroAccent.EMERALD, MacroActionType.HOTKEY, "CTRL+SHIFT+ESC"),
         MacroButton("m9", "Mute", "mute", MacroAccent.ORANGE, MacroActionType.MEDIA, "toggle_mute"),
         MacroButton("m10", "Screen Off", "screen_off", MacroAccent.INDIGO, MacroActionType.SYSTEM, "display_sleep"),
-        MacroButton("m11", "Lock", "lock", MacroAccent.CRIMSON, MacroActionType.SYSTEM, "lock_workstation"),
-        MacroButton("m12", "Settings", "settings", MacroAccent.CHARCOAL, MacroActionType.SYSTEM, "open_settings")
+        MacroButton("m11", "Lock", "lock", MacroAccent.CRIMSON, MacroActionType.SYSTEM, "lock_workstation")
+    )
+
+    val customProfileStarterMacros: List<MacroButton> = defaultMacros + listOf(
+        MacroButton("m_steam", "Steam", "bolt", MacroAccent.BLUE, MacroActionType.APP_LAUNCH, "steam"),
+        MacroButton("m_settings", "Settings", "settings", MacroAccent.CHARCOAL, MacroActionType.SYSTEM, "open_settings")
     )
 
     val gamingMacros: List<MacroButton> = listOf(

@@ -570,4 +570,57 @@
     <string name="music_focus_expand">Open full music view</string>
     <string name="music_focus_no_lyrics_title">No live lyrics available</string>
     <string name="music_focus_no_lyrics_subtitle">Synced lyrics will appear here when supported by the current track.</string>
+
+    <!-- Floating Bottom Dock & Control Deck -->
+    <string name="cd_dock_home">Home overview</string>
+    <string name="cd_dock_music">Now playing music</string>
+    <string name="cd_dock_charts">Live telemetry charts</string>
+    <string name="cd_dock_deck">Control deck</string>
+    <string name="cd_dock_settings">Open settings</string>
+    <string name="settings_tab_workspace">Workspace</string>
+    <string name="settings_tab_preferences">Preferences</string>
+    <string name="pages_sheet_title">Pages</string>
+    <string name="bridge_info_footer">Bridge v1.2 · Local</string>
+    <string name="control_deck_workspace_power_title">Workspace &amp; Power</string>
+
+    <!-- Custom Deck Profiles & Notch Controls -->
+    <string name="icon_label_warp">Warp</string>
+    <string name="icon_label_antigravity">Antigravity</string>
+    <string name="icon_label_whatsapp">WhatsApp</string>
+    <string name="icon_label_clipboard">Clipboard</string>
+    <string name="icon_label_water">Water</string>
+    <string name="deck_profiles_section_header">Deck profiles</string>
+    <string name="deck_profiles_section_subtitle">Choose profile type and visible actions</string>
+    <string name="deck_profiles_create_btn">New profile</string>
+    <string name="deck_profiles_create_title">Create Deck Profile</string>
+    <string name="deck_profiles_name_label">Profile name</string>
+    <string name="deck_profiles_type_label">Profile type</string>
+    <string name="deck_profiles_actions_label">Included actions</string>
+    <string name="deck_profiles_save_btn">Create profile</string>
+    <string name="deck_profiles_active_badge">ACTIVE</string>
+    <string name="deck_profiles_count_meta">%1$d keys</string>
+    <string name="deck_profiles_builtin_badge">Built-in</string>
+    <string name="deck_profile_preset_work">Work</string>
+    <string name="deck_profile_preset_gaming">Gaming</string>
+    <string name="deck_profile_preset_custom">Custom</string>
+    <string name="cd_delete_profile">Delete custom profile</string>
+    <string name="notch_quick_actions_title">Quick actions</string>
+    <string name="notch_views_section_title">Open view on Notch</string>
+    <string name="notch_action_open_view">Open View</string>
+    <string name="notch_action_collapse">Collapse</string>
+    <string name="notch_action_toggle_shell">Shell style</string>
+    <string name="notch_action_start_dictation">Dictation</string>
+    <string name="notch_action_toggle_clipboard">Clipboard</string>
+    <string name="notch_view_home">Home</string>
+    <string name="notch_view_music">Music</string>
+    <string name="notch_view_ai">Ask AI</string>
+    <string name="notch_view_camera">Camera</string>
+    <string name="notch_view_pomodoro">Pomodoro</string>
+    <string name="notch_view_todo">Todo</string>
+    <string name="notch_view_shelf">Shelf</string>
+    <string name="notch_view_audio">Audio</string>
+    <string name="notch_view_telemetry">Stats</string>
+    <string name="notch_view_water">Water</string>
+    <string name="shelf_paste_clipboard_btn">Paste clipboard</string>
+    <string name="shelf_clipboard_empty">Clipboard has no text</string>
 </resources>

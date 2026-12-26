@@ -39,7 +39,10 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import com.composables.icons.lucide.R as LucideR
+import com.luixiang.deskdeck.ui.theme.OledActiveSoftTint
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -47,6 +50,8 @@ import androidx.compose.ui.unit.sp
 import com.luixiang.deskdeck.R
 import com.luixiang.deskdeck.data.model.AppAudioChannel
 import com.luixiang.deskdeck.data.model.PcAudioMixerState
+import com.luixiang.deskdeck.ui.components.IosHairlineDivider
+import com.luixiang.deskdeck.ui.components.IosSlider
 import com.luixiang.deskdeck.ui.theme.AccentCoral
 import com.luixiang.deskdeck.ui.theme.AccentRedSoft
 import com.luixiang.deskdeck.ui.theme.DeskSpace
@@ -217,9 +222,12 @@ fun VolumeMixerCard(
             } else {
                 Column(
                     modifier = listModifier,
-                    verticalArrangement = Arrangement.spacedBy(space.itemGap)
+                    verticalArrangement = Arrangement.spacedBy(0.dp)
                 ) {
-                    mixer.channels.forEach { channel ->
+                    mixer.channels.forEachIndexed { idx, channel ->
+                        if (idx > 0) {
+                            IosHairlineDivider(startIndent = 48.dp)
+                        }
                         AppVolumeChannelRow(
                             channel = channel,
                             onVolumeChange = { onAppVolumeChange(channel.id, it) },
@@ -246,11 +254,9 @@ private fun MasterOutputMixerRow(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(18.dp))
-            .background(OledGlassControl)
-            .padding(horizontal = 16.dp, vertical = 12.dp)
+            .padding(horizontal = 2.dp, vertical = 6.dp)
             .testTag("volume_mixer_master_section"),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
+        verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -267,10 +273,13 @@ private fun MasterOutputMixerRow(
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
-                    imageVector = if (isMuted) Icons.AutoMirrored.Rounded.VolumeOff else Icons.Rounded.Speaker,
+                    painter = painterResource(
+                        if (isMuted) LucideR.drawable.lucide_ic_volume_x
+                        else LucideR.drawable.lucide_ic_speaker
+                    ),
                     contentDescription = stringResource(R.string.cd_volume_icon),
                     tint = accent,
-                    modifier = Modifier.size(22.dp)
+                    modifier = Modifier.size(19.dp)
                 )
             }
             Column(modifier = Modifier.weight(1f)) {
@@ -286,21 +295,17 @@ private fun MasterOutputMixerRow(
                 )
             }
         }
-        Slider(
+        IosSlider(
             value = if (isMuted) 0f else volumePercent.toFloat(),
             onValueChange = { onVolumeChange(it.roundToInt()) },
             valueRange = 0f..100f,
-            colors = SliderDefaults.colors(
-                thumbColor = accent,
-                activeTrackColor = accent,
-                inactiveTrackColor = OledGlassBorder
-            ),
+            activeColor = accent,
             modifier = Modifier
                 .fillMaxWidth()
-                .height(28.dp)
                 .testTag("pc_master_volume_slider")
         )
     }
+    IosHairlineDivider(startIndent = 60.dp)
 }
 
 @Composable
@@ -324,11 +329,9 @@ private fun MicrophoneMixerRow(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(18.dp))
-            .background(containerBg)
-            .padding(horizontal = 16.dp, vertical = 14.dp)
+            .padding(horizontal = 2.dp, vertical = 6.dp)
             .testTag("volume_mixer_mic_section"),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
+        verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -339,16 +342,19 @@ private fun MicrophoneMixerRow(
                 modifier = Modifier
                     .size(48.dp)
                     .clip(CircleShape)
-                    .background(micAccent.copy(alpha = 0.16f))
+                    .background(if (isMuted) AccentCoral.copy(alpha = 0.14f) else OledActiveSoftTint)
                     .clickable(onClick = onToggleMute)
                     .testTag("pc_mic_mute_btn"),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
-                    imageVector = if (isMuted) Icons.Rounded.MicOff else Icons.Rounded.Mic,
+                    painter = painterResource(
+                        if (isMuted) LucideR.drawable.lucide_ic_mic_off
+                        else LucideR.drawable.lucide_ic_mic
+                    ),
                     contentDescription = stringResource(R.string.cd_toggle_mic),
                     tint = micAccent,
-                    modifier = Modifier.size(22.dp)
+                    modifier = Modifier.size(19.dp)
                 )
             }
 
@@ -399,18 +405,13 @@ private fun MicrophoneMixerRow(
             }
         }
 
-        Slider(
+        IosSlider(
             value = if (isMuted) 0f else volumePercent.toFloat(),
             onValueChange = { onVolumeChange(it.roundToInt()) },
             valueRange = 0f..100f,
-            colors = SliderDefaults.colors(
-                thumbColor = micAccent,
-                activeTrackColor = micAccent,
-                inactiveTrackColor = OledGlassBorder
-            ),
+            activeColor = micAccent,
             modifier = Modifier
                 .fillMaxWidth()
-                .height(28.dp)
                 .testTag("pc_mic_slider")
         )
     }
@@ -432,30 +433,40 @@ private fun AppVolumeChannelRow(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
-            .background(DeskSurfaceElevated)
-            .padding(horizontal = 16.dp, vertical = 14.dp)
+            .padding(horizontal = 2.dp, vertical = 10.dp)
             .testTag("app_channel_row_${channel.id}"),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
+        verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
+            val lucideRes = androidx.compose.runtime.remember(channel.iconKey, channel.appName) {
+                lucideDrawableForKey(channel.iconKey, channel.appName)
+            }
             Box(
                 modifier = Modifier
                     .size(36.dp)
                     .clip(CircleShape)
-                    .background(effectiveTint.copy(alpha = 0.16f)),
+                    .background(OledGlassControl),
                 contentAlignment = Alignment.Center
             ) {
-                Icon(
-                    imageVector = iconForKey(channel.iconKey),
-                    contentDescription = null,
-                    tint = effectiveTint,
-                    modifier = Modifier.size(18.dp)
-                )
+                if (lucideRes != null) {
+                    Icon(
+                        painter = painterResource(lucideRes),
+                        contentDescription = null,
+                        tint = effectiveTint,
+                        modifier = Modifier.size(17.dp)
+                    )
+                } else {
+                    Icon(
+                        imageVector = iconForKey(channel.iconKey),
+                        contentDescription = null,
+                        tint = effectiveTint,
+                        modifier = Modifier.size(17.dp)
+                    )
+                }
             }
 
             Text(
@@ -495,30 +506,24 @@ private fun AppVolumeChannelRow(
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
-                    imageVector = if (isEffectivelySilent) {
-                        Icons.AutoMirrored.Rounded.VolumeOff
-                    } else {
-                        Icons.AutoMirrored.Rounded.VolumeUp
-                    },
+                    painter = painterResource(
+                        if (isEffectivelySilent) LucideR.drawable.lucide_ic_volume_x
+                        else LucideR.drawable.lucide_ic_volume_2
+                    ),
                     contentDescription = stringResource(R.string.cd_toggle_app_mute),
                     tint = if (channel.isMuted) AccentCoral else DeskTextSecondary,
-                    modifier = Modifier.size(20.dp)
+                    modifier = Modifier.size(18.dp)
                 )
             }
         }
 
-        Slider(
+        IosSlider(
             value = if (channel.isMuted) 0f else channel.volumePercent.toFloat(),
             onValueChange = { onVolumeChange(it.roundToInt()) },
             valueRange = 0f..100f,
-            colors = SliderDefaults.colors(
-                thumbColor = effectiveTint,
-                activeTrackColor = effectiveTint,
-                inactiveTrackColor = OledGlassBorder
-            ),
+            activeColor = effectiveTint,
             modifier = Modifier
                 .fillMaxWidth()
-                .height(28.dp)
                 .testTag("app_volume_${channel.id}")
         )
     }

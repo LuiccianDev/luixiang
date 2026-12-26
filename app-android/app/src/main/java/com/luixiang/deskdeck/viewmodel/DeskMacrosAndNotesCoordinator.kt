@@ -4,6 +4,8 @@ import com.luixiang.deskdeck.data.bridge.DeskDeckClient
 import com.luixiang.deskdeck.data.model.AgentPromptDecision
 import com.luixiang.deskdeck.data.model.AgentSession
 import com.luixiang.deskdeck.data.model.BridgeCapabilities
+import com.luixiang.deskdeck.data.model.CustomDeckProfile
+import com.luixiang.deskdeck.data.model.DeckProfilePreset
 import com.luixiang.deskdeck.data.model.DefaultDeskData
 import com.luixiang.deskdeck.data.model.DeskNote
 import com.luixiang.deskdeck.data.model.DeskTask
@@ -42,10 +44,92 @@ internal class DeskMacrosAndNotesCoordinator(
         val deck = uiState.value.macroProfiles[profileId]
             ?: DefaultDeskData.defaultMacrosByProfile[profileId]
             ?: DefaultDeskData.defaultMacros
-        uiState.update { it.copy(activeMacroProfile = profileId, macros = deck) }
+        uiState.update {
+            it.copy(
+                activeMacroProfile = profileId,
+                activeCustomProfileId = null,
+                macros = deck
+            )
+        }
         scope.launch {
+            prefsRepo.saveActiveCustomProfileId(null)
             prefsRepo.saveActiveMacroProfile(profileId)
             showFeedback("Switched to ${profileId.label} macro profile")
+        }
+    }
+
+    fun selectCustomDeckProfile(profileId: String) {
+        val profile = uiState.value.customDeckProfiles.firstOrNull { it.id == profileId } ?: return
+        uiState.update {
+            it.copy(
+                activeCustomProfileId = profile.id,
+                macros = profile.macros
+            )
+        }
+        scope.launch {
+            prefsRepo.saveActiveCustomProfileId(profile.id)
+            showFeedback("Switched to ${profile.name} profile")
+        }
+    }
+
+    fun createCustomDeckProfile(
+        name: String,
+        preset: DeckProfilePreset,
+        macros: List<MacroButton>
+    ) {
+        val cleanName = name.trim().ifEmpty { "Custom" }
+        val iconKey = when (preset) {
+            DeckProfilePreset.WORK -> "work"
+            DeckProfilePreset.GAMING -> "game"
+            DeckProfilePreset.CUSTOM -> "spark"
+        }
+        val profile = CustomDeckProfile(
+            id = "custom_${UUID.randomUUID().toString().take(8)}",
+            name = cleanName,
+            preset = preset,
+            iconKey = iconKey,
+            macros = macros
+        )
+        val updated = uiState.value.customDeckProfiles + profile
+        uiState.update {
+            it.copy(
+                customDeckProfiles = updated,
+                activeCustomProfileId = profile.id,
+                macros = profile.macros
+            )
+        }
+        scope.launch {
+            prefsRepo.saveCustomDeckProfiles(updated)
+            prefsRepo.saveActiveCustomProfileId(profile.id)
+            showFeedback("Created profile \"$cleanName\" (${macros.size} keys)")
+        }
+    }
+
+    fun deleteCustomDeckProfile(profileId: String) {
+        val existing = uiState.value.customDeckProfiles.firstOrNull { it.id == profileId } ?: return
+        val updated = uiState.value.customDeckProfiles.filterNot { it.id == profileId }
+        val deletingActive = uiState.value.activeCustomProfileId == profileId
+        val fallbackMacros = uiState.value.macroProfiles[MacroProfileId.WORK]
+            ?: DefaultDeskData.defaultMacros
+        uiState.update {
+            if (deletingActive) {
+                it.copy(
+                    customDeckProfiles = updated,
+                    activeCustomProfileId = null,
+                    activeMacroProfile = MacroProfileId.WORK,
+                    macros = fallbackMacros
+                )
+            } else {
+                it.copy(customDeckProfiles = updated)
+            }
+        }
+        scope.launch {
+            prefsRepo.saveCustomDeckProfiles(updated)
+            if (deletingActive) {
+                prefsRepo.saveActiveCustomProfileId(null)
+                prefsRepo.saveActiveMacroProfile(MacroProfileId.WORK)
+            }
+            showFeedback("Deleted profile \"${existing.name}\"")
         }
     }
 
@@ -90,6 +174,25 @@ internal class DeskMacrosAndNotesCoordinator(
 
     fun saveMacro(macro: MacroButton) {
         scope.launch {
+            val customId = uiState.value.activeCustomProfileId
+            val customTarget = customId?.let { id ->
+                uiState.value.customDeckProfiles.firstOrNull { it.id == id }
+            }
+            if (customTarget != null) {
+                val exists = customTarget.macros.any { it.id == macro.id }
+                val updatedDeck = if (exists) {
+                    customTarget.macros.map { if (it.id == macro.id) macro else it }
+                } else {
+                    customTarget.macros + macro
+                }
+                val updatedCustom = uiState.value.customDeckProfiles.map {
+                    if (it.id == customTarget.id) it.copy(macros = updatedDeck) else it
+                }
+                uiState.update { it.copy(customDeckProfiles = updatedCustom, macros = updatedDeck) }
+                prefsRepo.saveCustomDeckProfiles(updatedCustom)
+                showFeedback("Saved \"${macro.label}\" in ${customTarget.name} profile")
+                return@launch
+            }
             val profile = uiState.value.activeMacroProfile
             val current = uiState.value.macros
             val exists = current.any { it.id == macro.id }
@@ -109,6 +212,20 @@ internal class DeskMacrosAndNotesCoordinator(
 
     fun deleteMacro(macroId: String) {
         scope.launch {
+            val customId = uiState.value.activeCustomProfileId
+            val customTarget = customId?.let { id ->
+                uiState.value.customDeckProfiles.firstOrNull { it.id == id }
+            }
+            if (customTarget != null) {
+                val updatedDeck = customTarget.macros.filterNot { it.id == macroId }
+                val updatedCustom = uiState.value.customDeckProfiles.map {
+                    if (it.id == customTarget.id) it.copy(macros = updatedDeck) else it
+                }
+                uiState.update { it.copy(customDeckProfiles = updatedCustom, macros = updatedDeck) }
+                prefsRepo.saveCustomDeckProfiles(updatedCustom)
+                showFeedback("Removed macro from ${customTarget.name} profile")
+                return@launch
+            }
             val profile = uiState.value.activeMacroProfile
             val updatedDeck = uiState.value.macros.filterNot { it.id == macroId }
             val updatedProfiles = uiState.value.macroProfiles.toMutableMap().apply {
@@ -122,6 +239,24 @@ internal class DeskMacrosAndNotesCoordinator(
 
     fun resetDefaultMacros() {
         scope.launch {
+            val customId = uiState.value.activeCustomProfileId
+            val customTarget = customId?.let { id ->
+                uiState.value.customDeckProfiles.firstOrNull { it.id == id }
+            }
+            if (customTarget != null) {
+                val defaults = when (customTarget.preset) {
+                    DeckProfilePreset.WORK -> DefaultDeskData.defaultMacros
+                    DeckProfilePreset.GAMING -> DefaultDeskData.gamingMacros
+                    DeckProfilePreset.CUSTOM -> DefaultDeskData.coreAppLauncherMacros
+                }
+                val updatedCustom = uiState.value.customDeckProfiles.map {
+                    if (it.id == customTarget.id) it.copy(macros = defaults) else it
+                }
+                uiState.update { it.copy(customDeckProfiles = updatedCustom, macros = defaults) }
+                prefsRepo.saveCustomDeckProfiles(updatedCustom)
+                showFeedback("Restored ${customTarget.name} deck")
+                return@launch
+            }
             val profile = uiState.value.activeMacroProfile
             val defaults = DefaultDeskData.defaultMacrosByProfile[profile] ?: DefaultDeskData.defaultMacros
             val updatedProfiles = uiState.value.macroProfiles.toMutableMap().apply {
@@ -129,7 +264,7 @@ internal class DeskMacrosAndNotesCoordinator(
             }
             uiState.update { it.copy(macroProfiles = updatedProfiles, macros = defaults) }
             prefsRepo.saveMacroProfiles(updatedProfiles)
-            showFeedback("Restored default ${profile.label} 12-key deck")
+            showFeedback("Restored default ${profile.label} deck")
         }
     }
 

@@ -18,7 +18,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.PhoneAndroid
-import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -45,17 +44,11 @@ import com.luixiang.deskdeck.data.model.ConnectionStatus
 import com.luixiang.deskdeck.data.model.DeviceBatteryInfo
 import com.luixiang.deskdeck.ui.theme.AccentAmber
 import com.luixiang.deskdeck.ui.theme.AccentCoral
-import com.luixiang.deskdeck.ui.theme.AccentRedSoft
-import com.luixiang.deskdeck.ui.theme.DeskActionPillBorder
-import com.luixiang.deskdeck.ui.theme.DeskActionPillContent
-import com.luixiang.deskdeck.ui.theme.DeskActionPillFill
+import com.luixiang.deskdeck.ui.theme.AccentGreen
 import com.luixiang.deskdeck.ui.theme.DeskSpace
 import com.luixiang.deskdeck.ui.theme.DeskTextMuted
-import com.luixiang.deskdeck.ui.theme.LightDeskTextPrimary
-import com.luixiang.deskdeck.ui.theme.LightDeskTextSecondary
 import com.luixiang.deskdeck.ui.theme.DeskTextPrimary
 import com.luixiang.deskdeck.ui.theme.DeskTextSecondary
-import com.luixiang.deskdeck.ui.theme.IsDeskDarkTheme
 import com.luixiang.deskdeck.ui.theme.JetBrainsMono
 import com.luixiang.deskdeck.ui.theme.OledActiveLime
 import com.luixiang.deskdeck.ui.theme.OledGlassBorder
@@ -71,14 +64,7 @@ import com.luixiang.deskdeck.ui.theme.OledGlassSurface
 import com.luixiang.deskdeck.ui.theme.OledGlassSurfaceHero
 import com.luixiang.deskdeck.ui.theme.OledGlassSurfaceSubtle
 import com.luixiang.deskdeck.ui.theme.OledOnActiveLime
-import com.luixiang.deskdeck.ui.theme.OledTelemetryPlatinum
 
-/**
- * Three-tier architectural glassmorphism elevation hierarchy:
- * - [HERO]: Spotlight cards (Media hero, Weather pill, primary telemetry gauges, headers).
- * - [STANDARD]: Primary interactive cards and standard page sections.
- * - [SUBTLE]: Recessed rails, switchers, and nested sub-containers.
- */
 enum class DeskCardElevation {
     HERO,
     STANDARD,
@@ -86,11 +72,8 @@ enum class DeskCardElevation {
 }
 
 /**
- * Shared GPU-cached glassmorphism surface modifier featuring:
- * - Balanced smoked obsidian (Dark) or luminous frosted ivory (Light) translucency.
- * - Subtle vertical specular top sheen catching ambient upper light.
- * - Directional top-lit gradient hairline rim for clean 3D glass edge separation.
- * - Ultra-soft diffuse ambient shadow on elevated Light Mode tiers.
+ * Crisp Porcelain Light card surface with clear 1.dp hairline border (#E6E6EC / #E2E2EA)
+ * and soft ambient shadow so every card separates cleanly over #F5F5F7.
  */
 @Composable
 fun Modifier.deskGlassSurface(
@@ -99,7 +82,6 @@ fun Modifier.deskGlassSurface(
     containerColorOverride: Color? = null,
     borderColorOverride: Color? = null
 ): Modifier {
-    val isDark = IsDeskDarkTheme
     val tierFill = when (elevation) {
         DeskCardElevation.HERO -> OledGlassSurfaceHero
         DeskCardElevation.STANDARD -> OledGlassSurface
@@ -119,18 +101,14 @@ fun Modifier.deskGlassSurface(
 
     val baseFill = containerColorOverride ?: tierFill
     val borderWidth = when (elevation) {
-        DeskCardElevation.HERO -> 0.75.dp
-        DeskCardElevation.STANDARD -> 0.65.dp
-        DeskCardElevation.SUBTLE -> 0.55.dp
+        DeskCardElevation.HERO -> 1.dp
+        DeskCardElevation.STANDARD -> 1.dp
+        DeskCardElevation.SUBTLE -> 0.75.dp
     }
-    val shadowDp = if (isDark) {
-        0.dp
-    } else {
-        when (elevation) {
-            DeskCardElevation.HERO -> 3.dp
-            DeskCardElevation.STANDARD -> 1.5.dp
-            DeskCardElevation.SUBTLE -> 0.dp
-        }
+    val shadowDp = when (elevation) {
+        DeskCardElevation.HERO -> 5.dp
+        DeskCardElevation.STANDARD -> 2.5.dp
+        DeskCardElevation.SUBTLE -> 0.dp
     }
 
     return this
@@ -152,7 +130,7 @@ fun Modifier.deskGlassSurface(
             val specularBrush = if (specularTop.alpha > 0f) {
                 Brush.verticalGradient(
                     0.00f to specularTop,
-                    0.45f to Color.Transparent,
+                    0.40f to Color.Transparent,
                     1.00f to Color.Transparent
                 )
             } else {
@@ -168,11 +146,6 @@ fun Modifier.deskGlassSurface(
         .border(width = borderWidth, color = borderColor, shape = shape)
 }
 
-/**
- * Unified tiered glassmorphism card used across every DeskDeck screen and widget.
- * Translucent fill lets the upper violet-peach aurora breathe softly behind upper cards
- * while rendering crisp top-lit architectural separation across Dark and Light themes.
- */
 @Composable
 fun DeskCard(
     modifier: Modifier = Modifier,
@@ -260,8 +233,8 @@ fun SmallPillButton(
 }
 
 /**
- * Borderless floating top status bar with minimalist platinum/amber indicators,
- * understated telemetry, and a crisp dark translucent Bridge pill button.
+ * Clean top status strip on Home: brand title + discreet connection pill + battery.
+ * Settings lives exclusively in the global 6-icon floating dock / left rail.
  */
 @Composable
 fun DeskStatusStrip(
@@ -276,16 +249,10 @@ fun DeskStatusStrip(
     val compactHeight = DeskSpace.isCompactHeight
 
     val dotColor = when (connectionStatus) {
-        ConnectionStatus.CONNECTED -> OledTelemetryPlatinum
+        ConnectionStatus.CONNECTED -> AccentGreen
         ConnectionStatus.CONNECTING -> AccentAmber
         ConnectionStatus.PREVIEW -> AccentAmber
         ConnectionStatus.ERROR -> AccentCoral
-    }
-    val statusTextColor = when (connectionStatus) {
-        ConnectionStatus.CONNECTED -> DeskTextSecondary
-        ConnectionStatus.CONNECTING -> AccentAmber
-        ConnectionStatus.PREVIEW -> AccentAmber.copy(alpha = 0.92f)
-        ConnectionStatus.ERROR -> AccentRedSoft
     }
     val modeLabel = when (connectionStatus) {
         ConnectionStatus.CONNECTED -> "$transportBadge · ${stringResource(R.string.quick_hub_live)}"
@@ -306,105 +273,80 @@ fun DeskStatusStrip(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
-        // Left cluster: Floating status dot + clean brand title
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(7.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
             modifier = Modifier.weight(1f)
         ) {
-            Box(
-                modifier = Modifier
-                    .size(6.dp)
-                    .clip(CircleShape)
-                    .background(dotColor)
-            )
             Text(
-                text = stringResource(R.string.app_name).uppercase(),
-                style = MaterialTheme.typography.labelMedium.copy(
-                    fontSize = 12.sp,
+                text = stringResource(R.string.app_name),
+                style = MaterialTheme.typography.titleMedium.copy(
+                    fontSize = if (compactHeight) 16.sp else 17.sp,
                     fontWeight = FontWeight.SemiBold,
-                    letterSpacing = 1.2.sp
+                    letterSpacing = (-0.3).sp
                 ),
-                color = LightDeskTextPrimary,
+                color = DeskTextPrimary,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
+
+            Surface(
+                color = Color(0xFFFFFFFF),
+                shape = CircleShape,
+                border = BorderStroke(0.75.dp, OledGlassBorder)
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(5.5.dp)
+                            .clip(CircleShape)
+                            .background(dotColor)
+                    )
+                    Text(
+                        text = modeLabel,
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.SemiBold
+                        ),
+                        color = DeskTextSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
         }
 
         Spacer(modifier = Modifier.width(8.dp))
 
-        // Right cluster: Floating session count + battery + crisp dark translucent Bridge pill
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(9.dp)
+            horizontalArrangement = Arrangement.spacedBy(3.dp)
         ) {
-            if (waitingSessions > 0) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(5.dp)
-                            .clip(CircleShape)
-                            .background(AccentCoral)
-                    )
-                    Text(
-                        text = "$waitingSessions",
-                        style = MaterialTheme.typography.labelSmall.copy(
-                            fontFamily = JetBrainsMono,
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.SemiBold
-                        ),
-                        color = LightDeskTextPrimary.copy(alpha = 0.88f)
-                    )
-                }
-            }
-
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(3.dp)
-            ) {
+            Icon(
+                imageVector = Icons.Rounded.PhoneAndroid,
+                contentDescription = null,
+                tint = DeskTextSecondary,
+                modifier = Modifier.size(12.dp)
+            )
+            Text(
+                text = "${battery.percent}%",
+                style = MaterialTheme.typography.labelSmall.copy(
+                    fontFamily = JetBrainsMono,
+                    fontSize = 11.sp
+                ),
+                color = DeskTextSecondary
+            )
+            if (battery.isCharging) {
                 Icon(
-                    imageVector = Icons.Rounded.PhoneAndroid,
+                    imageVector = Icons.Rounded.Bolt,
                     contentDescription = null,
-                    tint = LightDeskTextSecondary,
+                    tint = AccentAmber,
                     modifier = Modifier.size(11.5.dp)
                 )
-                Text(
-                    text = "${battery.percent}%",
-                    style = MaterialTheme.typography.labelSmall.copy(
-                        fontFamily = JetBrainsMono,
-                        fontSize = 10.5.sp
-                    ),
-                    color = LightDeskTextPrimary.copy(alpha = 0.82f)
-                )
-                if (battery.isCharging) {
-                    Icon(
-                        imageVector = Icons.Rounded.Bolt,
-                        contentDescription = null,
-                        tint = AccentAmber,
-                        modifier = Modifier.size(11.5.dp)
-                    )
-                }
-            }
-
-            Surface(
-                onClick = onOpenBridgeSettings,
-                shape = CircleShape,
-                color = Color.Transparent,
-                modifier = Modifier
-                    .size(34.dp)
-                    .testTag("home_settings_icon_btn")
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(
-                        imageVector = Icons.Rounded.Tune,
-                        contentDescription = stringResource(R.string.cd_open_bridge_settings),
-                        tint = LightDeskTextPrimary,
-                        modifier = Modifier.size(19.dp)
-                    )
-                }
             }
         }
     }

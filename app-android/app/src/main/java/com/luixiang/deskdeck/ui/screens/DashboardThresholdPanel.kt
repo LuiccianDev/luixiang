@@ -43,16 +43,18 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import com.composables.icons.lucide.R as LucideR
 import com.luixiang.deskdeck.R
-import com.luixiang.deskdeck.ui.labelRes
+import com.luixiang.deskdeck.ui.components.IosCircleButton
+import com.luixiang.deskdeck.ui.theme.OledActiveSoftTint
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.luixiang.deskdeck.data.model.AlertThresholds
-import com.luixiang.deskdeck.data.model.AppThemeMode
 import com.luixiang.deskdeck.data.model.HostMonitorStatus
 import com.luixiang.deskdeck.data.model.TelemetryTransportMode
 import com.luixiang.deskdeck.ui.components.DeskCard
@@ -157,9 +159,7 @@ internal fun ThresholdSettingsPanel(
     cpuTempC: Int,
     gpuTempC: Int,
     isWide: Boolean,
-    themeMode: AppThemeMode,
-    onUpdateThresholds: (AlertThresholds) -> Unit,
-    onSetThemeMode: (AppThemeMode) -> Unit
+    onUpdateThresholds: (AlertThresholds) -> Unit
 ) {
     val space = DeskSpace
     DeskCard(
@@ -361,75 +361,6 @@ internal fun ThresholdSettingsPanel(
                     )
                 }
             }
-
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(OledGlassControl)
-                    .border(0.75.dp, OledGlassBorder, RoundedCornerShape(14.dp))
-                    .padding(horizontal = 10.dp, vertical = 7.dp)
-                    .testTag("dashboard_theme_switcher"),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Text(
-                    text = stringResource(R.string.threshold_theme_label),
-                    style = MaterialTheme.typography.labelSmall.copy(
-                        fontFamily = JetBrainsMono,
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.SemiBold
-                    ),
-                    color = DeskTextSecondary
-                )
-                Row(
-                    modifier = Modifier
-                        .weight(1f)
-                        .clip(CircleShape)
-                        .background(DeskSurface)
-                        .padding(2.dp),
-                    horizontalArrangement = Arrangement.spacedBy(2.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    AppThemeMode.entries.forEach { mode ->
-                        val selected = themeMode == mode
-                        val modeIcon = when (mode) {
-                            AppThemeMode.SYSTEM -> Icons.Rounded.BrightnessAuto
-                            AppThemeMode.LIGHT -> Icons.Rounded.LightMode
-                            AppThemeMode.DARK -> Icons.Rounded.DarkMode
-                        }
-                        Row(
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(28.dp)
-                                .clip(CircleShape)
-                                .background(if (selected) OledActiveLime else Color.Transparent)
-                                .clickable { onSetThemeMode(mode) }
-                                .padding(horizontal = 6.dp)
-                                .testTag("dashboard_theme_mode_${mode.name}"),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.Center
-                        ) {
-                            Icon(
-                                imageVector = modeIcon,
-                                contentDescription = null,
-                                tint = if (selected) OledOnActiveLime else DeskTextSecondary,
-                                modifier = Modifier.size(13.dp)
-                            )
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text(
-                                text = stringResource(mode.labelRes()),
-                                style = MaterialTheme.typography.labelSmall.copy(
-                                    fontSize = 10.5.sp,
-                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
-                                ),
-                                color = if (selected) OledOnActiveLime else DeskTextSecondary,
-                                maxLines = 1
-                            )
-                        }
-                    }
-                }
-            }
         }
     }
 }
@@ -573,124 +504,111 @@ internal fun DashboardHeaderStrip(
         status.transportMode == TelemetryTransportMode.PREVIEW -> OledActiveLimeInk
         else -> DeskTextMuted
     }
+    val statusText = buildString {
+        append(status.transportMode.badge)
+        status.latencyMs?.let { ms ->
+            append(" · ")
+            append("${ms} ms")
+        }
+    }
 
-    DeskCard(
-        modifier = Modifier.fillMaxWidth(),
-        cornerRadius = 18.dp,
-        elevation = DeskCardElevation.HERO
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 2.dp, vertical = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(2.dp)
         ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                modifier = Modifier.weight(1f)
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(8.dp)
-                        .clip(CircleShape)
-                        .background(dotColor)
-                )
-                Text(
-                    text = stringResource(R.string.live_telemetry_header),
-                    style = MaterialTheme.typography.labelMedium,
-                    color = DeskTextPrimary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Surface(
-                    color = OledGlassControl,
-                    shape = CircleShape
-                ) {
-                    Text(
-                        text = status.transportMode.badge,
-                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
-                        color = dotColor,
-                        maxLines = 1,
-                        softWrap = false,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                    )
-                }
-                status.latencyMs?.let { ms ->
-                    Text(
-                        text = "${ms}ms",
-                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
-                        color = DeskTextMuted
-                    )
-                }
-            }
-
+            Text(
+                text = stringResource(R.string.live_telemetry_header),
+                style = MaterialTheme.typography.titleLarge.copy(
+                    fontSize = 20.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    letterSpacing = (-0.3).sp
+                ),
+                color = DeskTextPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                Surface(
-                    onClick = onToggleSettings,
-                    color = when {
-                        isSettingsOpen -> OledActiveLime
-                        hasActiveAlert -> AccentCoral.copy(alpha = 0.16f)
-                        else -> OledGlassControl
-                    },
-                    border = if (isSettingsOpen) null else BorderStroke(0.75.dp, OledGlassBorder),
-                    shape = CircleShape,
-                    modifier = Modifier.testTag("dashboard_thresholds_toggle_btn")
-                ) {
-                    Box(
-                        modifier = Modifier.size(30.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Tune,
-                            contentDescription = stringResource(R.string.cd_configure_thresholds),
-                            tint = when {
-                                isSettingsOpen -> OledOnActiveLime
-                                hasActiveAlert -> AccentRedSoft
-                                else -> DeskTextSecondary
-                            },
-                            modifier = Modifier.size(15.dp)
-                        )
-                    }
-                }
-
-                if (status.isServiceRunning) {
-                    Surface(
-                        onClick = onRefreshNow,
-                        color = OledGlassControl,
-                        border = BorderStroke(0.75.dp, OledGlassBorder),
-                        shape = CircleShape,
-                        modifier = Modifier.testTag("dashboard_sync_btn")
-                    ) {
-                        Text(
-                            text = stringResource(R.string.action_sync),
-                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
-                            color = DeskTextPrimary,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
-                        )
-                    }
-                }
-                Surface(
-                    onClick = onToggleMonitorService,
-                    color = if (status.isServiceRunning) AccentCoral.copy(alpha = 0.16f) else OledCtaWhite,
-                    shape = CircleShape,
-                    modifier = Modifier.testTag("dashboard_monitor_toggle_btn")
-                ) {
-                    Text(
-                        text = if (status.isServiceRunning) stringResource(R.string.notif_action_stop) else stringResource(R.string.action_start_1s),
-                        style = MaterialTheme.typography.labelSmall.copy(
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.SemiBold
-                        ),
-                        color = if (status.isServiceRunning) AccentRedSoft else OledOnCtaWhite,
-                        modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp)
-                    )
-                }
+                Box(
+                    modifier = Modifier
+                        .size(6.dp)
+                        .clip(CircleShape)
+                        .background(dotColor)
+                )
+                Text(
+                    text = statusText,
+                    style = MaterialTheme.typography.bodySmall.copy(
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium
+                    ),
+                    color = if (hasActiveAlert) AccentCoral else DeskTextSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
+        }
+
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            IosCircleButton(
+                painter = painterResource(LucideR.drawable.lucide_ic_bell),
+                contentDescription = stringResource(R.string.cd_configure_thresholds),
+                onClick = onToggleSettings,
+                size = 36.dp,
+                iconSize = 17.dp,
+                tint = when {
+                    hasActiveAlert -> AccentCoral
+                    isSettingsOpen -> OledActiveLimeInk
+                    else -> DeskTextPrimary
+                },
+                containerColor = when {
+                    hasActiveAlert -> AccentCoral.copy(alpha = 0.14f)
+                    isSettingsOpen -> OledActiveSoftTint
+                    else -> Color.White
+                },
+                modifier = Modifier.testTag("dashboard_thresholds_toggle_btn")
+            )
+
+            if (status.isServiceRunning) {
+                IosCircleButton(
+                    painter = painterResource(LucideR.drawable.lucide_ic_refresh_cw),
+                    contentDescription = stringResource(R.string.action_sync),
+                    onClick = onRefreshNow,
+                    size = 36.dp,
+                    iconSize = 16.dp,
+                    tint = DeskTextSecondary,
+                    modifier = Modifier.testTag("dashboard_sync_btn")
+                )
+            }
+
+            IosCircleButton(
+                painter = painterResource(
+                    if (status.isServiceRunning) LucideR.drawable.lucide_ic_square
+                    else LucideR.drawable.lucide_ic_play
+                ),
+                contentDescription = if (status.isServiceRunning) {
+                    stringResource(R.string.notif_action_stop)
+                } else {
+                    stringResource(R.string.action_start_1s)
+                },
+                onClick = onToggleMonitorService,
+                size = 36.dp,
+                iconSize = if (status.isServiceRunning) 14.dp else 16.dp,
+                tint = if (status.isServiceRunning) AccentCoral else DeskTextPrimary,
+                containerColor = if (status.isServiceRunning) AccentCoral.copy(alpha = 0.14f) else Color.White,
+                modifier = Modifier.testTag("dashboard_monitor_toggle_btn")
+            )
         }
     }
 }

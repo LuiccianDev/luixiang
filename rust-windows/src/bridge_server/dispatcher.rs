@@ -1166,14 +1166,75 @@ pub(super) async fn process_inbound_message(
                     interval_changed,
                 };
             }
+            let normalized_action = action.trim().to_ascii_lowercase();
+            const ALLOWED_NOTCH_ACTIONS: &[&str] = &[
+                "open_view",
+                "collapse",
+                "toggle_shell_style",
+                "start_dictation",
+                "toggle_clipboard",
+            ];
+            if !ALLOWED_NOTCH_ACTIONS.contains(&normalized_action.as_str()) {
+                deps.record_audit(&session.client_name, "notch_control:invalid", AuditOutcome::Blocked);
+                push_ack(
+                    &mut outbound_json,
+                    BridgeAck::failure(
+                        request_id,
+                        "notch_control",
+                        format!("Unsupported notch action '{action}'"),
+                        ts_ms,
+                    ),
+                );
+                return InboundProcessResult {
+                    outbound_json,
+                    interval_changed,
+                };
+            }
+            let clean_view_id = view_id.as_deref().map(str::trim).filter(|v| !v.is_empty());
+            if normalized_action == "open_view" {
+                const ALLOWED_VIEWS: &[&str] = &[
+                    "home",
+                    "music",
+                    "lyrics",
+                    "audio",
+                    "pomodoro",
+                    "camera",
+                    "water",
+                    "shelf",
+                    "todo",
+                    "telemetry",
+                    "ai",
+                    "queue",
+                    "agents",
+                    "pill",
+                ];
+                if let Some(view) = clean_view_id {
+                    if !ALLOWED_VIEWS.contains(&view) {
+                        deps.record_audit(&session.client_name, "notch_control:invalid_view", AuditOutcome::Blocked);
+                        push_ack(
+                            &mut outbound_json,
+                            BridgeAck::failure(
+                                request_id,
+                                "notch_control",
+                                format!("Unsupported notch viewId '{view}'"),
+                                ts_ms,
+                            ),
+                        );
+                        return InboundProcessResult {
+                            outbound_json,
+                            interval_changed,
+                        };
+                    }
+                }
+            }
             deps.events.emit_json(
                 "bridge:notch_control",
                 serde_json::json!({
-                    "action": action,
-                    "viewId": view_id,
+                    "action": normalized_action,
+                    "viewId": clean_view_id,
                 }),
             );
-            deps.record_audit(&session.client_name, &format!("notch_control:{action}"), AuditOutcome::Ok);
+            deps.record_audit(&session.client_name, &format!("notch_control:{normalized_action}"), AuditOutcome::Ok);
             push_ack(&mut outbound_json, BridgeAck::success(request_id, "notch_control", "Notch action dispatched", ts_ms));
         }
         BridgeInboundMessage::ShelfPush {
@@ -1637,6 +1698,39 @@ mod tests {
         assert_eq!(shelf_ack["ok"], true);
         assert_eq!(deps.db.lock().unwrap().list_shelf_items().unwrap().len(), 1);
 
+        // 4b. NotchControl accepts toggle_clipboard & valid open_view, rejects unsupported action/viewId
+        let clip_msg: BridgeInboundMessage = serde_json::from_str(
+            r#"{"type":"notch_control","requestId":"r-nc1","action":"toggle_clipboard"}"#,
+        )
+        .unwrap();
+        let clip_res = process_inbound_message(&deps, &mut session, clip_msg).await;
+        let clip_ack: serde_json::Value = serde_json::from_str(&clip_res.outbound_json[0]).unwrap();
+        assert_eq!(clip_ack["ok"], true);
+
+        let home_msg: BridgeInboundMessage = serde_json::from_str(
+            r#"{"type":"notch_control","requestId":"r-nc2","action":"open_view","viewId":"home"}"#,
+        )
+        .unwrap();
+        let home_res = process_inbound_message(&deps, &mut session, home_msg).await;
+        let home_ack: serde_json::Value = serde_json::from_str(&home_res.outbound_json[0]).unwrap();
+        assert_eq!(home_ack["ok"], true);
+
+        let bad_action: BridgeInboundMessage = serde_json::from_str(
+            r#"{"type":"notch_control","requestId":"r-nc3","action":"shell_exec"}"#,
+        )
+        .unwrap();
+        let bad_res = process_inbound_message(&deps, &mut session, bad_action).await;
+        let bad_ack: serde_json::Value = serde_json::from_str(&bad_res.outbound_json[0]).unwrap();
+        assert_eq!(bad_ack["ok"], false);
+
+        let bad_view: BridgeInboundMessage = serde_json::from_str(
+            r#"{"type":"notch_control","requestId":"r-nc4","action":"open_view","viewId":"nonexistent"}"#,
+        )
+        .unwrap();
+        let bad_view_res = process_inbound_message(&deps, &mut session, bad_view).await;
+        let bad_view_ack: serde_json::Value = serde_json::from_str(&bad_view_res.outbound_json[0]).unwrap();
+        assert_eq!(bad_view_ack["ok"], false);
+
         // 5. SystemPower queues critical Notch approval gate instead of executing immediately
         let power_msg: BridgeInboundMessage = serde_json::from_str(
             r#"{"type":"system_power","requestId":"r-pwr1","action":"sleep"}"#,
@@ -1660,6 +1754,8 @@ mod tests {
         let emitted = events.0.lock().unwrap().clone();
         assert!(emitted.iter().any(|(e, _)| e == "bridge:device_paired"));
         assert!(emitted.iter().any(|(e, _)| e == "bridge:shelf_push"));
+        assert!(emitted.iter().any(|(e, p)| e == "bridge:notch_control" && p["action"] == "toggle_clipboard"));
+        assert!(emitted.iter().any(|(e, p)| e == "bridge:notch_control" && p["action"] == "open_view" && p["viewId"] == "home"));
 
         let _ = std::fs::remove_dir_all(&dir);
     }

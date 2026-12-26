@@ -85,6 +85,8 @@ object MaterialIconCatalog {
     val entries: List<MaterialIconEntry> = listOf(
         // Apps & Dev
         MaterialIconEntry("terminal", "Terminal", MaterialIconCategory.APPS_DEV, Icons.Rounded.Terminal, listOf("shell", "cli", "bash", "cmd")),
+        MaterialIconEntry("warp", "Warp", MaterialIconCategory.APPS_DEV, Icons.Rounded.Terminal, listOf("warp", "terminal", "shell", "ai", "cli")),
+        MaterialIconEntry("antigravity", "Antigravity", MaterialIconCategory.APPS_DEV, Icons.Rounded.AutoAwesome, listOf("antigravity", "ai", "agent", "ide", "google")),
         MaterialIconEntry("code", "Code IDE", MaterialIconCategory.APPS_DEV, Icons.Rounded.Code, listOf("vscode", "dev", "git", "editor")),
         MaterialIconEntry("browser", "Browser", MaterialIconCategory.APPS_DEV, Icons.Rounded.Language, listOf("web", "chrome", "globe", "url")),
         MaterialIconEntry("files", "Files", MaterialIconCategory.APPS_DEV, Icons.Rounded.Folder, listOf("explorer", "folder", "docs")),
@@ -128,6 +130,7 @@ object MaterialIconCatalog {
         MaterialIconEntry("record", "Record", MaterialIconCategory.STUDIO_COMMS, Icons.Rounded.RadioButtonChecked, listOf("capture", "obs", "rec")),
         MaterialIconEntry("podcast", "Stream", MaterialIconCategory.STUDIO_COMMS, Icons.Rounded.Podcasts, listOf("broadcast", "live", "onair")),
         MaterialIconEntry("discord", "Chat / Discord", MaterialIconCategory.STUDIO_COMMS, Icons.Rounded.Forum, listOf("comms", "slack", "teams")),
+        MaterialIconEntry("whatsapp", "WhatsApp", MaterialIconCategory.STUDIO_COMMS, Icons.Rounded.Forum, listOf("whatsapp", "chat", "message", "comms")),
         MaterialIconEntry("camera", "Snapshot", MaterialIconCategory.STUDIO_COMMS, Icons.Rounded.CameraAlt, listOf("photo", "capture")),
         MaterialIconEntry("screenshot", "Screenshot", MaterialIconCategory.STUDIO_COMMS, Icons.Rounded.ScreenshotMonitor, listOf("snip", "screen")),
         MaterialIconEntry("cast", "Cast", MaterialIconCategory.STUDIO_COMMS, Icons.Rounded.Cast, listOf("mirror", "present", "share")),
@@ -145,7 +148,9 @@ object MaterialIconCatalog {
         MaterialIconEntry("check", "Complete", MaterialIconCategory.PRODUCTIVITY, Icons.Rounded.CheckCircle, listOf("done", "task")),
         MaterialIconEntry("spark", "Automate", MaterialIconCategory.PRODUCTIVITY, Icons.Rounded.AutoAwesome, listOf("magic", "rule", "workflow")),
         MaterialIconEntry("home", "Home", MaterialIconCategory.PRODUCTIVITY, Icons.Rounded.Home, listOf("start", "dashboard")),
-        MaterialIconEntry("eye", "Privacy", MaterialIconCategory.PRODUCTIVITY, Icons.Rounded.Visibility, listOf("hide", "peek", "focus"))
+        MaterialIconEntry("eye", "Privacy", MaterialIconCategory.PRODUCTIVITY, Icons.Rounded.Visibility, listOf("hide", "peek", "focus")),
+        MaterialIconEntry("clipboard", "Clipboard", MaterialIconCategory.PRODUCTIVITY, Icons.Rounded.Bookmark, listOf("clipboard", "paste", "history")),
+        MaterialIconEntry("water", "Water", MaterialIconCategory.PRODUCTIVITY, Icons.Rounded.Schedule, listOf("water", "hydration", "reminder"))
     )
 
     private val aliasMap: Map<String, ImageVector> = buildMap {

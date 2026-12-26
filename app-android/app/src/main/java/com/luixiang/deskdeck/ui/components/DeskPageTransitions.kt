@@ -27,19 +27,32 @@ data class ModalTransitionTransform(
 )
 
 object DeskPageMotionDefaults {
-    const val MIN_PAGE_SCALE = 0.95f
-    const val MIN_PAGE_ALPHA = 0.48f
+    const val MIN_PAGE_SCALE = 0.965f
+    const val MIN_PAGE_ALPHA = 0.72f
     const val DISTANT_JUMP_THRESHOLD = 2
-    const val DISTANT_FADE_OUT_MS = 110
+    const val DISTANT_FADE_OUT_MS = 85
+    const val PAGE_SPRING_STIFFNESS = 820f
+    const val DOCK_INDICATOR_STIFFNESS = 780f
+    const val DOCK_PRESS_STIFFNESS = 1100f
 
     fun silkySpringSpec(): SpringSpec<Float> = spring(
         dampingRatio = Spring.DampingRatioNoBouncy,
-        stiffness = Spring.StiffnessMediumLow
+        stiffness = PAGE_SPRING_STIFFNESS
     )
 
     fun silkyDpSpringSpec(): SpringSpec<Dp> = spring(
         dampingRatio = Spring.DampingRatioNoBouncy,
-        stiffness = Spring.StiffnessMediumLow
+        stiffness = PAGE_SPRING_STIFFNESS
+    )
+
+    fun dockIndicatorSpringSpec(): SpringSpec<Dp> = spring(
+        dampingRatio = Spring.DampingRatioNoBouncy,
+        stiffness = DOCK_INDICATOR_STIFFNESS
+    )
+
+    fun dockPressSpringSpec(): SpringSpec<Float> = spring(
+        dampingRatio = Spring.DampingRatioMediumBouncy,
+        stiffness = DOCK_PRESS_STIFFNESS
     )
 }
 

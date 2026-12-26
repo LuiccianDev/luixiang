@@ -1,8 +1,14 @@
 package com.luixiang.deskdeck.ui.pages
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -54,11 +60,17 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
+import com.composables.icons.lucide.R as LucideR
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
@@ -76,15 +88,22 @@ import com.luixiang.deskdeck.R
 import com.luixiang.deskdeck.data.model.MediaState
 import com.luixiang.deskdeck.ui.components.DeskCard
 import com.luixiang.deskdeck.ui.components.DeskCardElevation
+import com.luixiang.deskdeck.ui.components.IosSlider
 import com.luixiang.deskdeck.ui.components.rememberResolvedArtworkModel
+import com.luixiang.deskdeck.ui.theme.DeskBorder
 import com.luixiang.deskdeck.ui.theme.DeskSpace
+import com.luixiang.deskdeck.ui.theme.DeskSurface
 import com.luixiang.deskdeck.ui.theme.DeskSurfaceElevated
 import com.luixiang.deskdeck.ui.theme.DeskTextMuted
 import com.luixiang.deskdeck.ui.theme.DeskTextPrimary
 import com.luixiang.deskdeck.ui.theme.DeskTextSecondary
-import com.luixiang.deskdeck.ui.theme.IsDeskDarkTheme
+import com.luixiang.deskdeck.ui.theme.JetBrainsMono
+import com.luixiang.deskdeck.ui.theme.OledActiveLime
+import com.luixiang.deskdeck.ui.theme.OledActiveSoftTint
+import com.luixiang.deskdeck.ui.theme.OledCtaWhite
 import com.luixiang.deskdeck.ui.theme.OledGlassBorder
 import com.luixiang.deskdeck.ui.theme.OledGlassControl
+import com.luixiang.deskdeck.ui.theme.OledOnCtaWhite
 import com.luixiang.deskdeck.ui.theme.OledTelemetryLavender
 import com.luixiang.deskdeck.ui.theme.OledTelemetryPlatinum
 import com.luixiang.deskdeck.ui.theme.isWideDeskLayout
@@ -114,7 +133,6 @@ fun MusicFocusOverlay(
     modifier: Modifier = Modifier
 ) {
     val space = DeskSpace
-    val isDark = IsDeskDarkTheme
     var outputMenuExpanded by remember { mutableStateOf(false) }
 
     val artworkModel by rememberResolvedArtworkModel(media.albumArtUrl)
@@ -130,261 +148,446 @@ fun MusicFocusOverlay(
             modifier = Modifier
                 .fillMaxSize()
                 .widthIn(max = 1120.dp)
-                .align(Alignment.Center)
-                .padding(horizontal = space.screenHorizontal, vertical = space.screenVertical),
+                .align(Alignment.Center),
             verticalArrangement = Arrangement.spacedBy(space.cardGap)
         ) {
             if (isWide) {
-                Row(
+                LandscapeLightMusicPlayer(
+                    media = media,
+                    artworkModel = artworkModel,
+                    showLyricsSupport = showLyricsSupport,
+                    outputMenuExpanded = outputMenuExpanded,
+                    onOutputMenuExpandedChange = { outputMenuExpanded = it },
+                    onPlayPause = onPlayPause,
+                    onNext = onNext,
+                    onPrevious = onPrevious,
+                    onSeek = onSeek,
+                    onVolumeChange = onVolumeChange,
+                    onToggleMute = onToggleMute,
+                    onSelectOutputDevice = onSelectOutputDevice,
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .weight(1f),
-                    horizontalArrangement = Arrangement.spacedBy(space.cardGap)
-                ) {
-                    // Left Stage: Unified Studio Player (Artwork + Metadata + Scrubber + Transport + Volume)
-                    DeskCard(
-                        modifier = Modifier
-                            .weight(0.50f)
-                            .fillMaxHeight(),
-                        cornerRadius = space.cardCornerRadius,
-                        elevation = DeskCardElevation.HERO
-                    ) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .padding(horizontal = 20.dp, vertical = 16.dp),
-                            verticalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            // Top output selector row inside player stage (no redundant back pill or source badge)
-                            if (media.availableOutputDevices.isNotEmpty() || media.outputDevice.isNotBlank()) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.End
-                                ) {
-                                    MusicOutputDevicePill(
-                                        media = media,
-                                        expanded = outputMenuExpanded,
-                                        onExpandChange = { outputMenuExpanded = it },
-                                        onSelectOutputDevice = onSelectOutputDevice
-                                    )
-                                }
-                            }
-
-                            // Hero Track Row: Crisp Artwork with Ambient Halo + Title & Artist
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(vertical = 4.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(18.dp)
-                            ) {
-                                ArtworkWithAmbientHalo(
-                                    artworkModel = artworkModel,
-                                    size = 118.dp,
-                                    cornerRadius = 18.dp,
-                                    isDark = isDark
-                                )
-
-                                Column(
-                                    modifier = Modifier.weight(1f),
-                                    verticalArrangement = Arrangement.spacedBy(4.dp)
-                                ) {
-                                    Text(
-                                        text = media.title,
-                                        style = MaterialTheme.typography.titleLarge.copy(
-                                            fontSize = 19.sp,
-                                            lineHeight = 23.sp,
-                                            fontWeight = FontWeight.Bold
-                                        ),
-                                        color = DeskTextPrimary,
-                                        maxLines = 2,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    Text(
-                                        text = media.artist,
-                                        style = MaterialTheme.typography.bodyMedium.copy(
-                                            fontSize = 13.5.sp,
-                                            fontWeight = FontWeight.Medium
-                                        ),
-                                        color = DeskTextSecondary,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
-                            }
-
-                            // Sleek Progress Scrubber + Transport + Inline Volume
-                            MusicFocusTransportControls(
-                                media = media,
-                                onPlayPause = onPlayPause,
-                                onNext = onNext,
-                                onPrevious = onPrevious,
-                                onSeek = onSeek,
-                                onVolumeChange = onVolumeChange,
-                                onToggleMute = onToggleMute,
-                                modifier = Modifier.fillMaxWidth()
-                            )
-                        }
-                    }
-
-                    // Right Stage: Full-height Editorial Live Lyrics Canvas
-                    MusicFocusLyricsCard(
-                        media = media,
-                        showLyricsSupport = showLyricsSupport,
-                        isWide = true,
-                        modifier = Modifier
-                            .weight(0.50f)
-                            .fillMaxHeight()
-                    )
-                }
+                        .fillMaxSize()
+                        .padding(horizontal = space.screenHorizontal, vertical = space.screenVertical)
+                )
             } else {
-                // Portrait Mode: Native Full-Page Scrollable Studio Layout
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .weight(1f)
-                        .verticalScroll(rememberScrollState()),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(space.cardGap)
-                ) {
-                    Spacer(modifier = Modifier.height(6.dp))
-
-                    ArtworkWithAmbientHalo(
-                        artworkModel = artworkModel,
-                        size = 188.dp,
-                        cornerRadius = 24.dp,
-                        isDark = isDark
-                    )
-
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 12.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        Text(
-                            text = media.title,
-                            style = MaterialTheme.typography.titleLarge.copy(
-                                fontSize = 21.sp,
-                                lineHeight = 26.sp,
-                                fontWeight = FontWeight.Bold
-                            ),
-                            color = DeskTextPrimary,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                            textAlign = TextAlign.Center
-                        )
-                        Text(
-                            text = media.artist,
-                            style = MaterialTheme.typography.bodyMedium.copy(
-                                fontSize = 14.sp,
-                                fontWeight = FontWeight.Medium
-                            ),
-                            color = DeskTextSecondary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            textAlign = TextAlign.Center
-                        )
-                    }
-
-                    if (media.availableOutputDevices.isNotEmpty() || media.outputDevice.isNotBlank()) {
-                        MusicOutputDevicePill(
-                            media = media,
-                            expanded = outputMenuExpanded,
-                            onExpandChange = { outputMenuExpanded = it },
-                            onSelectOutputDevice = onSelectOutputDevice
-                        )
-                    }
-
-                    DeskCard(
-                        modifier = Modifier.fillMaxWidth(),
-                        cornerRadius = space.cardCornerRadius,
-                        elevation = DeskCardElevation.HERO
-                    ) {
-                        MusicFocusTransportControls(
-                            media = media,
-                            onPlayPause = onPlayPause,
-                            onNext = onNext,
-                            onPrevious = onPrevious,
-                            onSeek = onSeek,
-                            onVolumeChange = onVolumeChange,
-                            onToggleMute = onToggleMute,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 18.dp, vertical = 16.dp)
-                        )
-                    }
-
-                    MusicFocusLyricsCard(
-                        media = media,
-                        showLyricsSupport = showLyricsSupport,
-                        isWide = false,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-
-                    Spacer(modifier = Modifier.height(space.bottomScrollPadding))
-                }
+                LoopPortraitMusicPlayer(
+                    media = media,
+                    artworkModel = artworkModel,
+                    showLyricsSupport = showLyricsSupport,
+                    outputMenuExpanded = outputMenuExpanded,
+                    onOutputMenuExpandedChange = { outputMenuExpanded = it },
+                    onPlayPause = onPlayPause,
+                    onNext = onNext,
+                    onPrevious = onPrevious,
+                    onSeek = onSeek,
+                    onVolumeChange = onVolumeChange,
+                    onToggleMute = onToggleMute,
+                    onSelectOutputDevice = onSelectOutputDevice,
+                    onClose = onClose,
+                    modifier = Modifier.fillMaxSize()
+                )
             }
         }
     }
 }
 
 @Composable
-private fun ArtworkWithAmbientHalo(
+private fun LandscapeLightMusicPlayer(
+    media: MediaState,
     artworkModel: Any?,
-    size: Dp,
-    cornerRadius: Dp,
-    isDark: Boolean
+    showLyricsSupport: Boolean,
+    outputMenuExpanded: Boolean,
+    onOutputMenuExpandedChange: (Boolean) -> Unit,
+    onPlayPause: () -> Unit,
+    onNext: () -> Unit,
+    onPrevious: () -> Unit,
+    onSeek: (Int) -> Unit,
+    onVolumeChange: (Int) -> Unit,
+    onToggleMute: () -> Unit,
+    onSelectOutputDevice: (String) -> Unit,
+    modifier: Modifier = Modifier
 ) {
-    val haloColor = if (isDark) OledTelemetryLavender.copy(alpha = 0.24f) else OledTelemetryLavender.copy(alpha = 0.14f)
-    Box(
-        contentAlignment = Alignment.Center,
-        modifier = Modifier.size(size + 14.dp)
+    var showLyrics by remember { mutableStateOf(false) }
+    val safeDuration = media.durationSec.coerceAtLeast(1)
+    var isDraggingSeek by remember { mutableStateOf(false) }
+    var dragSeekFraction by remember { mutableFloatStateOf(0f) }
+    val liveSeekFraction = (media.positionSec.toFloat() / safeDuration.toFloat()).coerceIn(0f, 1f)
+    val shownSeekFraction = if (isDraggingSeek) dragSeekFraction else liveSeekFraction
+    val shownPositionSec = (shownSeekFraction * safeDuration).roundToInt().coerceIn(0, safeDuration)
+    val remainingSec = (safeDuration - shownPositionSec).coerceAtLeast(0)
+
+    var isDraggingVolume by remember { mutableStateOf(false) }
+    var dragVolumeValue by remember { mutableFloatStateOf(media.volume.toFloat()) }
+    val shownVolume = if (isDraggingVolume) dragVolumeValue else media.volume.toFloat().coerceIn(0f, 100f)
+    val effectiveVolume = if (media.isMuted) 0 else shownVolume.roundToInt().coerceIn(0, 100)
+
+    Row(
+        modifier = modifier,
+        horizontalArrangement = Arrangement.spacedBy(22.dp),
+        verticalAlignment = Alignment.CenterVertically
     ) {
-        Box(
+        // Left Stage: Square Editorial Artwork / Vinyl Cover or Live Lyrics
+        if (!showLyrics) {
+            Box(
+                modifier = Modifier
+                    .weight(0.44f)
+                    .fillMaxHeight(),
+                contentAlignment = Alignment.Center
+            ) {
+                Box(
+                    modifier = Modifier
+                        .aspectRatio(1f, matchHeightConstraintsFirst = true)
+                        .shadow(
+                            elevation = 16.dp,
+                            shape = RoundedCornerShape(26.dp),
+                            ambientColor = Color(0x1E000000),
+                            spotColor = OledActiveLime.copy(alpha = 0.14f)
+                        )
+                        .clip(RoundedCornerShape(26.dp))
+                        .border(1.dp, Color.White.copy(alpha = 0.9f), RoundedCornerShape(26.dp))
+                ) {
+                    if (artworkModel != null) {
+                        AsyncImage(
+                            model = artworkModel,
+                            contentDescription = stringResource(R.string.cd_album_art),
+                            contentScale = ContentScale.Crop,
+                            filterQuality = FilterQuality.High,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    } else {
+                        EditorialVinylFallbackCover()
+                    }
+                    Surface(
+                        shape = CircleShape,
+                        color = DeskSurface.copy(alpha = 0.92f),
+                        border = BorderStroke(0.75.dp, OledGlassBorder),
+                        modifier = Modifier
+                            .align(Alignment.TopStart)
+                            .padding(14.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(6.dp)
+                                    .clip(CircleShape)
+                                    .background(OledActiveLime)
+                            )
+                            Text(
+                                text = media.source.ifBlank { "PC MEDIA" }.uppercase(),
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontSize = 9.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    letterSpacing = 0.8.sp
+                                ),
+                                color = DeskTextSecondary
+                            )
+                        }
+                    }
+                }
+            }
+        } else {
+            MusicFocusLyricsCard(
+                media = media,
+                showLyricsSupport = showLyricsSupport,
+                isWide = true,
+                modifier = Modifier
+                    .weight(0.44f)
+                    .fillMaxHeight()
+            )
+        }
+
+        // Right Stage: Track Info + Waveform + Transport + Inline Volume + 2 Clean Pills
+        Column(
             modifier = Modifier
-                .fillMaxSize()
-                .background(
-                    brush = Brush.radialGradient(
-                        colors = listOf(haloColor, Color.Transparent)
-                    ),
-                    shape = CircleShape
-                )
-        )
-        Box(
-            modifier = Modifier
-                .size(size)
-                .shadow(
-                    elevation = 16.dp,
-                    shape = RoundedCornerShape(cornerRadius),
-                    ambientColor = OledTelemetryLavender.copy(alpha = 0.35f),
-                    spotColor = Color.Black.copy(alpha = 0.6f)
-                )
-                .clip(RoundedCornerShape(cornerRadius))
-                .background(DeskSurfaceElevated)
-                .border(
-                    width = 0.8.dp,
-                    color = Color.White.copy(alpha = if (isDark) 0.14f else 0.35f),
-                    shape = RoundedCornerShape(cornerRadius)
-                )
+                .weight(0.56f)
+                .fillMaxHeight(),
+            verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically)
         ) {
-            if (artworkModel != null) {
-                AsyncImage(
-                    model = artworkModel,
-                    contentDescription = stringResource(R.string.cd_album_art),
-                    contentScale = ContentScale.Crop,
-                    filterQuality = FilterQuality.High,
-                    modifier = Modifier.fillMaxSize()
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = media.title,
+                    style = MaterialTheme.typography.headlineSmall.copy(
+                        fontSize = 24.sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = (-0.5).sp
+                    ),
+                    color = DeskTextPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
-            } else {
-                Image(
-                    painter = painterResource(id = R.drawable.img_album_midnight_1796513030803),
-                    contentDescription = stringResource(R.string.cd_album_art),
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize()
+                Text(
+                    text = media.artist,
+                    style = MaterialTheme.typography.bodyMedium.copy(
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Medium
+                    ),
+                    color = DeskTextSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
+            }
+
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                LoopWaveformSeekBar(
+                    fraction = shownSeekFraction,
+                    activeColor = OledActiveLime,
+                    inactiveColor = DeskTextMuted.copy(alpha = 0.42f),
+                    onFractionChange = { f ->
+                        isDraggingSeek = true
+                        dragSeekFraction = f
+                        onSeek((f * safeDuration).roundToInt().coerceIn(0, safeDuration))
+                    },
+                    onInteractionFinished = { f ->
+                        isDraggingSeek = false
+                        onSeek((f * safeDuration).roundToInt().coerceIn(0, safeDuration))
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(32.dp)
+                        .testTag("music_focus_seek_slider")
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = formatDurationSec(shownPositionSec),
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontFamily = JetBrainsMono,
+                            fontSize = 11.sp
+                        ),
+                        color = DeskTextSecondary
+                    )
+                    Text(
+                        text = "-${formatDurationSec(remainingSec)}",
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontFamily = JetBrainsMono,
+                            fontSize = 11.sp
+                        ),
+                        color = DeskTextSecondary
+                    )
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(14.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Surface(
+                        onClick = onPrevious,
+                        color = Color.Transparent,
+                        shape = CircleShape,
+                        modifier = Modifier
+                            .size(40.dp)
+                            .testTag("music_focus_prev_btn")
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                painter = painterResource(LucideR.drawable.lucide_ic_skip_back),
+                                contentDescription = stringResource(R.string.cd_prev_track),
+                                tint = DeskTextPrimary,
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
+                    }
+
+                    Surface(
+                        onClick = onPlayPause,
+                        color = OledCtaWhite,
+                        shape = CircleShape,
+                        shadowElevation = 6.dp,
+                        modifier = Modifier
+                            .size(52.dp)
+                            .testTag("music_focus_play_pause_btn")
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                painter = painterResource(
+                                    if (media.isPlaying) LucideR.drawable.lucide_ic_pause
+                                    else LucideR.drawable.lucide_ic_play
+                                ),
+                                contentDescription = stringResource(R.string.cd_play_pause),
+                                tint = OledOnCtaWhite,
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
+                    }
+
+                    Surface(
+                        onClick = onNext,
+                        color = Color.Transparent,
+                        shape = CircleShape,
+                        modifier = Modifier
+                            .size(40.dp)
+                            .testTag("music_focus_next_btn")
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                painter = painterResource(LucideR.drawable.lucide_ic_skip_forward),
+                                contentDescription = stringResource(R.string.cd_next_track),
+                                tint = DeskTextPrimary,
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
+                    }
+                }
+
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = DeskSurface,
+                    border = BorderStroke(1.dp, OledGlassBorder),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 10.dp, vertical = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(28.dp)
+                                .clip(CircleShape)
+                                .clickable(onClick = onToggleMute)
+                                .testTag("music_focus_mute_btn"),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                painter = painterResource(
+                                    if (media.isMuted) LucideR.drawable.lucide_ic_volume_x
+                                    else LucideR.drawable.lucide_ic_volume_2
+                                ),
+                                contentDescription = stringResource(R.string.cd_volume_icon),
+                                tint = if (media.isMuted) DeskTextMuted else DeskTextPrimary,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                        IosSlider(
+                            value = effectiveVolume.toFloat(),
+                            onValueChange = { v ->
+                                isDraggingVolume = true
+                                dragVolumeValue = v
+                                onVolumeChange(v.roundToInt().coerceIn(0, 100))
+                            },
+                            onValueChangeFinished = { isDraggingVolume = false },
+                            activeColor = if (media.isMuted) DeskTextMuted else OledActiveLime,
+                            trackColor = DeskSurfaceElevated,
+                            thumbSize = 16.dp,
+                            trackHeight = 4.dp,
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("music_focus_volume_slider")
+                        )
+                        Text(
+                            text = "$effectiveVolume%",
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontFamily = JetBrainsMono,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold
+                            ),
+                            color = DeskTextSecondary,
+                            modifier = Modifier.width(32.dp)
+                        )
+                    }
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Surface(
+                    onClick = { showLyrics = !showLyrics },
+                    shape = CircleShape,
+                    color = if (showLyrics) OledCtaWhite else DeskSurface,
+                    border = BorderStroke(1.dp, if (showLyrics) OledCtaWhite else OledGlassBorder),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(38.dp)
+                        .testTag("music_focus_lyrics_toggle_btn")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally)
+                    ) {
+                        Icon(
+                            painter = painterResource(LucideR.drawable.lucide_ic_audio_lines),
+                            contentDescription = null,
+                            tint = if (showLyrics) OledOnCtaWhite else DeskTextSecondary,
+                            modifier = Modifier.size(15.dp)
+                        )
+                        Text(
+                            text = stringResource(R.string.media_lyrics_header),
+                            style = MaterialTheme.typography.labelLarge.copy(fontSize = 12.sp),
+                            color = if (showLyrics) OledOnCtaWhite else DeskTextPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+
+                Box(modifier = Modifier.weight(1f)) {
+                    Surface(
+                        onClick = {
+                            if (media.availableOutputDevices.isNotEmpty()) onOutputMenuExpandedChange(true)
+                        },
+                        shape = CircleShape,
+                        color = DeskSurface,
+                        border = BorderStroke(1.dp, OledGlassBorder),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(38.dp)
+                            .testTag("music_focus_output_selector")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally)
+                        ) {
+                            Icon(
+                                painter = painterResource(LucideR.drawable.lucide_ic_speaker),
+                                contentDescription = stringResource(R.string.media_output_device_label),
+                                tint = DeskTextSecondary,
+                                modifier = Modifier.size(15.dp)
+                            )
+                            Text(
+                                text = media.outputDevice.trim().ifBlank {
+                                    stringResource(R.string.media_output_device_label)
+                                },
+                                style = MaterialTheme.typography.labelLarge.copy(fontSize = 12.sp),
+                                color = DeskTextPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+
+                    DropdownMenu(
+                        expanded = outputMenuExpanded,
+                        onDismissRequest = { onOutputMenuExpandedChange(false) }
+                    ) {
+                        media.availableOutputDevices.forEach { device ->
+                            DropdownMenuItem(
+                                text = { Text(device, fontSize = 13.sp) },
+                                onClick = {
+                                    onOutputMenuExpandedChange(false)
+                                    onSelectOutputDevice(device)
+                                }
+                            )
+                        }
+                    }
+                }
             }
         }
     }
@@ -485,6 +688,7 @@ private fun MusicFocusLyricsCard(
     media: MediaState,
     showLyricsSupport: Boolean,
     isWide: Boolean,
+    compact: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     val space = DeskSpace
@@ -502,8 +706,11 @@ private fun MusicFocusLyricsCard(
         Column(
             modifier = Modifier
                 .then(if (isWide) Modifier.fillMaxSize() else Modifier.fillMaxWidth())
-                .padding(horizontal = 20.dp, vertical = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+                .padding(
+                    horizontal = if (compact) 16.dp else 20.dp,
+                    vertical = if (compact) 10.dp else 16.dp
+                ),
+            verticalArrangement = Arrangement.spacedBy(if (compact) 8.dp else 12.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -547,7 +754,10 @@ private fun MusicFocusLyricsCard(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .then(if (isWide) Modifier.weight(1f) else Modifier)
+                        .then(
+                            if (isWide) Modifier.weight(1f)
+                            else Modifier.verticalScroll(rememberScrollState())
+                        )
                         .testTag("music_focus_lyrics_list"),
                     verticalArrangement = Arrangement.spacedBy(
                         space = if (isWide) 12.dp else 10.dp,
@@ -596,14 +806,19 @@ private fun MusicFocusLyricsCard(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .then(if (isWide) Modifier.weight(1f) else Modifier.padding(vertical = 22.dp))
+                        .then(
+                            if (isWide) Modifier.weight(1f)
+                            else Modifier
+                                .verticalScroll(rememberScrollState())
+                                .padding(vertical = if (compact) 4.dp else 12.dp)
+                        )
                         .testTag("music_focus_no_lyrics"),
                     horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterVertically)
+                    verticalArrangement = Arrangement.spacedBy(if (compact) 4.dp else 8.dp, Alignment.CenterVertically)
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(44.dp)
+                            .size(if (compact) 34.dp else 44.dp)
                             .clip(CircleShape)
                             .background(OledGlassControl)
                             .border(0.75.dp, OledGlassBorder, CircleShape),
@@ -613,7 +828,7 @@ private fun MusicFocusLyricsCard(
                             imageVector = Icons.Rounded.MusicNote,
                             contentDescription = null,
                             tint = OledTelemetryLavender.copy(alpha = 0.7f),
-                            modifier = Modifier.size(22.dp)
+                            modifier = Modifier.size(if (compact) 18.dp else 22.dp)
                         )
                     }
                     Text(
@@ -746,7 +961,7 @@ private fun MusicFocusTransportControls(
                     Icon(
                         imageVector = if (media.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
                         contentDescription = stringResource(R.string.cd_play_pause),
-                        tint = if (IsDeskDarkTheme) Color.Black else Color.White,
+                        tint = Color.White,
                         modifier = Modifier.size(28.dp)
                     )
                 }
@@ -847,4 +1062,584 @@ private fun formatDurationSec(totalSeconds: Int): String {
     val mins = safe / 60
     val secs = safe % 60
     return "%d:%02d".format(mins, secs)
+}
+
+@Composable
+private fun EditorialVinylFallbackCover(
+    modifier: Modifier = Modifier
+) {
+    val bgBrush = Brush.radialGradient(
+        0.0f to Color.White,
+        0.48f to OledActiveSoftTint,
+        1.0f to OledActiveSoftTint.copy(alpha = 0.85f)
+    )
+    val ringColor = OledActiveLime.copy(alpha = 0.14f)
+    val innerRingColor = DeskTextPrimary.copy(alpha = 0.06f)
+
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .background(bgBrush),
+        contentAlignment = Alignment.Center
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize(0.80f)
+                .border(1.dp, ringColor, CircleShape)
+        )
+        Box(
+            modifier = Modifier
+                .fillMaxSize(0.63f)
+                .border(1.dp, innerRingColor, CircleShape)
+        )
+        Box(
+            modifier = Modifier
+                .fillMaxSize(0.46f)
+                .border(1.dp, ringColor, CircleShape)
+        )
+        Box(
+            modifier = Modifier
+                .size(80.dp)
+                .shadow(
+                    elevation = 10.dp,
+                    shape = CircleShape,
+                    ambientColor = OledActiveLime.copy(alpha = 0.22f),
+                    spotColor = OledActiveLime.copy(alpha = 0.16f)
+                )
+                .clip(CircleShape)
+                .background(Color.White)
+                .border(1.dp, OledActiveLime.copy(alpha = 0.18f), CircleShape),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                painter = painterResource(LucideR.drawable.lucide_ic_disc_3),
+                contentDescription = null,
+                tint = OledActiveLime,
+                modifier = Modifier.size(34.dp)
+            )
+        }
+    }
+}
+
+@Composable
+private fun LoopPortraitMusicPlayer(
+    media: MediaState,
+    artworkModel: Any?,
+    showLyricsSupport: Boolean,
+    outputMenuExpanded: Boolean,
+    onOutputMenuExpandedChange: (Boolean) -> Unit,
+    onPlayPause: () -> Unit,
+    onNext: () -> Unit,
+    onPrevious: () -> Unit,
+    onSeek: (Int) -> Unit,
+    onVolumeChange: (Int) -> Unit,
+    onToggleMute: () -> Unit,
+    onSelectOutputDevice: (String) -> Unit,
+    onClose: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    var showLyricsSheet by remember { mutableStateOf(false) }
+    val safeDuration = media.durationSec.coerceAtLeast(1)
+    var isDraggingSeek by remember { mutableStateOf(false) }
+    var dragSeekFraction by remember { mutableFloatStateOf(0f) }
+    val liveSeekFraction = (media.positionSec.toFloat() / safeDuration.toFloat()).coerceIn(0f, 1f)
+    val shownSeekFraction = if (isDraggingSeek) dragSeekFraction else liveSeekFraction
+    val shownPositionSec = (shownSeekFraction * safeDuration).roundToInt().coerceIn(0, safeDuration)
+    val remainingSec = (safeDuration - shownPositionSec).coerceAtLeast(0)
+
+    var isDraggingVolume by remember { mutableStateOf(false) }
+    var dragVolumeValue by remember { mutableFloatStateOf(media.volume.toFloat()) }
+    val shownVolume = if (isDraggingVolume) dragVolumeValue else media.volume.toFloat().coerceIn(0f, 100f)
+    val effectiveVolume = if (media.isMuted) 0 else shownVolume.roundToInt().coerceIn(0, 100)
+
+    val glassPillFill = DeskSurface
+    val glassPillBorder = OledGlassBorder
+    val primaryInk = DeskTextPrimary
+    val secondaryInk = DeskTextSecondary
+    val playBg = OledCtaWhite
+    val playTint = OledOnCtaWhite
+    val waveformActive = OledActiveLime
+    val waveformInactive = DeskTextMuted.copy(alpha = 0.42f)
+
+    BoxWithConstraints(
+        modifier = modifier.background(
+            Brush.radialGradient(
+                0.0f to OledActiveLime.copy(alpha = 0.08f),
+                0.45f to OledActiveLime.copy(alpha = 0.02f),
+                0.75f to Color.Transparent
+            )
+        )
+    ) {
+        val isCompactPortrait = maxHeight < 660.dp
+
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(
+                    horizontal = 24.dp,
+                    vertical = if (isCompactPortrait) 6.dp else 12.dp
+                ),
+            verticalArrangement = Arrangement.spacedBy(if (isCompactPortrait) 6.dp else 14.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.Center
+            ) {
+                val sourceLabel = media.source.trim().ifBlank { "PC Media" }
+                Surface(
+                    shape = CircleShape,
+                    color = glassPillFill,
+                    border = BorderStroke(1.dp, glassPillBorder),
+                    shadowElevation = 2.dp
+                ) {
+                    Row(
+                        modifier = Modifier.padding(
+                            horizontal = 12.dp,
+                            vertical = if (isCompactPortrait) 4.dp else 5.dp
+                        ),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(6.dp)
+                                .clip(CircleShape)
+                                .background(OledActiveLime)
+                        )
+                        Text(
+                            text = "${sourceLabel.uppercase()} · PC MEDIA",
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold,
+                                letterSpacing = 0.8.sp
+                            ),
+                            color = secondaryInk,
+                            maxLines = 1
+                        )
+                    }
+                }
+            }
+
+            if (!showLyricsSheet) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f)
+                        .padding(vertical = if (isCompactPortrait) 2.dp else 8.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .aspectRatio(1f, matchHeightConstraintsFirst = true)
+                            .shadow(
+                                elevation = 18.dp,
+                                shape = RoundedCornerShape(26.dp),
+                                ambientColor = Color(0x22000000),
+                                spotColor = OledActiveLime.copy(alpha = 0.14f)
+                            )
+                            .clip(RoundedCornerShape(26.dp))
+                            .border(
+                                width = 1.dp,
+                                color = Color.White.copy(alpha = 0.9f),
+                                shape = RoundedCornerShape(26.dp)
+                            )
+                    ) {
+                        if (artworkModel != null) {
+                            AsyncImage(
+                                model = artworkModel,
+                                contentDescription = stringResource(R.string.cd_album_art),
+                                contentScale = ContentScale.Crop,
+                                filterQuality = FilterQuality.High,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        } else {
+                            EditorialVinylFallbackCover()
+                        }
+                    }
+                }
+            } else {
+                MusicFocusLyricsCard(
+                    media = media,
+                    showLyricsSupport = showLyricsSupport,
+                    isWide = false,
+                    compact = isCompactPortrait,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f)
+                        .padding(vertical = if (isCompactPortrait) 0.dp else 4.dp)
+                )
+            }
+
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 2.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                Text(
+                    text = media.title,
+                    style = MaterialTheme.typography.headlineSmall.copy(
+                        fontSize = if (isCompactPortrait) 18.sp else 22.sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = (-0.5).sp
+                    ),
+                    color = primaryInk,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = media.artist,
+                    style = MaterialTheme.typography.bodyMedium.copy(
+                        fontSize = if (isCompactPortrait) 13.sp else 14.sp,
+                        fontWeight = FontWeight.Medium
+                    ),
+                    color = secondaryInk,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+
+            Column(verticalArrangement = Arrangement.spacedBy(if (isCompactPortrait) 4.dp else 6.dp)) {
+                LoopWaveformSeekBar(
+                    fraction = shownSeekFraction,
+                    activeColor = waveformActive,
+                    inactiveColor = waveformInactive,
+                    onFractionChange = { f ->
+                        isDraggingSeek = true
+                        dragSeekFraction = f
+                        onSeek((f * safeDuration).roundToInt().coerceIn(0, safeDuration))
+                    },
+                    onInteractionFinished = { f ->
+                        isDraggingSeek = false
+                        onSeek((f * safeDuration).roundToInt().coerceIn(0, safeDuration))
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(if (isCompactPortrait) 28.dp else 36.dp)
+                        .testTag("music_focus_seek_slider")
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = formatDurationSec(shownPositionSec),
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontFamily = JetBrainsMono,
+                            fontSize = 11.sp,
+                            fontFeatureSettings = "tnum"
+                        ),
+                        color = secondaryInk
+                    )
+                    Text(
+                        text = "-${formatDurationSec(remainingSec)}",
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontFamily = JetBrainsMono,
+                            fontSize = 11.sp,
+                            fontFeatureSettings = "tnum"
+                        ),
+                        color = secondaryInk
+                    )
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(32.dp, Alignment.CenterHorizontally),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Surface(
+                    onClick = onPrevious,
+                    color = Color.Transparent,
+                    shape = CircleShape,
+                    modifier = Modifier
+                        .size(if (isCompactPortrait) 42.dp else 48.dp)
+                        .testTag("music_focus_prev_btn")
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            painter = painterResource(LucideR.drawable.lucide_ic_skip_back),
+                            contentDescription = stringResource(R.string.cd_prev_track),
+                            tint = primaryInk,
+                            modifier = Modifier.size(if (isCompactPortrait) 22.dp else 26.dp)
+                        )
+                    }
+                }
+
+                Surface(
+                    onClick = onPlayPause,
+                    color = playBg,
+                    shape = CircleShape,
+                    shadowElevation = 8.dp,
+                    modifier = Modifier
+                        .size(if (isCompactPortrait) 48.dp else 60.dp)
+                        .testTag("music_focus_play_pause_btn")
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            painter = painterResource(
+                                if (media.isPlaying) LucideR.drawable.lucide_ic_pause
+                                else LucideR.drawable.lucide_ic_play
+                            ),
+                            contentDescription = stringResource(R.string.cd_play_pause),
+                            tint = playTint,
+                            modifier = Modifier.size(if (isCompactPortrait) 22.dp else 25.dp)
+                        )
+                    }
+                }
+
+                Surface(
+                    onClick = onNext,
+                    color = Color.Transparent,
+                    shape = CircleShape,
+                    modifier = Modifier
+                        .size(if (isCompactPortrait) 42.dp else 48.dp)
+                        .testTag("music_focus_next_btn")
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            painter = painterResource(LucideR.drawable.lucide_ic_skip_forward),
+                            contentDescription = stringResource(R.string.cd_next_track),
+                            tint = primaryInk,
+                            modifier = Modifier.size(if (isCompactPortrait) 22.dp else 26.dp)
+                        )
+                    }
+                }
+            }
+
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = glassPillFill,
+                border = BorderStroke(1.dp, glassPillBorder),
+                shadowElevation = 2.dp,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(
+                            horizontal = 12.dp,
+                            vertical = if (isCompactPortrait) 2.dp else 7.dp
+                        ),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(if (isCompactPortrait) 28.dp else 32.dp)
+                            .clip(CircleShape)
+                            .clickable(onClick = onToggleMute)
+                            .testTag("music_focus_mute_btn"),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            painter = painterResource(
+                                if (media.isMuted) LucideR.drawable.lucide_ic_volume_x
+                                else LucideR.drawable.lucide_ic_volume_2
+                            ),
+                            contentDescription = stringResource(R.string.cd_volume_icon),
+                            tint = if (media.isMuted) DeskTextMuted else primaryInk,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+
+                    IosSlider(
+                        value = effectiveVolume.toFloat(),
+                        onValueChange = { v ->
+                            isDraggingVolume = true
+                            dragVolumeValue = v
+                            onVolumeChange(v.roundToInt().coerceIn(0, 100))
+                        },
+                        onValueChangeFinished = { isDraggingVolume = false },
+                        activeColor = if (media.isMuted) DeskTextMuted else OledActiveLime,
+                        trackColor = DeskSurfaceElevated,
+                        thumbSize = if (isCompactPortrait) 16.dp else 18.dp,
+                        trackHeight = 4.dp,
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("music_focus_volume_slider")
+                    )
+
+                    Text(
+                        text = "$effectiveVolume%",
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontFamily = JetBrainsMono,
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            fontFeatureSettings = "tnum"
+                        ),
+                        color = secondaryInk,
+                        textAlign = TextAlign.End,
+                        modifier = Modifier.width(34.dp)
+                    )
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                val lyricsBg = if (showLyricsSheet) playBg else glassPillFill
+                val lyricsFg = if (showLyricsSheet) playTint else primaryInk
+                val lyricsBorder = if (showLyricsSheet) playBg else glassPillBorder
+
+                Surface(
+                    onClick = { showLyricsSheet = !showLyricsSheet },
+                    shape = CircleShape,
+                    color = lyricsBg,
+                    border = BorderStroke(1.dp, lyricsBorder),
+                    shadowElevation = if (showLyricsSheet) 0.dp else 2.dp,
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(if (isCompactPortrait) 34.dp else 40.dp)
+                        .testTag("music_focus_lyrics_toggle_btn")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally)
+                    ) {
+                        Icon(
+                            painter = painterResource(LucideR.drawable.lucide_ic_audio_lines),
+                            contentDescription = null,
+                            tint = if (showLyricsSheet) lyricsFg else secondaryInk,
+                            modifier = Modifier.size(15.dp)
+                        )
+                        Text(
+                            text = stringResource(R.string.media_lyrics_header),
+                            style = MaterialTheme.typography.labelLarge.copy(fontSize = 12.sp),
+                            color = lyricsFg,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+
+                Box(modifier = Modifier.weight(1f)) {
+                    val outputLabel = media.outputDevice.trim().ifBlank {
+                        stringResource(R.string.media_output_device_label)
+                    }
+                    Surface(
+                        onClick = {
+                            if (media.availableOutputDevices.isNotEmpty()) onOutputMenuExpandedChange(true)
+                        },
+                        shape = CircleShape,
+                        color = glassPillFill,
+                        border = BorderStroke(1.dp, glassPillBorder),
+                        shadowElevation = 2.dp,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(if (isCompactPortrait) 34.dp else 40.dp)
+                            .testTag("music_focus_output_selector")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally)
+                        ) {
+                            Icon(
+                                painter = painterResource(LucideR.drawable.lucide_ic_speaker),
+                                contentDescription = stringResource(R.string.media_output_device_label),
+                                tint = secondaryInk,
+                                modifier = Modifier.size(15.dp)
+                            )
+                            Text(
+                                text = outputLabel,
+                                style = MaterialTheme.typography.labelLarge.copy(fontSize = 12.sp),
+                                color = primaryInk,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+
+                    DropdownMenu(
+                        expanded = outputMenuExpanded,
+                        onDismissRequest = { onOutputMenuExpandedChange(false) }
+                    ) {
+                        media.availableOutputDevices.forEach { device ->
+                            DropdownMenuItem(
+                                text = { Text(device, fontSize = 13.sp) },
+                                onClick = {
+                                    onOutputMenuExpandedChange(false)
+                                    onSelectOutputDevice(device)
+                                }
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun LoopWaveformSeekBar(
+    fraction: Float,
+    activeColor: Color,
+    inactiveColor: Color,
+    onFractionChange: (Float) -> Unit,
+    onInteractionFinished: (Float) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val barWeights = remember {
+        floatArrayOf(
+            0.28f, 0.45f, 0.68f, 0.38f, 0.85f, 0.52f, 1.0f, 0.62f, 0.42f, 0.78f,
+            0.96f, 0.65f, 0.48f, 0.82f, 0.92f, 0.58f, 0.36f, 0.64f, 0.88f, 0.50f,
+            0.72f, 0.44f, 0.62f, 0.84f, 0.46f, 0.66f, 0.52f, 0.90f, 0.58f, 0.40f,
+            0.70f, 0.48f, 0.34f, 0.45f, 0.28f
+        )
+    }
+    val clamped = fraction.coerceIn(0f, 1f)
+    var widthPx by remember { mutableFloatStateOf(1f) }
+    var lastEmitted by remember { mutableFloatStateOf(clamped) }
+
+    Canvas(
+        modifier = modifier
+            .height(36.dp)
+            .onSizeChanged { if (it.width > 0) widthPx = it.width.toFloat() }
+            .pointerInput(Unit) {
+                detectTapGestures { offset ->
+                    val f = (offset.x / widthPx).coerceIn(0f, 1f)
+                    lastEmitted = f
+                    onInteractionFinished(f)
+                }
+            }
+            .pointerInput(Unit) {
+                detectHorizontalDragGestures(
+                    onDragStart = { offset ->
+                        val f = (offset.x / widthPx).coerceIn(0f, 1f)
+                        lastEmitted = f
+                        onFractionChange(f)
+                    },
+                    onHorizontalDrag = { change, _ ->
+                        change.consume()
+                        val f = (change.position.x / widthPx).coerceIn(0f, 1f)
+                        lastEmitted = f
+                        onFractionChange(f)
+                    },
+                    onDragEnd = { onInteractionFinished(lastEmitted) },
+                    onDragCancel = { onInteractionFinished(lastEmitted) }
+                )
+            }
+    ) {
+        val count = barWeights.size
+        val step = size.width / count.toFloat()
+        val barWidth = (step * 0.46f).coerceAtLeast(2.5.dp.toPx())
+        val activeCount = (clamped * count).toInt()
+
+        for (i in 0 until count) {
+            val h = (size.height * barWeights[i]).coerceAtLeast(6.dp.toPx())
+            val left = i * step + (step - barWidth) * 0.5f
+            val top = (size.height - h) * 0.5f
+            val color = if (i <= activeCount) activeColor else inactiveColor
+            drawRoundRect(
+                color = color,
+                topLeft = Offset(left, top),
+                size = Size(barWidth, h),
+                cornerRadius = CornerRadius(barWidth * 0.5f, barWidth * 0.5f)
+            )
+        }
+    }
 }

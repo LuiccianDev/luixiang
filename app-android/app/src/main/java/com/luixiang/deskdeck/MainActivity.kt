@@ -10,7 +10,6 @@ import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.LaunchedEffect
@@ -24,7 +23,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.luixiang.deskdeck.data.model.AppSplashStyle
-import com.luixiang.deskdeck.data.model.AppThemeMode
 import com.luixiang.deskdeck.data.preferences.DeskPreferencesRepository
 import com.luixiang.deskdeck.ui.DeskDeckApp
 import com.luixiang.deskdeck.ui.components.EditorialSplashOverlay
@@ -59,7 +57,6 @@ class MainActivity : ComponentActivity() {
 
         setContent {
             val context = LocalContext.current
-            val systemDark = isSystemInDarkTheme()
             val systemAnimationsEnabled = remember(context) {
                 runCatching {
                     Settings.Global.getFloat(
@@ -111,36 +108,6 @@ class MainActivity : ComponentActivity() {
                     }
 
                     val appearance by deskViewModel.appearanceState.collectAsStateWithLifecycle()
-                    val resolvedDarkTheme = when (appearance.themeMode) {
-                        AppThemeMode.SYSTEM -> systemDark
-                        AppThemeMode.LIGHT -> false
-                        AppThemeMode.DARK -> true
-                    }
-                    val useDarkBars = if (showInitialSplash) {
-                        splashStyle == AppSplashStyle.MINIMAL_TYPOGRAPHY && resolvedDarkTheme
-                    } else {
-                        resolvedDarkTheme
-                    }
-
-                    LaunchedEffect(useDarkBars) {
-                        if (useDarkBars) {
-                            enableEdgeToEdge(
-                                statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
-                                navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
-                            )
-                        } else {
-                            enableEdgeToEdge(
-                                statusBarStyle = SystemBarStyle.light(
-                                    android.graphics.Color.TRANSPARENT,
-                                    android.graphics.Color.TRANSPARENT
-                                ),
-                                navigationBarStyle = SystemBarStyle.light(
-                                    android.graphics.Color.TRANSPARENT,
-                                    android.graphics.Color.TRANSPARENT
-                                )
-                            )
-                        }
-                    }
 
                     LaunchedEffect(appearance.keepScreenOn) {
                         if (appearance.keepScreenOn) {
@@ -159,7 +126,7 @@ class MainActivity : ComponentActivity() {
                     }
 
                     com.luixiang.deskdeck.ui.theme.ProvideAppLocale(language = appearance.language) {
-                        DeskDeckTheme(darkTheme = resolvedDarkTheme) {
+                        DeskDeckTheme {
                             DeskDeckApp(
                                 viewModel = deskViewModel,
                                 hostTelemetryViewModel = hostTelemetryViewModel
@@ -171,7 +138,6 @@ class MainActivity : ComponentActivity() {
                 if (showInitialSplash) {
                     EditorialSplashOverlay(
                         style = splashStyle,
-                        isDarkTheme = systemDark,
                         isPreview = false,
                         animationsEnabled = systemAnimationsEnabled,
                         onFinished = { showInitialSplash = false }

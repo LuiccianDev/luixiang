@@ -334,7 +334,7 @@ export interface BridgeDevicePresenceEvent {
 }
 
 export interface BridgeNotchControlEvent {
-  action: 'open_view' | 'collapse' | 'toggle_shell_style' | 'start_dictation';
+  action: 'open_view' | 'collapse' | 'toggle_shell_style' | 'start_dictation' | 'toggle_clipboard';
   viewId?: string | null;
 }
 

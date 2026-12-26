@@ -121,7 +121,7 @@ class ControlDeckGaugeWidgetsTest {
         )
 
         composeRule.setContent {
-            DeskDeckTheme(darkTheme = true) {
+            DeskDeckTheme {
                 Box(modifier = Modifier.size(width = 412.dp, height = 280.dp)) {
                     TelemetryUtilizationGaugeStrip(
                         telemetry = telemetry,
@@ -186,7 +186,7 @@ class ControlDeckGaugeWidgetsTest {
     @Test
     fun controlDeckGaugesPage_routesGaugeTapToOnOpenTelemetryCallback() {
         composeRule.setContent {
-            DeskDeckTheme(darkTheme = false) {
+            DeskDeckTheme {
                 Box(modifier = Modifier.size(width = 840.dp, height = 520.dp)) {
                     ControlDeckGaugesPage(
                         state = DeskUiState(),
@@ -225,7 +225,7 @@ class ControlDeckGaugeWidgetsTest {
         )
 
         composeRule.setContent {
-            DeskDeckTheme(darkTheme = true) {
+            DeskDeckTheme {
                 Box(modifier = Modifier.size(width = 412.dp, height = 260.dp)) {
                     TelemetryUtilizationGaugeStrip(
                         telemetry = telemetry,
@@ -303,7 +303,7 @@ class ControlDeckGaugeWidgetsTest {
     @Test
     fun landscapeRailGaugeStrip_rendersSpikingGpuWithCoralAlertAndPulseCleanly() {
         composeRule.setContent {
-            DeskDeckTheme(darkTheme = false) {
+            DeskDeckTheme {
                 Box(modifier = Modifier.size(width = 320.dp, height = 340.dp)) {
                     TelemetryUtilizationGaugeStrip(
                         telemetry = SystemTelemetry(
@@ -369,7 +369,7 @@ class ControlDeckGaugeWidgetsTest {
         composeRule.mainClock.autoAdvance = false
         try {
             composeRule.setContent {
-                DeskDeckTheme(darkTheme = true) {
+                DeskDeckTheme {
                     Box(modifier = Modifier.size(width = 412.dp, height = 260.dp)) {
                         TelemetryUtilizationGaugeStrip(
                             telemetry = telemetry,
@@ -426,7 +426,7 @@ class ControlDeckGaugeWidgetsTest {
         composeRule.mainClock.autoAdvance = false
         try {
             composeRule.setContent {
-                DeskDeckTheme(darkTheme = true) {
+                DeskDeckTheme {
                     gaugeHostCompositions++
                     Box(modifier = Modifier.size(96.dp)) {
                         UtilizationArcGauge(
@@ -483,7 +483,7 @@ class ControlDeckGaugeWidgetsTest {
         composeRule.mainClock.autoAdvance = false
         try {
             composeRule.setContent {
-                DeskDeckTheme(darkTheme = true) {
+                DeskDeckTheme {
                     Box(modifier = Modifier.size(width = 412.dp, height = 260.dp)) {
                         TelemetryUtilizationGaugeStrip(
                             telemetry = telemetry,
@@ -529,7 +529,7 @@ class ControlDeckGaugeWidgetsTest {
         composeRule.mainClock.autoAdvance = false
         try {
             composeRule.setContent {
-                DeskDeckTheme(darkTheme = true) {
+                DeskDeckTheme {
                     Box(modifier = Modifier.size(width = 412.dp, height = 260.dp)) {
                         TelemetryUtilizationGaugeStrip(
                             telemetry = reducedTelemetry,

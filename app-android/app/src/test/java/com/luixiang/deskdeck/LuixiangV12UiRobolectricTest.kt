@@ -96,12 +96,16 @@ class LuixiangV12UiRobolectricTest {
     @Test
     fun notchControlsPage_triggersNotchActionAndShelfCard() {
         var triggeredNotch: NotchControlAction? = null
+        var triggeredViewId: String? = null
         composeRule.setContent {
             DeskDeckTheme {
                 Box(modifier = Modifier.size(width = 840.dp, height = 412.dp)) {
                     NotchControlsPage(
                         state = DeskUiState(),
-                        onTriggerNotchControl = { action, _ -> triggeredNotch = action },
+                        onTriggerNotchControl = { action, viewId ->
+                            triggeredNotch = action
+                            triggeredViewId = viewId
+                        },
                         onPushShelfItem = { _, _, _ -> }
                     )
                 }
@@ -112,7 +116,23 @@ class LuixiangV12UiRobolectricTest {
         composeRule.onNode(hasTestTag("notch_action_START_DICTATION")).performClick()
         composeRule.waitForIdle()
         assertEquals(NotchControlAction.START_DICTATION, triggeredNotch)
-        composeRule.onNode(hasTestTag("shelf_quick_input")).assertIsDisplayed()
+
+        composeRule.onNode(hasTestTag("notch_action_TOGGLE_CLIPBOARD")).performClick()
+        composeRule.waitForIdle()
+        assertEquals(NotchControlAction.TOGGLE_CLIPBOARD, triggeredNotch)
+
+        composeRule.onNode(hasTestTag("notch_view_home")).performScrollTo().performClick()
+        composeRule.waitForIdle()
+        assertEquals(NotchControlAction.OPEN_VIEW, triggeredNotch)
+        assertEquals("home", triggeredViewId)
+
+        composeRule.onNode(hasTestTag("notch_view_pomodoro")).performScrollTo().performClick()
+        composeRule.waitForIdle()
+        assertEquals(NotchControlAction.OPEN_VIEW, triggeredNotch)
+        assertEquals("pomodoro", triggeredViewId)
+
+        composeRule.onNode(hasTestTag("shelf_quick_input")).performScrollTo().assertIsDisplayed()
+        composeRule.onNode(hasTestTag("shelf_paste_clipboard_btn")).performScrollTo().assertIsDisplayed()
     }
 
     @Test
@@ -264,8 +284,7 @@ class LuixiangV12UiRobolectricTest {
                     onResetMacros = {},
                     onAddMacroClick = {},
                     onToggleMonitorService = {},
-                    onUpdateThresholds = {},
-                    onSetThemeMode = {}
+                    onUpdateThresholds = {}
                 )
             }
         }
