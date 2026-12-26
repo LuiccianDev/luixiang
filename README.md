@@ -18,6 +18,7 @@
 
 **Luixiang** integrates a native floating Notch/Island overlay for Windows (WASAPI audio, AI dictation, DPAPI vault, and local MCP server) with the **DeskDeck** touch console for Android (live telemetry, media control, and remote agent approval).
 
+[Preview](#interface-showcase) &nbsp;&middot;&nbsp;
 [Architecture](#architecture) &nbsp;&middot;&nbsp;
 [Quick Start](#quick-start) &nbsp;&middot;&nbsp;
 [Commands](#commands) &nbsp;&middot;&nbsp;
@@ -27,6 +28,80 @@
 [Changelog](#changelog)
 
 </div>
+
+---
+
+## Interface Showcase
+
+### Desktop: Luixiang Notch (Windows)
+
+Tight captures of the floating OLED Notch overlay running live shaders, playback controls, and telemetry gauges:
+
+<table>
+  <tr>
+    <td align="center" width="50%">
+      <img src="./docs/assets/screenshots/desktop-notch-home.png" alt="Luixiang Notch Home overview" width="100%" /><br />
+      <sub><strong>Home Overview</strong> &middot; Mini-player, system status, Pomodoro, tasks, tray, and AI actions</sub>
+    </td>
+    <td align="center" width="50%">
+      <img src="./docs/assets/screenshots/desktop-notch-music.png" alt="Luixiang Notch Music player" width="100%" /><br />
+      <sub><strong>Music &amp; Living Glow</strong> &middot; Album art, inline lyrics, progress slider, and audio controls</sub>
+    </td>
+  </tr>
+  <tr>
+    <td align="center" width="50%">
+      <img src="./docs/assets/screenshots/desktop-notch-lyrics.png" alt="Luixiang Notch Lyrics Split view" width="100%" /><br />
+      <sub><strong>Lyrics Split</strong> &middot; Dual-column playback controls and synced lyric lines</sub>
+    </td>
+    <td align="center" width="50%">
+      <img src="./docs/assets/screenshots/desktop-notch-telemetry.png" alt="Luixiang Notch Live System Stats" width="100%" /><br />
+      <sub><strong>Live System Stats</strong> &middot; CPU/RAM ring gauges, sparklines, GPU load, and network rates</sub>
+    </td>
+  </tr>
+</table>
+
+### Android: DeskDeck Companion
+
+Porcelain Light touch console with a 6-icon floating dock in portrait and a vertical side rail in landscape:
+
+<table>
+  <tr>
+    <td align="center" width="25%">
+      <img src="./docs/assets/screenshots/android-home-portrait.png" alt="DeskDeck Android Home portrait" width="100%" /><br />
+      <sub><strong>Home</strong> &middot; Clock, media, and health</sub>
+    </td>
+    <td align="center" width="25%">
+      <img src="./docs/assets/screenshots/android-music-portrait.png" alt="DeskDeck Android Music Focus portrait" width="100%" /><br />
+      <sub><strong>Music Focus</strong> &middot; Waveform and output</sub>
+    </td>
+    <td align="center" width="25%">
+      <img src="./docs/assets/screenshots/android-deck-portrait.png" alt="DeskDeck Android Control Deck portrait" width="100%" /><br />
+      <sub><strong>Control Deck</strong> &middot; Macros and launchers</sub>
+    </td>
+    <td align="center" width="25%">
+      <img src="./docs/assets/screenshots/android-notch-portrait.png" alt="DeskDeck Android Notch Controls portrait" width="100%" /><br />
+      <sub><strong>Notch &amp; Shelf</strong> &middot; Quick remote views</sub>
+    </td>
+  </tr>
+</table>
+
+<details>
+<summary><strong>Landscape Rail &amp; Modular Settings</strong></summary>
+
+<table>
+  <tr>
+    <td align="center" width="66%">
+      <img src="./docs/assets/screenshots/android-home-landscape.png" alt="DeskDeck Android Home landscape with side rail" width="100%" /><br />
+      <sub><strong>Landscape Home</strong> &middot; Left vertical rail, player, synced lyrics, and telemetry strip</sub>
+    </td>
+    <td align="center" width="34%">
+      <img src="./docs/assets/screenshots/android-settings-workspace.png" alt="DeskDeck Android Workspace settings" width="100%" /><br />
+      <sub><strong>Settings &rsaquo; Workspace</strong> &middot; Custom Deck profiles and threshold alerts</sub>
+    </td>
+  </tr>
+</table>
+
+</details>
 
 ---
 
@@ -93,6 +168,7 @@ npm run android:adb-reverse                      # USB tunnel adb reverse tcp:87
 | `npm run rust:check` / `rust:test` | Rust Windows | Checks and tests `rust-windows/Cargo.toml`. |
 | `npm run build:msi` / `nsis` / `installer` | Win Release | Generates WiX MSI (`es-ES`/`en-US`) and NSIS (`currentUser`) installers with `luixiang.exe` + `luixiang-mcp.exe`. |
 | `npm run android:test` / `android:build` | Android | Runs `:app:testDebugUnitTest` or `:app:assembleDebug` via `scripts/run-android.mjs` (auto-detects SDK and `debug.keystore`). |
+| `npm run android:build-local-release` / `android:install-local-release` | Android Release | Builds and installs the R8-optimized `localRelease` APK signed with `debugConfig` for smooth hardware testing without wiping app data. |
 | `npm run android:install` / `android:reinstall` | Android USB | Installs `:app:installDebug` on the connected phone (`reinstall` uninstalls first if the signature or `applicationId` changed). |
 | `npm run android:adb-reverse` / `android:stop` | USB Bridge | Opens `adb reverse tcp:8765 tcp:8765` by auto-detecting `adb`, or stops the Gradle daemon (`--stop`) to free RAM. |
 
